@@ -19,6 +19,21 @@ android {
         ndk {
             abiFilters += "arm64-v8a"
         }
+
+        // Selalu Release untuk kode native, termasuk di APK debug: build debug whisper.cpp
+        // puluhan kali lebih lambat dan hasil ukur waktunya tidak berguna.
+        externalNativeBuild {
+            cmake {
+                arguments += "-DCMAKE_BUILD_TYPE=Release"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     compileOptions {
