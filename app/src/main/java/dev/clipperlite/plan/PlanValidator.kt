@@ -1,4 +1,4 @@
-package dev.clipperlite.plan
+package dev.CukurMantep.plan
 
 sealed interface ValidationResult {
     object Ok : ValidationResult
