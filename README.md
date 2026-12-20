@@ -37,8 +37,8 @@ app/src/main/java/...         Model Plan dan validator (Kotlin murni)
 
 ## Roadmap
 
-- [ ] M0: proyek Android kosong (Kotlin, minSdk 30, arm64 only)
-- [ ] M1: parse + validasi Plan (unit test untuk `PlanValidator`)
+- [1] M0: proyek Android kosong (Kotlin, minSdk 30, arm64 only)
+- [1] M1: parse + validasi Plan (unit test untuk `PlanValidator`)
 - [ ] M2: ekstrak audio 16 kHz mono
 - [ ] M3: transkripsi dengan whisper.cpp (model diunduh saat pertama kali)
 - [ ] M4: klien perencana (kirim transkrip, terima Plan, ulangi jika ditolak)
