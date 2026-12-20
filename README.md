@@ -1,4 +1,4 @@
-# clipper-lite
+# CukurMantep
 
 Aplikasi Android ringan untuk memotong video otomatis, menambah subtitle, dan membuat thumbnail.
 
