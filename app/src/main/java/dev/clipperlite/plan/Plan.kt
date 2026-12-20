@@ -1,4 +1,4 @@
-package dev.clipperlite.plan
+package dev.cukurmantep.plan
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
