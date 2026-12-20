@@ -37,10 +37,19 @@ object WhisperModels {
         approxSizeBytes = 59_700_000L,
     )
 
-    /** Default: `base` jauh lebih akurat untuk Bahasa Indonesia daripada `tiny`. */
+    /** Lebih akurat daripada `base` (terutama untuk audio berisik), tapi sekitar 3x lebih besar dan lebih lambat. */
+    val SMALL_Q5_1 = ModelSpec(
+        id = "small-q5_1",
+        fileName = "ggml-small-q5_1.bin",
+        url = "$BASE_URL/ggml-small-q5_1.bin",
+        sha256 = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+        approxSizeBytes = 190_000_000L,
+    )
+
+    /** Default: `base`. Urutan [ALL] dari yang tercepat ke yang paling akurat. */
     val DEFAULT = BASE_Q5_1
 
-    val ALL = listOf(TINY_Q5_1, BASE_Q5_1)
+    val ALL = listOf(TINY_Q5_1, BASE_Q5_1, SMALL_Q5_1)
 
     fun byId(id: String): ModelSpec? = ALL.firstOrNull { it.id == id }
 }

@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.os.Debug
 import android.os.SystemClock
 import android.view.WindowManager
 import android.widget.Button
@@ -13,6 +12,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import dev.cukurmantep.audio.AudioExtractor
 import dev.cukurmantep.audio.WavInfo
+import dev.cukurmantep.diag.ProcStatus
 import dev.cukurmantep.plan.ValidationResult
 import dev.cukurmantep.transcribe.ModelManager
 import dev.cukurmantep.transcribe.NativeWhisperEngine
@@ -31,6 +31,9 @@ class MainActivity : Activity() {
 
     @Volatile private var cancelRequested = false
 
+    private var modelIndex = WhisperModels.ALL.indexOf(WhisperModels.DEFAULT)
+    private val selectedModel get() = WhisperModels.ALL[modelIndex]
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Layar ini hanya untuk uji; jaga layar tetap menyala selama proses panjang.
@@ -39,6 +42,14 @@ class MainActivity : Activity() {
         val extractButton = Button(this).apply {
             text = "M2: uji ekstraksi audio"
             setOnClickListener { pickVideo(REQUEST_PICK_EXTRACT) }
+        }
+        val modelButton = Button(this).apply {
+            fun label() = "Model: ${selectedModel.id} (~${selectedModel.approxSizeBytes / 1_000_000} MB) - ketuk untuk ganti"
+            text = label()
+            setOnClickListener {
+                modelIndex = (modelIndex + 1) % WhisperModels.ALL.size
+                text = label()
+            }
         }
         val transcribeButton = Button(this).apply {
             text = "M3: uji transkripsi (unduh model + Whisper)"
@@ -58,6 +69,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 96, 48, 48)
             addView(extractButton)
+            addView(modelButton)
             addView(transcribeButton)
             addView(cancelButton)
             addView(status)
@@ -117,6 +129,7 @@ class MainActivity : Activity() {
     /** Alur uji M3: ekstrak audio -> pastikan model ada -> transkripsi -> normalisasi + validasi. */
     private fun transcribe(uri: Uri) {
         cancelRequested = false
+        val spec = selectedModel // dibaca di thread UI, sebelum pindah ke worker
         show("Memproses...")
         worker.execute {
             val cancelled = { cancelRequested || isFinishing }
@@ -140,7 +153,6 @@ class MainActivity : Activity() {
             val afterAudio = SystemClock.elapsedRealtime()
 
             // 2) Model
-            val spec = WhisperModels.DEFAULT
             var lastUpdate = 0L
             val model = ModelManager(File(filesDir, "models")).ensure(
                 spec,
@@ -181,8 +193,7 @@ class MainActivity : Activity() {
             val clean = TranscriptNormalizer.normalize(transcript, durationMs)
             val validation = TranscriptValidator.validate(clean, durationMs)
 
-            val mem = Debug.MemoryInfo()
-            Debug.getMemoryInfo(mem)
+            val peakMb = ProcStatus.peakRssKb()?.let { it / 1024 }
             val transcribeSec = (afterTranscribe - afterModel) / 1000.0
 
             val sb = StringBuilder()
@@ -192,7 +203,7 @@ class MainActivity : Activity() {
             sb.append("Siapkan model: ${"%.1f".format((afterModel - afterAudio) / 1000.0)} dtk\n")
             sb.append("Transkripsi: ${"%.1f".format(transcribeSec)} dtk")
             if (audioSec > 0) sb.append(" (${"%.2f".format(transcribeSec / audioSec)}x durasi audio)")
-            sb.append("\nMemori (PSS): ${mem.totalPss / 1024} MB\n")
+            sb.append("\nPuncak memori proses (RSS): ${peakMb ?: "?"} MB\n")
             sb.append("Segmen: ${clean.segments.size}\n")
             sb.append(
                 when (validation) {

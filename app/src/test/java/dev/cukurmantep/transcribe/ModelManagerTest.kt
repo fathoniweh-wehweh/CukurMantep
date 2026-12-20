@@ -197,7 +197,10 @@ class ModelManagerTest {
             assertTrue(m.sha256.all { it in '0'..'9' || it in 'a'..'f' })
             assertTrue(m.url.startsWith("https://"))
         }
+        assertEquals(WhisperModels.ALL.size, WhisperModels.ALL.map { it.id }.toSet().size)
+        assertEquals(WhisperModels.ALL.size, WhisperModels.ALL.map { it.fileName }.toSet().size)
         assertEquals(WhisperModels.BASE_Q5_1, WhisperModels.DEFAULT)
+        assertEquals(WhisperModels.SMALL_Q5_1, WhisperModels.byId("small-q5_1"))
         assertEquals(WhisperModels.TINY_Q5_1, WhisperModels.byId("tiny-q5_1"))
     }
 }
