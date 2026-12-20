@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/clipper-lite/plan.schema.json",
+  "title": "Plan",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "clips", "thumbnail"],
+  "properties": {
+    "version": { "const": 1 },
+    "clips": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": { "$ref": "#/$defs/clip" }
+    },
+    "thumbnail": { "$ref": "#/$defs/thumbnail" }
+  },
+  "$defs": {
+    "clip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "start_ms", "end_ms", "subtitles"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 1 },
+        "start_ms": { "type": "integer", "minimum": 0 },
+        "end_ms": { "type": "integer", "minimum": 1 },
+        "subtitles": {
+          "type": "array",
+          "maxItems": 500,
+          "items": { "$ref": "#/$defs/subtitle" }
+        }
+      }
+    },
+    "subtitle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start_ms", "end_ms", "text"],
+      "properties": {
+        "start_ms": { "type": "integer", "minimum": 0 },
+        "end_ms": { "type": "integer", "minimum": 1 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 84 }
+      }
+    },
+    "thumbnail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["clip_id", "at_ms", "title", "title_position", "width", "height", "format"],
+      "properties": {
+        "clip_id": { "type": "integer", "minimum": 1 },
+        "at_ms": { "type": "integer", "minimum": 0 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "title_position": { "enum": ["top", "center", "bottom"] },
+        "width": { "enum": [720, 1080, 1280, 1920] },
+        "height": { "enum": [720, 1080, 1280, 1920] },
+        "format": { "enum": ["jpg", "png"] }
+      }
+    }
+  }
+}

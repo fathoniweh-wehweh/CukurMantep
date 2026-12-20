@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "clips": [
+    {
+      "id": 1,
+      "start_ms": 12400,
+      "end_ms": 47900,
+      "subtitles": [
+        { "start_ms": 12400, "end_ms": 15200, "text": "Halo semuanya" },
+        { "start_ms": 15200, "end_ms": 19800, "text": "Hari ini kita bahas cara hemat listrik" }
+      ]
+    },
+    {
+      "id": 2,
+      "start_ms": 92000,
+      "end_ms": 120500,
+      "subtitles": [
+        { "start_ms": 92000, "end_ms": 96500, "text": "Tips kedua, matikan standby" }
+      ]
+    }
+  ],
+  "thumbnail": {
+    "clip_id": 1,
+    "at_ms": 23100,
+    "title": "Rahasia Hemat Listrik",
+    "title_position": "bottom",
+    "width": 1280,
+    "height": 720,
+    "format": "jpg"
+  }
+}

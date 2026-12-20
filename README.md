@@ -1,0 +1,52 @@
+# clipper-lite
+
+Aplikasi Android ringan untuk memotong video otomatis, menambah subtitle, dan membuat thumbnail.
+
+> Nama proyek masih placeholder. Ganti sesuai keinginan.
+
+## Target
+
+| Item | Target |
+|---|---|
+| Android | 11 (API 30) ke atas |
+| RAM | 4 GB |
+| Ukuran APK | di bawah 100 MB (batas keras 200 MB) |
+| Arsitektur CPU | arm64-v8a saja |
+
+## Prinsip desain
+
+Aplikasi dibagi menjadi tiga bagian dengan tugas yang tegas:
+
+1. **Transkripsi** (di perangkat): AI ringan (whisper.cpp, model kecil) mengubah audio menjadi teks + timestamp.
+2. **Perencana** (di luar perangkat): AI yang jauh lebih cerdas membaca transkrip lalu menghasilkan **Plan** berupa JSON kaku.
+3. **Eksekutor** (di perangkat): kode biasa, tanpa AI. Memvalidasi Plan lalu menjalankan potong video, subtitle, dan thumbnail.
+
+Aturan emas: eksekutor **tidak menebak**. Plan yang tidak valid ditolak, dan alasannya dikirim balik ke perencana untuk diperbaiki.
+
+Detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+
+## Isi repo
+
+```
+schema/plan.schema.json       Skema JSON Plan (kontrak utama)
+examples/plan.example.json    Contoh Plan valid
+docs/ARCHITECTURE.md          Alur kerja dan keputusan teknis
+docs/PLANNER_PROMPT.md        Prompt untuk AI perencana
+app/src/main/java/...         Model Plan dan validator (Kotlin murni)
+```
+
+## Roadmap
+
+- [ ] M0: proyek Android kosong (Kotlin, minSdk 30, arm64 only)
+- [ ] M1: parse + validasi Plan (unit test untuk `PlanValidator`)
+- [ ] M2: ekstrak audio 16 kHz mono
+- [ ] M3: transkripsi dengan whisper.cpp (model diunduh saat pertama kali)
+- [ ] M4: klien perencana (kirim transkrip, terima Plan, ulangi jika ditolak)
+- [ ] M5: eksekutor potong video
+- [ ] M6: subtitle
+- [ ] M7: thumbnail
+- [ ] M8: optimasi ukuran dan memori di perangkat 4 GB
+
+## Lisensi
+
+Belum dipilih. Tambahkan file `LICENSE` sebelum repo dipublikasikan secara luas.
