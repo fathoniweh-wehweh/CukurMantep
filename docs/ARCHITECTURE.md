@@ -34,6 +34,24 @@ Skema JSON (`schema/plan.schema.json`) menangkap bentuk dan tipe data. Aturan ya
 | Subtitle berada di dalam klipnya, tidak tumpang tindih | Validator |
 | `thumbnail.at_ms` berada di dalam klip yang dirujuk | Validator |
 
+## Kontrak Transkrip (M3)
+
+Keluaran tahap transkripsi, dan bahan yang dikirim ke perencana:
+
+```json
+{
+  "language": "id",
+  "model": "base-q5_1",
+  "segments": [
+    { "start_ms": 0, "end_ms": 4200, "text": "..." }
+  ]
+}
+```
+
+- Waktu dalam milidetik, relatif terhadap video sumber.
+- Keluaran mentah Whisper selalu lewat `TranscriptNormalizer` (urut, trim, potong ke durasi, hilangkan tumpang tindih), lalu `TranscriptValidator`.
+- Model diunduh oleh `ModelManager` ke penyimpanan internal: HTTPS saja, bisa dilanjutkan, dicek SHA-256, dan URL dikunci ke satu commit Hugging Face. Default `base-q5_1` (sekitar 60 MB), opsi cepat `tiny-q5_1` (sekitar 32 MB).
+
 ## Keputusan teknis
 
 - **Bahasa:** Kotlin native (bukan Flutter / React Native) demi ukuran dan memori.
