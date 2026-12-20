@@ -1,4 +1,4 @@
-package dev.CukurMantep.plan
+package dev.cukurmantep.plan
 
 sealed interface ValidationResult {
     object Ok : ValidationResult
