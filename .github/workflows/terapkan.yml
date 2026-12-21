@@ -1,6 +1,9 @@
 name: Terapkan update zip
 
 on:
+  push:
+    paths:
+      - "CukurMantep-update-*.zip"
   workflow_dispatch:
 
 permissions:
