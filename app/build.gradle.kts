@@ -1,3 +1,7 @@
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -13,9 +17,9 @@ android {
         minSdk = 30
         targetSdk = 35
         // Versi naik otomatis tiap build (menit sejak 1970), supaya selalu bisa menimpa APK lama.
-        val now = java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC)
+        val now = ZonedDateTime.now(ZoneOffset.UTC)
         versionCode = (System.currentTimeMillis() / 60_000L).toInt()
-        versionName = "0.4.0-" + now.format(java.time.format.DateTimeFormatter.ofPattern("yyMMdd.HHmm"))
+        versionName = "0.4.0-" + now.format(DateTimeFormatter.ofPattern("yyMMdd.HHmm"))
 
         // Hanya arm64 supaya APK kecil
         ndk {
