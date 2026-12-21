@@ -8,12 +8,14 @@ import java.io.File
  * sekaligus, kecuali [cancel].
  *
  * [beamSize]: 1 = greedy (tercepat), 2..5 = beam search (lebih akurat, lebih lambat).
- * Prompt pembuka dipilih otomatis dari bahasa lewat [WhisperPrompts].
+ * Prompt pembuka dipilih otomatis dari bahasa lewat [WhisperPrompts]; [glossary] (nama dan
+ * istilah khas video) ikut dimasukkan ke prompt supaya ejaannya terbawa.
  */
 class NativeWhisperEngine(
     modelFile: File,
     private val threads: Int = defaultThreads(),
     beamSize: Int = DEFAULT_BEAM_SIZE,
+    private val glossary: List<String> = emptyList(),
 ) : WhisperEngine {
 
     private val beamSize: Int = beamSize.coerceIn(1, MAX_BEAM_SIZE)
@@ -33,7 +35,7 @@ class NativeWhisperEngine(
         check(!closed) { "Engine sudah ditutup" }
         val n = WhisperNative.nativeTranscribe(
             handle, samples, count, language, threads,
-            WhisperPrompts.forLanguage(language), beamSize,
+            WhisperPrompts.forLanguage(language, glossary), beamSize,
         )
         return when {
             n == -2 -> WhisperEngine.Result.Cancelled
