@@ -12,8 +12,10 @@ android {
         applicationId = "dev.cukurmantep"
         minSdk = 30
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // Versi naik otomatis tiap build (menit sejak 1970), supaya selalu bisa menimpa APK lama.
+        val now = java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC)
+        versionCode = (System.currentTimeMillis() / 60_000L).toInt()
+        versionName = "0.4.0-" + now.format(java.time.format.DateTimeFormatter.ofPattern("yyMMdd.HHmm"))
 
         // Hanya arm64 supaya APK kecil
         ndk {
@@ -26,6 +28,17 @@ android {
             cmake {
                 arguments += "-DCMAKE_BUILD_TYPE=Release"
             }
+        }
+    }
+
+    // Kunci tanda tangan tetap (di repo) supaya tiap APK baru bisa menimpa yang lama.
+    // Ini kunci debug biasa untuk sideload pribadi, bukan kunci rilis.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
         }
     }
 

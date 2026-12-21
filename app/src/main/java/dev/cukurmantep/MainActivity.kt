@@ -39,6 +39,9 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        title = "CukurMantep v" + (runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        }.getOrNull() ?: "?")
 
         mainButton = Button(this).apply {
             setOnClickListener {

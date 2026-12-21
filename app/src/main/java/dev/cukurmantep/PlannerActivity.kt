@@ -50,6 +50,9 @@ class PlannerActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        title = "CukurMantep v" + (runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        }.getOrNull() ?: "?")
 
         saved = PlannerInputStore.loadInput(File(filesDir, PlannerInputStore.INPUT_FILE))
         val data = saved

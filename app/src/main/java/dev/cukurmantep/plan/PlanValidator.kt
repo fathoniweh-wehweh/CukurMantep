@@ -43,14 +43,14 @@ object PlanValidator {
                 errors += "$c: jumlah subtitle melebihi $MAX_SUBTITLES_PER_CLIP"
             }
             if (clip.startMs < 0) errors += "$c: start_ms negatif"
-            if (clip.endMs <= clip.startMs) errors += "$c: end_ms harus lebih besar dari start_ms"
-            if (clip.endMs > videoDurationMs) errors += "$c: end_ms melebihi durasi video"
+            if (clip.endMs <= clip.startMs) errors += "$c: end_ms harus lebih besar dari start_ms (start_ms=${clip.startMs}, end_ms=${clip.endMs})"
+            if (clip.endMs > videoDurationMs) errors += "$c: end_ms melebihi durasi video (end_ms=${clip.endMs}, durasi=$videoDurationMs)"
 
             for ((i, s) in clip.subtitles.withIndex()) {
-                val label = "$c subtitle ${i + 1}"
-                if (s.endMs <= s.startMs) errors += "$label: end_ms harus lebih besar dari start_ms"
+                val label = "$c subtitle ${i + 1} (\"${s.text.take(30)}\")"
+                if (s.endMs <= s.startMs) errors += "$label: end_ms harus lebih besar dari start_ms (start_ms=${s.startMs}, end_ms=${s.endMs})"
                 if (s.startMs < clip.startMs || s.endMs > clip.endMs) {
-                    errors += "$label: berada di luar rentang klip"
+                    errors += "$label: berada di luar rentang klip (subtitle ${s.startMs}-${s.endMs}, klip ${clip.startMs}-${clip.endMs})"
                 }
                 if (s.text.isBlank() || s.text.length > MAX_SUBTITLE_CHARS) {
                     errors += if (s.text.isBlank()) {
