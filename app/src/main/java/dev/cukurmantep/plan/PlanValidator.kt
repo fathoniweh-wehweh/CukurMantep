@@ -53,7 +53,12 @@ object PlanValidator {
                     errors += "$label: berada di luar rentang klip"
                 }
                 if (s.text.isBlank() || s.text.length > MAX_SUBTITLE_CHARS) {
-                    errors += "$label: teks harus 1..$MAX_SUBTITLE_CHARS karakter"
+                    errors += if (s.text.isBlank()) {
+                        "$label: teks harus 1..$MAX_SUBTITLE_CHARS karakter (teks kosong)"
+                    } else {
+                        "$label: teks harus 1..$MAX_SUBTITLE_CHARS karakter " +
+                            "(sekarang ${s.text.length}; pecah menjadi beberapa subtitle berurutan, bagi waktunya)"
+                    }
                 }
             }
             clip.subtitles.sortedBy { it.startMs }.zipWithNext().forEach { (a, b) ->

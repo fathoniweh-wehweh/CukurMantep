@@ -6,7 +6,8 @@ package dev.cukurmantep.plan
  *
  * Batas: [maxCorrections] pesan koreksi per sesi. Jawaban pertama + 3 koreksi = maksimal
  * 4 jawaban diperiksa; jika jawaban ke-4 masih ditolak, sesi gagal.
- * Aturannya kaku: tidak ada perbaikan otomatis terhadap isi Plan. Kotlin murni.
+ * Aturannya kaku: isi Plan tidak diperbaiki otomatis. Satu-satunya pengecualian adalah
+ * [SubtitleSplitter], yang hanya memecah subtitle > 84 karakter di batas kata. Kotlin murni.
  */
 class PlanSession(
     private val videoDurationMs: Long,
@@ -17,7 +18,7 @@ class PlanSession(
         /** Jawaban kosong; tidak dihitung sebagai percobaan. */
         object Empty : Outcome
 
-        data class Accepted(val plan: Plan) : Outcome
+        data class Accepted(val plan: Plan, val subtitlesSplit: Int = 0) : Outcome
 
         /** Ditolak; kirim [message] ke AI yang sama, lalu tempel jawaban barunya. */
         data class NeedsCorrection(
@@ -45,7 +46,7 @@ class PlanSession(
         val errors = when (val a = analyze(raw)) {
             is Analysis.Good -> {
                 isFinished = true
-                return Outcome.Accepted(a.plan)
+                return Outcome.Accepted(a.plan, a.split)
             }
             is Analysis.Bad -> a.errors
         }
@@ -64,7 +65,7 @@ class PlanSession(
     }
 
     private sealed interface Analysis {
-        data class Good(val plan: Plan) : Analysis
+        data class Good(val plan: Plan, val split: Int) : Analysis
         data class Bad(val errors: List<String>) : Analysis
     }
 
@@ -81,8 +82,10 @@ class PlanSession(
             val message = (worst.second as DecodeResult.Error).message
             return Analysis.Bad(listOf("struktur JSON tidak sesuai skema: $message"))
         }
-        return when (val v = PlanValidator.validate(ok, videoDurationMs)) {
-            ValidationResult.Ok -> Analysis.Good(ok)
+        // Subtitle terlalu panjang dipecah otomatis (tata letak saja, teks tidak diubah).
+        val fixed = SubtitleSplitter.apply(ok)
+        return when (val v = PlanValidator.validate(fixed.plan, videoDurationMs)) {
+            ValidationResult.Ok -> Analysis.Good(fixed.plan, fixed.splitCount)
             is ValidationResult.Rejected -> Analysis.Bad(v.errors)
         }
     }

@@ -149,6 +149,7 @@ class PlannerActivity : Activity() {
                     PlanJson.encode(o.plan),
                 )
                 resultView.text = "Plan DITERIMA" + (if (ok) " dan disimpan." else ", tetapi gagal menyimpan.") +
+                    (if (o.subtitlesSplit > 0) "\n(${o.subtitlesSplit} subtitle terlalu panjang dipecah otomatis.)" else "") +
                     "\n\n" + PlanSummary.describe(o.plan)
             }
             is PlanSession.Outcome.NeedsCorrection -> {

@@ -63,8 +63,9 @@ Tidak ada kode jaringan dan tidak ada API key. Pengguna menjadi "kurir" antara a
 
 1. `JsonExtractor` mengambil objek `{...}` yang kurungnya seimbang (kalimat pembuka dan blok kode diabaikan). Jawaban terpotong terdeteksi sebagai kurung tidak seimbang. Isi JSON tidak diperbaiki otomatis.
 2. `PlanJson` parse ketat (kotlinx.serialization): semua field wajib, field tambahan ditolak, angka dalam tanda kutip atau desimal ditolak.
-3. `PlanValidator` memeriksa aturan Plan (lihat tabel di atas).
-4. Lolos: Plan dinormalkan ulang dan disimpan ke `plan.json` di penyimpanan internal (bahan M5). Ditolak: `PlanCorrection` membuat pesan koreksi untuk dikirim ke chat AI yang sama.
+3. `SubtitleSplitter` memecah subtitle > 84 karakter di batas kata (teks tidak diubah, waktu dibagi sebanding panjang). Hanya tata letak; kesalahan lain tidak diperbaiki.
+4. `PlanValidator` memeriksa aturan Plan (lihat tabel di atas).
+5. Lolos: Plan dinormalkan ulang dan disimpan ke `plan.json` di penyimpanan internal (bahan M5). Ditolak: `PlanCorrection` membuat pesan koreksi untuk dikirim ke chat AI yang sama.
 
 Batas: maksimal 3 pesan koreksi. Jawaban pertama + 3 koreksi = 4 jawaban diperiksa; jika jawaban ke-4 masih ditolak, sesi gagal dan pengguna diminta memulai chat baru. Jawaban kosong tidak dihitung.
 

@@ -17,6 +17,8 @@ Aturan Plan (versi 1):
 - Klip tidak boleh tumpang tindih.
 - Setiap subtitle harus berada sepenuhnya di dalam klipnya, tidak
   tumpang tindih dengan subtitle lain, teks 1-84 karakter.
+- Ucapan yang lebih dari 84 karakter dipecah menjadi beberapa subtitle
+  berurutan, dengan waktu dibagi di antara bagian-bagiannya.
 - Maksimal 20 klip.
 - "thumbnail": clip_id merujuk ke klip yang ada, at_ms berada di dalam klip itu,
   title 1-60 karakter, title_position salah satu dari top|center|bottom,
