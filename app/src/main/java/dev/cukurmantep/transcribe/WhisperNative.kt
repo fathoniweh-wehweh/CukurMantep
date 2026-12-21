@@ -20,13 +20,18 @@ internal object WhisperNative {
     @JvmStatic external fun nativeFree(handle: Long)
     @JvmStatic external fun nativeCancel(handle: Long)
 
-    /** Jumlah segmen (>= 0), -1 jika gagal, -2 jika dibatalkan. */
+    /**
+     * Jumlah segmen (>= 0), -1 jika gagal, -2 jika dibatalkan.
+     * [initialPrompt] kosong = tanpa prompt (hanya ASCII). [beamSize] <= 1 = greedy.
+     */
     @JvmStatic external fun nativeTranscribe(
         handle: Long,
         samples: FloatArray,
         count: Int,
         language: String,
         threads: Int,
+        initialPrompt: String,
+        beamSize: Int,
     ): Int
 
     @JvmStatic external fun nativeSegmentStartMs(handle: Long, index: Int): Long
