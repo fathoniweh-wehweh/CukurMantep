@@ -40,7 +40,7 @@ app/src/main/java/...         Model Plan dan validator (Kotlin murni)
 - [1] M0: proyek Android kosong (Kotlin, minSdk 30, arm64 only)
 - [1] M1: parse + validasi Plan (unit test untuk `PlanValidator`)
 - [1] M2: ekstrak audio 16 kHz mono
-- [ ] M3: transkripsi dengan whisper.cpp (model diunduh saat pertama kali)
+- [1] M3: transkripsi dengan whisper.cpp (model diunduh saat pertama kali)
 - [ ] M4: klien perencana (kirim transkrip, terima Plan, ulangi jika ditolak)
 - [ ] M5: eksekutor potong video
 - [ ] M6: subtitle
