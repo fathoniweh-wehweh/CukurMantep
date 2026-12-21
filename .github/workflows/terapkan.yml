@@ -1,0 +1,47 @@
+name: Terapkan update zip
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Buka zip update
+        run: |
+          set -e
+          ls CukurMantep-update-*.zip
+          for z in CukurMantep-update-*.zip; do
+            unzip -o "$z"
+            git rm -q -f "$z"
+          done
+
+      - name: Simpan ke repo
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -m "Terapkan update zip"
+          git push
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Tes dan buat APK
+        run: gradle test assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
