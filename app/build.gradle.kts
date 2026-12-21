@@ -36,6 +36,13 @@ android {
         }
     }
 
+    // Skema Plan dibaca dari satu sumber (schema/plan.schema.json), tanpa salinan di kode.
+    sourceSets {
+        getByName("main") {
+            assets.srcDir("../schema")
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

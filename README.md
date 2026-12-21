@@ -41,8 +41,8 @@ app/src/main/java/...         Model Plan dan validator (Kotlin murni)
 - [1] M1: parse + validasi Plan (unit test untuk `PlanValidator`)
 - [1] M2: ekstrak audio 16 kHz mono
 - [1] M3: transkripsi dengan whisper.cpp (model diunduh saat pertama kali)
-- [ ] M4a: bangun paket permintaan (prompt + skema + transkrip), tombol Salin/Bagikan
-- [ ] M4b: tempel jawaban -> ekstrak JSON -> validasi -> terima atau buat pesan koreksi (maks 3               kali)
+- [1] M4a: bangun paket permintaan (prompt + skema + transkrip), tombol Salin/Bagikan
+- [1] M4b: tempel jawaban -> ekstrak JSON -> validasi -> terima atau buat pesan koreksi (maks 3 kali)
 - [ ] M5: eksekutor potong video
 - [ ] M6: subtitle
 - [ ] M7: thumbnail

@@ -15,6 +15,7 @@ object PlanValidator {
     const val MAX_CLIPS = 20
     const val MAX_SUBTITLE_CHARS = 84
     const val MAX_TITLE_CHARS = 60
+    const val MAX_SUBTITLES_PER_CLIP = 500
 
     private val POSITIONS = setOf("top", "center", "bottom")
     private val FORMATS = setOf("jpg", "png")
@@ -37,6 +38,10 @@ object PlanValidator {
 
         for (clip in plan.clips) {
             val c = "klip ${clip.id}"
+            if (clip.id < 1) errors += "$c: id harus bernilai 1 atau lebih"
+            if (clip.subtitles.size > MAX_SUBTITLES_PER_CLIP) {
+                errors += "$c: jumlah subtitle melebihi $MAX_SUBTITLES_PER_CLIP"
+            }
             if (clip.startMs < 0) errors += "$c: start_ms negatif"
             if (clip.endMs <= clip.startMs) errors += "$c: end_ms harus lebih besar dari start_ms"
             if (clip.endMs > videoDurationMs) errors += "$c: end_ms melebihi durasi video"

@@ -14,6 +14,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import dev.cukurmantep.audio.AudioExtractor
 import dev.cukurmantep.audio.WavInfo
+import dev.cukurmantep.plan.PlannerInputStore
+import dev.cukurmantep.plan.SavedSession
 import dev.cukurmantep.plan.ValidationResult
 import dev.cukurmantep.transcribe.ModelManager
 import dev.cukurmantep.transcribe.NativeWhisperEngine
@@ -47,6 +49,10 @@ class MainActivity : Activity() {
             text = "M3: uji transkripsi (unduh model + Whisper)"
             setOnClickListener { pickVideo(REQUEST_PICK_TRANSCRIBE) }
         }
+        val plannerButton = Button(this).apply {
+            text = "M4: perencana (salin permintaan, tempel jawaban)"
+            setOnClickListener { startActivity(Intent(this@MainActivity, PlannerActivity::class.java)) }
+        }
         val cancelButton = Button(this).apply {
             text = "Batal"
             setOnClickListener { cancelRequested = true }
@@ -68,6 +74,7 @@ class MainActivity : Activity() {
             setPadding(48, 96, 48, 48)
             addView(extractButton)
             addView(transcribeButton)
+            addView(plannerButton)
             addView(cancelButton)
             addView(glossaryInput)
             addView(status)
@@ -195,6 +202,12 @@ class MainActivity : Activity() {
             val clean = TranscriptNormalizer.normalize(transcript, durationMs)
             val validation = TranscriptValidator.validate(clean, durationMs)
 
+            // Bahan untuk M4 (layar perencana): hanya disimpan bila transkrip valid.
+            val savedForPlanner = validation == ValidationResult.Ok && PlannerInputStore.saveInput(
+                File(filesDir, PlannerInputStore.INPUT_FILE),
+                SavedSession(durationMs, glossary, clean),
+            )
+
             val mem = Debug.MemoryInfo()
             Debug.getMemoryInfo(mem)
             val transcribeSec = (afterTranscribe - afterModel) / 1000.0
@@ -215,6 +228,7 @@ class MainActivity : Activity() {
                     is ValidationResult.Rejected -> "Validasi DITOLAK:\n" + validation.errors.joinToString("\n") + "\n"
                 },
             )
+            if (savedForPlanner) sb.append("Tersimpan untuk M4 (tombol perencana).\n")
             sb.append("\n")
             for (s in clean.segments.take(MAX_SHOWN_SEGMENTS)) {
                 val sec = s.startMs / 1000
