@@ -8,6 +8,7 @@ import android.os.Debug
 import android.os.SystemClock
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -20,6 +21,7 @@ import dev.cukurmantep.transcribe.Transcriber
 import dev.cukurmantep.transcribe.TranscriptNormalizer
 import dev.cukurmantep.transcribe.TranscriptValidator
 import dev.cukurmantep.transcribe.WhisperModels
+import dev.cukurmantep.transcribe.WhisperPrompts
 import dev.cukurmantep.transcribe.WhisperTranscriber
 import java.io.File
 import java.util.concurrent.Executors
@@ -27,6 +29,7 @@ import java.util.concurrent.Executors
 class MainActivity : Activity() {
 
     private lateinit var status: TextView
+    private lateinit var glossaryInput: EditText
     private val worker = Executors.newSingleThreadExecutor()
 
     @Volatile private var cancelRequested = false
@@ -48,6 +51,12 @@ class MainActivity : Activity() {
             text = "Batal"
             setOnClickListener { cancelRequested = true }
         }
+        // Nama pembicara/channel dan istilah khas video; dimasukkan ke prompt Whisper (M3).
+        val savedGlossary = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GLOSSARY, "") ?: ""
+        glossaryInput = EditText(this).apply {
+            hint = "Glosarium (opsional): nama dan istilah, pisahkan dengan koma"
+            setText(savedGlossary)
+        }
         status = TextView(this).apply {
             text = "Pilih video untuk menguji."
             textSize = 15f
@@ -60,6 +69,7 @@ class MainActivity : Activity() {
             addView(extractButton)
             addView(transcribeButton)
             addView(cancelButton)
+            addView(glossaryInput)
             addView(status)
         }
         setContentView(ScrollView(this).apply { addView(root) })
@@ -118,6 +128,10 @@ class MainActivity : Activity() {
     private fun transcribe(uri: Uri) {
         cancelRequested = false
         show("Memproses...")
+        // Dibaca di thread UI (fungsi ini dipanggil dari onActivityResult), lalu disimpan untuk uji berikutnya.
+        val glossaryRaw = glossaryInput.text.toString()
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_GLOSSARY, glossaryRaw).apply()
+        val glossary = WhisperPrompts.parseGlossary(glossaryRaw)
         worker.execute {
             val cancelled = { cancelRequested || isFinishing }
             val wav = File(cacheDir, "audio16k.wav")
@@ -164,7 +178,7 @@ class MainActivity : Activity() {
             // 3) Transkripsi
             val result = WhisperTranscriber(
                 modelId = spec.id,
-                engineFactory = { NativeWhisperEngine(modelFile) },
+                engineFactory = { NativeWhisperEngine(modelFile, glossary = glossary) },
             ).transcribe(
                 wav,
                 onProgress = { p -> show("3/3 Transkripsi... $p%") },
@@ -187,6 +201,7 @@ class MainActivity : Activity() {
 
             val sb = StringBuilder()
             sb.append("Selesai. Model: ${spec.id}\n")
+            sb.append("Glosarium: ${glossary.size} istilah\n")
             sb.append("Durasi audio: ${"%.1f".format(audioSec)} dtk\n")
             sb.append("Ekstrak audio: ${"%.1f".format((afterAudio - timeStart) / 1000.0)} dtk\n")
             sb.append("Siapkan model: ${"%.1f".format((afterModel - afterAudio) / 1000.0)} dtk\n")
@@ -222,5 +237,7 @@ class MainActivity : Activity() {
         const val REQUEST_PICK_EXTRACT = 1001
         const val REQUEST_PICK_TRANSCRIBE = 1002
         const val MAX_SHOWN_SEGMENTS = 12
+        const val PREFS = "cukurmantep"
+        const val KEY_GLOSSARY = "glossary"
     }
 }

@@ -49,7 +49,8 @@ Keluaran tahap transkripsi, dan bahan yang dikirim ke perencana:
 ```
 
 - Waktu dalam milidetik, relatif terhadap video sumber.
-- Keluaran mentah Whisper selalu lewat `TranscriptNormalizer` (urut, trim, potong ke durasi, hilangkan tumpang tindih), lalu `TranscriptValidator`.
+- Keluaran mentah Whisper selalu lewat `TranscriptNormalizer` (urut, trim, buang anotasi non-ucapan seperti `[Musik]`, buang kredit subtitle hafalan Whisper, buang pengulangan macet, potong ke durasi, hilangkan tumpang tindih), lalu `TranscriptValidator`. Aturan lengkapnya ada di KDoc `TranscriptNormalizer`.
+- Dekode Whisper: beam search lebar 5 (`NativeWhisperEngine.DEFAULT_BEAM_SIZE`; turunkan ke 1 untuk greedy jika terlalu lambat) dan prompt pembuka per bahasa (`WhisperPrompts`) yang dipasang di setiap jendela 30 detik (`carry_initial_prompt`) supaya ejaan, tanda baca, dan huruf kapital konsisten. Prompt Indonesia bergaya obrolan podcast/vlog, dan pengguna bisa mengisi glosarium (nama pembicara, istilah khas) yang ditambahkan ke prompt dalam batas panjang tetap. Glosarium yang sama diteruskan ke perencana (lihat `docs/PLANNER_PROMPT.md`), yang merapikan teks subtitle dari konteks.
 - Model diunduh oleh `ModelManager` ke penyimpanan internal: HTTPS saja, bisa dilanjutkan, dicek SHA-256, dan URL dikunci ke satu commit Hugging Face. Default `base-q5_1` (sekitar 60 MB), opsi cepat `tiny-q5_1` (sekitar 32 MB).
 
 ## Keputusan teknis

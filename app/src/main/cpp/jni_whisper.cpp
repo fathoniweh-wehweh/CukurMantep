@@ -59,10 +59,15 @@ Java_dev_cukurmantep_transcribe_WhisperNative_nativeCancel(JNIEnv *, jclass, jlo
 }
 
 // Mengembalikan jumlah segmen (>= 0), atau -1 jika gagal, -2 jika dibatalkan.
+//
+// initial_prompt: teks pembuka untuk decoder (boleh kosong atau null = tanpa prompt). Harus ASCII
+//   karena dibaca sebagai UTF-8 termodifikasi JNI. Dipasang pada SETIAP jendela 30 detik
+//   (carry_initial_prompt), bukan hanya jendela pertama, supaya gaya ejaan/tanda baca konsisten.
+// beam_size: <= 1 berarti greedy; >= 2 berarti beam search dengan lebar itu.
 JNIEXPORT jint JNICALL
 Java_dev_cukurmantep_transcribe_WhisperNative_nativeTranscribe(
     JNIEnv *env, jclass, jlong handle, jfloatArray samples, jint n_samples,
-    jstring language, jint n_threads) {
+    jstring language, jint n_threads, jstring initial_prompt, jint beam_size) {
     Handle *h = reinterpret_cast<Handle *>(handle);
     if (h == nullptr || h->ctx == nullptr || samples == nullptr || n_samples <= 0) return -1;
     if (env->GetArrayLength(samples) < n_samples) return -1;
@@ -72,17 +77,35 @@ Java_dev_cukurmantep_transcribe_WhisperNative_nativeTranscribe(
     std::string lang_copy(lang);
     env->ReleaseStringUTFChars(language, lang);
 
+    // Disalin ke std::string: whisper_full membaca pointer ini selama berjalan.
+    std::string prompt_copy;
+    if (initial_prompt != nullptr) {
+        const char *prompt = env->GetStringUTFChars(initial_prompt, nullptr);
+        if (prompt == nullptr) return -1;
+        prompt_copy.assign(prompt);
+        env->ReleaseStringUTFChars(initial_prompt, prompt);
+    }
+
     jfloat *data = env->GetFloatArrayElements(samples, nullptr);
     if (data == nullptr) return -1;
 
     h->abort.store(false, std::memory_order_relaxed);
 
-    whisper_full_params params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
+    const bool use_beam = beam_size > 1;
+    whisper_full_params params = whisper_full_default_params(
+        use_beam ? WHISPER_SAMPLING_BEAM_SEARCH : WHISPER_SAMPLING_GREEDY);
+    if (use_beam) params.beam_search.beam_size = beam_size;
     params.n_threads = n_threads;
     params.language = lang_copy.c_str();
     params.detect_language = false;
     params.translate = false;
-    params.no_context = true;          // tiap potongan berdiri sendiri
+    // no_context hanya mengosongkan konteks di awal panggilan ini (tiap potongan 120 dtk berdiri
+    // sendiri). Di dalam satu panggilan, whisper tetap membawa teks jendela sebelumnya.
+    params.no_context = true;
+    if (!prompt_copy.empty()) {
+        params.initial_prompt = prompt_copy.c_str();
+        params.carry_initial_prompt = true;
+    }
     params.print_progress = false;
     params.print_realtime = false;
     params.print_timestamps = false;
