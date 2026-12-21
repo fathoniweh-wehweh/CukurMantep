@@ -5,8 +5,9 @@ package dev.cukurmantep.plan
  * blok ```json, atau penutup meski sudah diminta HANYA JSON. Kotlin murni.
  *
  * Yang dilakukan: mencari objek `{...}` tingkat atas yang kurung kurawalnya seimbang
- * (tanda kutip dan escape di dalam string diperhatikan). Tidak ada "perbaikan" isi JSON:
- * koma sisa, kutip tunggal, dan sejenisnya tetap dianggap salah dan akan diminta ulang.
+ * (tanda kutip dan escape di dalam string diperhatikan), lalu membuang escape Markdown
+ * ([stripMarkdownEscapes]). Tidak ada "perbaikan" isi JSON: koma sisa, kutip tunggal,
+ * dan sejenisnya tetap dianggap salah dan akan diminta ulang.
  */
 object JsonExtractor {
     const val MAX_RESPONSE_CHARS = 500_000
@@ -42,7 +43,7 @@ object JsonExtractor {
                     Result.Found(out)
                 }
             }
-            out += text.substring(i, end + 1)
+            out += stripMarkdownEscapes(text.substring(i, end + 1))
             i = end + 1
         }
         return if (out.isEmpty()) {
@@ -50,6 +51,39 @@ object JsonExtractor {
         } else {
             Result.Found(out)
         }
+    }
+
+    /** Escape yang sah di dalam string JSON: \" \\ \/ \b \f \n \r \t \uXXXX. */
+    private const val VALID_ESCAPES = "\"\\/bfnrtu"
+
+    /**
+     * Menyalin dari tampilan chat sering menambah backslash gaya Markdown, mis. `\[` `\]` `\_`.
+     * JSON sah tidak pernah memuatnya: di luar string backslash tidak boleh ada, dan di dalam
+     * string hanya [VALID_ESCAPES] yang boleh mengikutinya. Jadi membuangnya tidak mengubah
+     * arti JSON yang sah; yang dibuang hanya sisa penyalinan.
+     */
+    fun stripMarkdownEscapes(candidate: String): String {
+        if ('\\' !in candidate) return candidate
+        val sb = StringBuilder(candidate.length)
+        var inString = false
+        var i = 0
+        while (i < candidate.length) {
+            val ch = candidate[i]
+            if (ch == '\\') {
+                val next = candidate.getOrNull(i + 1)
+                if (inString && next != null && next in VALID_ESCAPES) {
+                    sb.append(ch).append(next)
+                    i += 2
+                } else {
+                    i++ // backslash tidak sah: buang, huruf berikutnya diproses seperti biasa
+                }
+                continue
+            }
+            if (ch == '"') inString = !inString
+            sb.append(ch)
+            i++
+        }
+        return sb.toString()
     }
 
     /** Indeks `}` yang menutup `{` di [start], atau -1 bila tidak ada. */
