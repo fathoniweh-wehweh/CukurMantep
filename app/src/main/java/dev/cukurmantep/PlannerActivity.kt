@@ -25,24 +25,28 @@ import dev.cukurmantep.plan.SavedSession
 import java.io.File
 
 /**
- * Layar M4. Tanpa jaringan dan tanpa API key: pengguna menyalin paket permintaan ke chatbot
- * pilihannya (atau membagikannya ke aplikasinya), lalu menempel jawabannya di sini.
+ * Layar M4, versi ringkas. Tanpa jaringan dan tanpa API key.
  *
- *  M4a: bangun paket permintaan (instruksi + skema + transkrip), tombol Salin/Bagikan.
- *  M4b: tempel jawaban -> ekstrak JSON -> validasi -> terima, atau pesan koreksi (maks 3 kali).
+ *  1) "Kirim ke AI"  : bagikan paket permintaan ke aplikasi AI pilihan (Gemini, ChatGPT, dst).
+ *  2) Salin jawaban AI, kembali ke sini: kolom jawaban terisi otomatis (atau tempel manual).
+ *  3) "Periksa jawaban": diterima, atau muncul tombol "Kirim koreksi ke AI" (maks 3 kali).
+ *
+ * Tombol lain hanya muncul saat dibutuhkan.
  */
 class PlannerActivity : Activity() {
 
     private var saved: SavedSession? = null
     private var request: PlanRequest? = null
     private var session: PlanSession? = null
+    private var lastCorrection: String = ""
 
     private lateinit var requestInfo: TextView
+    private lateinit var sendButton: Button
     private lateinit var answerInput: EditText
+    private lateinit var checkButton: Button
+    private lateinit var correctionButton: Button
+    private lateinit var resetButton: Button
     private lateinit var resultView: TextView
-    private lateinit var correctionView: TextView
-    private lateinit var correctionButtons: LinearLayout
-    private var lastCorrection: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,22 +55,12 @@ class PlannerActivity : Activity() {
         val data = saved
 
         requestInfo = TextView(this).apply { textSize = 14f }
-        val copyButton = Button(this).apply {
-            text = "Salin paket permintaan"
-            setOnClickListener { request?.let { copyText(it.text, "Paket permintaan", it.tooLargeToCopy) } }
+        sendButton = Button(this).apply {
+            text = "Kirim ke AI"
+            setOnClickListener { request?.let { sendToAi(it.text, it.tooLargeToShare, it.tooLargeToCopy) } }
         }
-        val shareButton = Button(this).apply {
-            text = "Bagikan paket permintaan"
-            setOnClickListener {
-                request?.let {
-                    if (it.tooLargeToShare) toast("Terlalu panjang untuk Bagikan; pakai Salin.")
-                    else shareText(it.text)
-                }
-            }
-        }
-
         answerInput = EditText(this).apply {
-            hint = "Tempel jawaban AI di sini"
+            hint = "Jawaban AI: salin dari AI lalu kembali ke sini (terisi otomatis), atau tempel manual"
             minLines = 6
             maxLines = 12
             gravity = Gravity.TOP
@@ -74,73 +68,43 @@ class PlannerActivity : Activity() {
                 InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         }
-        val pasteButton = Button(this).apply {
-            text = "Tempel dari clipboard"
-            setOnClickListener { answerInput.setText(readClipboard()) }
-        }
-        val checkButton = Button(this).apply {
+        checkButton = Button(this).apply {
             text = "Periksa jawaban"
             setOnClickListener { check() }
         }
-        val resetButton = Button(this).apply {
-            text = "Mulai ulang sesi"
+        correctionButton = Button(this).apply {
+            text = "Kirim koreksi ke AI"
+            visibility = View.GONE
+            setOnClickListener { sendToAi(lastCorrection, false, false) }
+        }
+        resetButton = Button(this).apply {
+            text = "Mulai ulang"
+            visibility = View.GONE
             setOnClickListener { resetSession() }
         }
-
         resultView = TextView(this).apply {
             textSize = 15f
             setPadding(0, 24, 0, 0)
             setTextIsSelectable(true)
         }
-        correctionView = TextView(this).apply {
-            textSize = 14f
-            setPadding(0, 16, 0, 0)
-            setTextIsSelectable(true)
-            visibility = View.GONE
-        }
-        correctionButtons = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            addView(Button(context).apply {
-                text = "Salin pesan koreksi"
-                setOnClickListener { copyText(lastCorrection, "Pesan koreksi", false) }
-            })
-            addView(Button(context).apply {
-                text = "Bagikan pesan koreksi"
-                setOnClickListener { shareText(lastCorrection) }
-            })
-        }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 96, 48, 48)
-            addView(TextView(context).apply {
-                text = "M4a. Kirim ke AI perencana"
-                textSize = 18f
-            })
             addView(requestInfo)
-            addView(copyButton)
-            addView(shareButton)
-            addView(TextView(context).apply {
-                text = "\nM4b. Tempel jawaban AI"
-                textSize = 18f
-            })
+            addView(sendButton)
             addView(answerInput)
-            addView(pasteButton)
             addView(checkButton)
+            addView(correctionButton)
             addView(resetButton)
             addView(resultView)
-            addView(correctionView)
-            addView(correctionButtons)
         }
         setContentView(ScrollView(this).apply { addView(root) })
 
         if (data == null) {
-            requestInfo.text = "Belum ada transkrip. Jalankan uji M3 (transkripsi) sampai " +
-                "\"Validasi: OK\" di layar utama, lalu buka layar ini lagi."
-            copyButton.isEnabled = false
-            shareButton.isEnabled = false
-            pasteButton.isEnabled = false
+            requestInfo.text = "Belum ada transkrip. Pilih video di layar utama sampai selesai, " +
+                "lalu tekan \"Lanjut: buat rencana\"."
+            sendButton.isEnabled = false
             checkButton.isEnabled = false
             return
         }
@@ -150,29 +114,36 @@ class PlannerActivity : Activity() {
         request = req
         session = PlanSession(data.videoDurationMs)
         requestInfo.text = buildString {
-            append("${req.segmentCount} segmen, ${req.chars} karakter (sekitar ${req.approxTokens} token).\n")
-            append("Tempel ke chatbot (Gemini, ChatGPT, Claude, dll.), lalu salin jawabannya.")
-            if (req.isLong) {
-                append("\nPeringatan: panjang. Chatbot gratis bisa menolak atau memotong jawaban.")
-            }
-            if (req.tooLargeToCopy) {
-                append("\nTerlalu panjang untuk satu permintaan; pakai video yang lebih pendek.")
-            }
+            append("${req.segmentCount} segmen, sekitar ${req.approxTokens} token.")
+            if (req.isLong) append("\nPanjang: chatbot gratis bisa menolak atau memotong jawaban.")
+            if (req.tooLargeToCopy) append("\nTerlalu panjang untuk satu permintaan; pakai video yang lebih pendek.")
+        }
+        if (req.tooLargeToCopy) sendButton.isEnabled = false
+    }
+
+    /** Saat pengguna kembali dari aplikasi AI, isi kolom jawaban dari clipboard (bila terlihat seperti JSON). */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus || session == null || session?.isFinished == true) return
+        if (answerInput.text.isNotBlank()) return
+        val clip = readClipboard()
+        if (clip.length >= MIN_ANSWER_CHARS && '{' in clip && '}' in clip && !clip.startsWith("=== INSTRUKSI")) {
+            answerInput.setText(clip)
         }
     }
 
     private fun check() {
         val s = session ?: return
         if (s.isFinished) {
-            resultView.text = "Sesi sudah selesai. Tekan \"Mulai ulang sesi\" untuk mencoba lagi."
+            resultView.text = "Sesi sudah selesai. Tekan \"Mulai ulang\" untuk mencoba lagi."
             return
         }
         when (val o = s.submit(answerInput.text.toString())) {
             PlanSession.Outcome.Empty -> {
-                resultView.text = "Tempel jawaban AI dulu."
+                resultView.text = "Isi jawaban AI dulu."
             }
             is PlanSession.Outcome.Accepted -> {
-                hideCorrection()
+                showFinished()
                 val ok = PlannerInputStore.writeAtomic(
                     File(filesDir, PlannerInputStore.PLAN_FILE),
                     PlanJson.encode(o.plan),
@@ -182,23 +153,29 @@ class PlannerActivity : Activity() {
             }
             is PlanSession.Outcome.NeedsCorrection -> {
                 lastCorrection = o.message
+                correctionButton.visibility = View.VISIBLE
                 resultView.text = "Plan DITOLAK (koreksi ${o.number}/${o.max}):\n" +
-                    o.errors.take(MAX_ERRORS_ON_SCREEN).joinToString("\n") { "- $it" } +
-                    (if (o.errors.size > MAX_ERRORS_ON_SCREEN) "\n- ...dan ${o.errors.size - MAX_ERRORS_ON_SCREEN} lainnya" else "") +
-                    "\n\nKirim pesan koreksi di bawah ke chat AI yang sama, lalu tempel jawaban barunya."
-                correctionView.text = o.message
-                correctionView.visibility = View.VISIBLE
-                correctionButtons.visibility = View.VISIBLE
+                    errorLines(o.errors) +
+                    "\n\nTekan \"Kirim koreksi ke AI\", lalu salin jawaban barunya dan kembali ke sini."
                 answerInput.setText("")
             }
             is PlanSession.Outcome.Failed -> {
-                hideCorrection()
+                showFinished()
                 resultView.text = "GAGAL setelah ${o.correctionsUsed} koreksi. Kesalahan terakhir:\n" +
-                    o.errors.take(MAX_ERRORS_ON_SCREEN).joinToString("\n") { "- $it" } +
-                    "\n\nCoba chat AI baru (atau AI lain) dengan paket permintaan yang sama, " +
-                    "lalu tekan \"Mulai ulang sesi\"."
+                    errorLines(o.errors) +
+                    "\n\nCoba chat AI baru (atau AI lain), lalu tekan \"Mulai ulang\"."
             }
         }
+    }
+
+    private fun errorLines(errors: List<String>): String =
+        errors.take(MAX_ERRORS_ON_SCREEN).joinToString("\n") { "- $it" } +
+            (if (errors.size > MAX_ERRORS_ON_SCREEN) "\n- ...dan ${errors.size - MAX_ERRORS_ON_SCREEN} lainnya" else "")
+
+    private fun showFinished() {
+        correctionButton.visibility = View.GONE
+        resetButton.visibility = View.VISIBLE
+        lastCorrection = ""
     }
 
     private fun resetSession() {
@@ -206,22 +183,12 @@ class PlannerActivity : Activity() {
         session = PlanSession(data.videoDurationMs)
         answerInput.setText("")
         resultView.text = ""
-        hideCorrection()
-    }
-
-    private fun hideCorrection() {
-        correctionView.visibility = View.GONE
-        correctionButtons.visibility = View.GONE
+        correctionButton.visibility = View.GONE
+        resetButton.visibility = View.GONE
         lastCorrection = ""
     }
 
     private fun clipboard() = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-
-    private fun copyText(text: String, label: String, tooLarge: Boolean) {
-        if (tooLarge) return toast("Terlalu panjang untuk clipboard.")
-        clipboard().setPrimaryClip(ClipData.newPlainText(label, text))
-        toast("$label disalin (${text.length} karakter)")
-    }
 
     private fun readClipboard(): String {
         val clip = clipboard().primaryClip ?: return ""
@@ -229,18 +196,26 @@ class PlannerActivity : Activity() {
         return clip.getItemAt(0).coerceToText(this)?.toString() ?: ""
     }
 
-    private fun shareText(text: String) {
+    /** Satu jalur kirim: Bagikan. Bila terlalu panjang untuk Bagikan, otomatis disalin ke clipboard. */
+    private fun sendToAi(text: String, tooLargeToShare: Boolean, tooLargeToCopy: Boolean) {
+        if (text.isEmpty()) return
+        if (tooLargeToCopy) return toast("Terlalu panjang untuk dikirim.")
+        if (tooLargeToShare) {
+            clipboard().setPrimaryClip(ClipData.newPlainText("Permintaan", text))
+            return toast("Terlalu panjang untuk Bagikan, sudah disalin. Tempel di aplikasi AI.")
+        }
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        startActivity(Intent.createChooser(send, "Bagikan ke AI"))
+        startActivity(Intent.createChooser(send, "Kirim ke AI"))
     }
 
-    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
     private companion object {
         const val SCHEMA_ASSET = "plan.schema.json"
         const val MAX_ERRORS_ON_SCREEN = 12
+        const val MIN_ANSWER_CHARS = 30
     }
 }

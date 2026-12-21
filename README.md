@@ -43,6 +43,7 @@ app/src/main/java/...         Model Plan dan validator (Kotlin murni)
 - [1] M3: transkripsi dengan whisper.cpp (model diunduh saat pertama kali)
 - [1] M4a: bangun paket permintaan (prompt + skema + transkrip), tombol Salin/Bagikan
 - [1] M4b: tempel jawaban -> ekstrak JSON -> validasi -> terima atau buat pesan koreksi (maks 3 kali)
+- [1] M4c: transkripsi jalan di latar (foreground service, aman ditinggal), layar disederhanakan (satu tombol Kirim ke AI, jawaban terisi otomatis dari clipboard)
 - [ ] M5: eksekutor potong video
 - [ ] M6: subtitle
 - [ ] M7: thumbnail

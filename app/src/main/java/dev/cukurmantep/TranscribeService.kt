@@ -1,0 +1,261 @@
+package dev.cukurmantep
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.Uri
+import android.os.Debug
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
+import dev.cukurmantep.audio.AudioExtractor
+import dev.cukurmantep.audio.WavInfo
+import dev.cukurmantep.plan.PlannerInputStore
+import dev.cukurmantep.plan.SavedSession
+import dev.cukurmantep.plan.ValidationResult
+import dev.cukurmantep.transcribe.ModelManager
+import dev.cukurmantep.transcribe.NativeWhisperEngine
+import dev.cukurmantep.transcribe.Transcriber
+import dev.cukurmantep.transcribe.TranscriptNormalizer
+import dev.cukurmantep.transcribe.TranscriptValidator
+import dev.cukurmantep.transcribe.WhisperModels
+import dev.cukurmantep.transcribe.WhisperPrompts
+import dev.cukurmantep.transcribe.WhisperTranscriber
+import java.io.File
+
+/**
+ * Menjalankan alur ekstrak audio -> unduh model -> transkripsi sebagai foreground service.
+ * Dengan begitu Android tidak membekukan proses saat pengguna pindah ke aplikasi lain.
+ * Progres dibaca layar utama lewat [TranscribeState] dan juga tampil di notifikasi.
+ */
+class TranscribeService : Service() {
+
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var worker: Thread? = null
+    @Volatile private var lastNotifyAt = 0L
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val channel = NotificationChannel(CHANNEL_ID, "Proses video", NotificationManager.IMPORTANCE_LOW)
+        manager().createNotificationChannel(channel)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Wajib segera memanggil startForeground setelah startForegroundService.
+        startForeground(
+            NOTIF_ID,
+            buildProgress("Menyiapkan...", -1),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+        )
+
+        val uri: Uri? = intent?.data
+        if (uri == null || worker?.isAlive == true) {
+            if (worker?.isAlive != true) {
+                TranscribeState.running = false
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            return START_NOT_STICKY
+        }
+        val glossaryRaw = intent?.getStringExtra(EXTRA_GLOSSARY) ?: ""
+
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cukurmantep:transcribe")
+            .apply { acquire(MAX_WAKE_MS) }
+
+        worker = Thread({
+            try {
+                process(uri, glossaryRaw)
+            } catch (t: Throwable) {
+                TranscribeState.ready = false
+                TranscribeState.text = "Gagal: ${t.message ?: t.javaClass.simpleName}"
+            } finally {
+                conclude()
+            }
+        }, "cukur-transcribe").also { it.start() }
+
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        releaseWakeLock()
+        super.onDestroy()
+    }
+
+    /** Alur yang sama dengan uji M3 sebelumnya, hanya dipindah ke service. */
+    private fun process(uri: Uri, glossaryRaw: String) {
+        val glossary = WhisperPrompts.parseGlossary(glossaryRaw)
+        val cancelled = { TranscribeState.cancelRequested }
+        val wav = File(cacheDir, "audio16k.wav")
+        val timeStart = SystemClock.elapsedRealtime()
+
+        // 1) Audio
+        report("1/3 Mengekstrak audio... 0%", 0)
+        val extracted = AudioExtractor().extract(
+            context = this,
+            source = uri,
+            output = wav,
+            onProgress = { p -> report("1/3 Mengekstrak audio... $p%", p) },
+            isCancelled = cancelled,
+        )
+        when (extracted) {
+            is AudioExtractor.Result.Failure -> return finish("Gagal (audio): ${extracted.reason}")
+            AudioExtractor.Result.Cancelled -> return finish("Dibatalkan")
+            is AudioExtractor.Result.Success -> Unit
+        }
+        val audioSec = WavInfo.durationMs(wav) / 1000.0
+
+        // 2) Model
+        val spec = WhisperModels.DEFAULT
+        report("2/3 Menyiapkan model ${spec.id}...", -1)
+        var lastUpdate = 0L
+        val model = ModelManager(File(filesDir, "models")).ensure(
+            spec,
+            onProgress = { done, total ->
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastUpdate > 300) {
+                    lastUpdate = now
+                    val pct = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else -1
+                    val totalText = if (total > 0) "${total / 1_000_000}" else "?"
+                    report("2/3 Mengunduh model... ${done / 1_000_000} / $totalText MB", pct)
+                }
+            },
+            isCancelled = cancelled,
+        )
+        val modelFile = when (model) {
+            is ModelManager.Result.Ready -> model.file
+            is ModelManager.Result.Failure -> return finish("Gagal (model): ${model.reason}")
+            ModelManager.Result.Cancelled -> return finish("Dibatalkan")
+        }
+        val afterModel = SystemClock.elapsedRealtime()
+
+        // 3) Transkripsi. Potongan 60 dtk + greedy: progres lebih sering naik dan jauh lebih cepat.
+        report("3/3 Transkripsi... 0%", 0)
+        val result = WhisperTranscriber(
+            modelId = spec.id,
+            engineFactory = { NativeWhisperEngine(modelFile, beamSize = BEAM_SIZE, glossary = glossary) },
+            chunkSeconds = CHUNK_SECONDS,
+        ).transcribe(
+            wav,
+            onProgress = { p -> report("3/3 Transkripsi... $p%", p) },
+            isCancelled = cancelled,
+        )
+        val transcript = when (result) {
+            is Transcriber.Result.Success -> result.transcript
+            is Transcriber.Result.Failure -> return finish("Gagal (transkripsi): ${result.reason}")
+            Transcriber.Result.Cancelled -> return finish("Dibatalkan")
+        }
+        val afterTranscribe = SystemClock.elapsedRealtime()
+
+        val durationMs = WavInfo.durationMs(wav)
+        val clean = TranscriptNormalizer.normalize(transcript, durationMs)
+        val validation = TranscriptValidator.validate(clean, durationMs)
+
+        val saved = validation == ValidationResult.Ok && PlannerInputStore.saveInput(
+            File(filesDir, PlannerInputStore.INPUT_FILE),
+            SavedSession(durationMs, glossary, clean),
+        )
+
+        val mem = Debug.MemoryInfo()
+        Debug.getMemoryInfo(mem)
+        val transcribeSec = (afterTranscribe - afterModel) / 1000.0
+
+        val sb = StringBuilder()
+        sb.append(if (saved) "Selesai. Transkrip siap dipakai perencana.\n" else "Selesai, tetapi transkrip belum bisa dipakai.\n")
+        sb.append("Durasi audio: ${"%.1f".format(audioSec)} dtk, transkripsi ${"%.1f".format(transcribeSec)} dtk")
+        if (audioSec > 0) sb.append(" (${"%.2f".format(transcribeSec / audioSec)}x)")
+        sb.append("\nTotal: ${"%.1f".format((afterTranscribe - timeStart) / 1000.0)} dtk, memori ${mem.totalPss / 1024} MB\n")
+        sb.append("Segmen: ${clean.segments.size}\n")
+        if (validation is ValidationResult.Rejected) {
+            sb.append("Validasi DITOLAK:\n").append(validation.errors.joinToString("\n")).append("\n")
+        }
+        sb.append("\n")
+        for (s in clean.segments.take(MAX_SHOWN_SEGMENTS)) {
+            val sec = s.startMs / 1000
+            sb.append("[%02d:%02d] %s\n".format(sec / 60, sec % 60, s.text))
+        }
+        if (clean.segments.size > MAX_SHOWN_SEGMENTS) {
+            sb.append("... (${clean.segments.size - MAX_SHOWN_SEGMENTS} segmen lagi)")
+        }
+        finish(sb.toString(), ready = saved)
+    }
+
+    private fun finish(text: String, ready: Boolean = false) {
+        TranscribeState.text = text
+        TranscribeState.ready = ready
+    }
+
+    private fun report(text: String, percent: Int) {
+        TranscribeState.text = text
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastNotifyAt >= 1000) {
+            lastNotifyAt = now
+            manager().notify(NOTIF_ID, buildProgress(text, percent))
+        }
+    }
+
+    private fun conclude() {
+        TranscribeState.running = false
+        releaseWakeLock()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        val firstLine = TranscribeState.text.lineSequence().firstOrNull().orEmpty()
+        manager().notify(DONE_ID, buildDone(firstLine))
+        stopSelf()
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            wakeLock?.takeIf { it.isHeld }?.release()
+        } catch (_: Exception) {
+        }
+        wakeLock = null
+    }
+
+    private fun manager() = getSystemService(NotificationManager::class.java)
+
+    private fun openAppIntent(): PendingIntent = PendingIntent.getActivity(
+        this,
+        0,
+        Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    private fun buildProgress(text: String, percent: Int): Notification =
+        Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentTitle("CukurMantep sedang bekerja")
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openAppIntent())
+            .apply { if (percent >= 0) setProgress(100, percent, false) else setProgress(0, 0, true) }
+            .build()
+
+    private fun buildDone(text: String): Notification =
+        Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("CukurMantep")
+            .setContentText(text)
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent())
+            .build()
+
+    companion object {
+        const val EXTRA_GLOSSARY = "glossary"
+        private const val CHANNEL_ID = "proses"
+        private const val NOTIF_ID = 1
+        private const val DONE_ID = 2
+        private const val MAX_WAKE_MS = 3L * 60 * 60 * 1000
+
+        // 1 = greedy (tercepat). Naikkan ke 2..5 bila ingin lebih akurat tapi lebih lambat.
+        private const val BEAM_SIZE = 1
+        private const val CHUNK_SECONDS = 60
+        private const val MAX_SHOWN_SEGMENTS = 8
+    }
+}
