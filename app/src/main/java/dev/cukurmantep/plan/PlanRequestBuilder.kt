@@ -87,8 +87,9 @@ object PlanRequestBuilder {
             if (ranges.isNotEmpty()) {
                 append("Hanya rentang berikut (ms) yang ditranskrip: ")
                 append(ranges.joinToString(", ") { "${it[0]}-${it[1]}" })
-                append(". Setiap klip WAJIB berada di dalam salah satu rentang. Buat paling banyak satu klip ")
-                append("per rentang, abaikan min_count, dan rapikan awal serta akhirnya di batas kalimat.\n")
+                append(". Setiap klip WAJIB berada di dalam salah satu rentang. Satu rentang bisa berisi gabungan ")
+                append("beberapa momen berdekatan: buat satu klip per momen, tanpa tumpang tindih. ")
+                append("Abaikan min_count, dan rapikan awal serta akhirnya di batas kalimat.\n")
             }
             if (hasCampaign) append(CAMPAIGN_TASK)
             append("Balas sekarang dengan HANYA satu objek JSON Plan yang memenuhi skema.")

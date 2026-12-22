@@ -2,6 +2,8 @@ package dev.cukurmantep
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -21,6 +23,7 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import dev.cukurmantep.plan.ClipRanges
+import dev.cukurmantep.plan.MomentPrompt
 
 /**
  * Layar utama, sengaja minim tombol:
@@ -34,6 +37,8 @@ class MainActivity : Activity() {
     private lateinit var glossaryInput: EditText
     private lateinit var rangesInput: EditText
     private lateinit var mainButton: Button
+    private lateinit var linkInput: EditText
+    private lateinit var momentButton: Button
     private lateinit var plannerButton: Button
     private lateinit var progress: ProgressBar
     private lateinit var languageSpinner: Spinner
@@ -74,6 +79,15 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             minLines = 2
         }
+        linkInput = EditText(this).apply {
+            hint = "Link video YouTube (untuk minta momen ke AI)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        momentButton = Button(this).apply {
+            text = "1. Minta momen ke AI"
+            setOnClickListener { askMoments() }
+        }
+        Ui.style(momentButton, main = false)
         val savedLanguage = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_LANGUAGE, "id")
         languageSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(
@@ -96,7 +110,7 @@ class MainActivity : Activity() {
             val pad = Ui.dp(this@MainActivity, 12)
             setPadding(pad, pad, pad, pad)
             addView(Ui.steps(this@MainActivity, 1))
-            addView(Ui.card(this@MainActivity, "Video", languageSpinner, glossaryInput, rangesInput, mainButton, progress, elapsed, plannerButton, status))
+            addView(Ui.card(this@MainActivity, "Video", languageSpinner, glossaryInput, linkInput, momentButton, rangesInput, mainButton, progress, elapsed, plannerButton, status))
         }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
@@ -121,6 +135,8 @@ class MainActivity : Activity() {
         plannerButton.visibility = if (!running && TranscribeState.ready) View.VISIBLE else View.GONE
         glossaryInput.isEnabled = !running
         rangesInput.isEnabled = !running
+        linkInput.isEnabled = !running
+        momentButton.isEnabled = !running
         progress.visibility = if (running) View.VISIBLE else View.GONE
         val percent = TranscribeState.percent
         // Selama persen belum naik, garisnya dibuat bergerak supaya terlihat masih bekerja.
@@ -138,6 +154,28 @@ class MainActivity : Activity() {
             shownText = t
             status.text = t
         }
+    }
+
+    /** AI ke-1: memilih momen dari link, sebelum transkripsi. Jawabannya ditempel ke kolom rentang. */
+    private fun askMoments() {
+        val link = linkInput.text.toString().trim()
+        if (!link.startsWith("https://") || link.any { it.isWhitespace() }) {
+            Toast.makeText(this, "Isi link video yang diawali https://", Toast.LENGTH_LONG).show()
+            return
+        }
+        val prompt = MomentPrompt.build(link)
+        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager)
+            .setPrimaryClip(ClipData.newPlainText("Permintaan momen", prompt))
+        Toast.makeText(
+            this,
+            "Tersalin. Lampirkan file syarat di chat AI, lalu tempel jawabannya ke kolom rentang.",
+            Toast.LENGTH_LONG,
+        ).show()
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, prompt)
+        }
+        startActivity(Intent.createChooser(send, "Kirim ke AI"))
     }
 
     private fun pickVideo() {
