@@ -25,7 +25,7 @@ Transkripsi di HP adalah bagian paling lama dan paling panas, jadi hanya momen t
 
 1. **Proyek.** Isi nama proyek, pilih video mentah, tempel link YouTube, masukkan file syarat (PDF/gambar/teks) dan aset (logo dll). Belum ada transkripsi.
 2. **Minta momen ke AI.** Aplikasi membagikan perintah + link + file syarat ke AI yang bisa menonton video (mis. Gemini). Jawabannya ditempel kembali.
-3. **Cek momen.** Putar, centang pakai/buang, geser awal/akhir.
+3. **Cek momen** di layar potong. Putar 1x-5x, geser awal/akhir atau ketik waktunya, tambah/hapus clip.
 4. **Subtitle**, hanya untuk momen terpilih. Pilih salah satu:
    - di HP (Whisper), lalu teksnya dirapikan AI; atau
    - audio potongan dikirim ke AI, hasil SRT diimpor. HP tetap adem, tetapi waktu teksnya wajib dicek.
@@ -104,7 +104,7 @@ Teks wajib dan teks konteks **bukan** subtitle. Ketiganya tidak boleh saling men
 - [ ] Nama proyek dan folder per proyek
 - [ ] Simpan file syarat di proyek, ikut dibagikan ke AI
 - [ ] AI ke-1 mengembalikan momen **dan** syarat (JSON)
-- [ ] Daftar momen: putar, centang, geser waktu
+- [x] Layar potong: putar 1x-5x, garis waktu per clip, geser atau ketik waktu (perlu diuji di HP)
 - [ ] Ambil audio hanya pada rentang (sekarang seluruh video)
 - [ ] Simpan transkrip per klip
 - [ ] Peringatan larangan AI

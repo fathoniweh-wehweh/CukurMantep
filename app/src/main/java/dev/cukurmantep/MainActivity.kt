@@ -44,6 +44,7 @@ class MainActivity : Activity() {
     private lateinit var mainButton: Button
     private lateinit var pickButton: Button
     private lateinit var videoInfo: TextView
+    private lateinit var cutButton: Button
     private var videoUri: Uri? = null
     private var videoMs = 0L
     private lateinit var linkInput: EditText
@@ -70,6 +71,11 @@ class MainActivity : Activity() {
 
         pickButton = Button(this).apply { setOnClickListener { pickVideo() } }
         videoInfo = TextView(this)
+        cutButton = Button(this).apply {
+            text = "Cek dan geser potongan"
+            setOnClickListener { openCutter() }
+        }
+        Ui.style(cutButton, main = false)
         mainButton = Button(this).apply {
             setOnClickListener {
                 if (TranscribeState.running) TranscribeState.cancelRequested = true else confirmTranscribe()
@@ -121,7 +127,7 @@ class MainActivity : Activity() {
             val pad = Ui.dp(this@MainActivity, 12)
             setPadding(pad, pad, pad, pad)
             addView(Ui.steps(this@MainActivity, 1))
-            addView(Ui.card(this@MainActivity, "Video", languageSpinner, pickButton, videoInfo, glossaryInput, linkInput, momentButton, rangesInput, mainButton, progress, elapsed, plannerButton, status))
+            addView(Ui.card(this@MainActivity, "Video", languageSpinner, pickButton, videoInfo, glossaryInput, linkInput, momentButton, rangesInput, cutButton, mainButton, progress, elapsed, plannerButton, status))
         }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
@@ -147,6 +153,7 @@ class MainActivity : Activity() {
         mainButton.isEnabled = running || videoUri != null
         pickButton.text = if (videoUri == null) "1. Pilih video" else "1. Ganti video"
         pickButton.isEnabled = !running
+        cutButton.isEnabled = !running && videoUri != null
         plannerButton.visibility = if (!running && TranscribeState.ready) View.VISIBLE else View.GONE
         glossaryInput.isEnabled = !running
         rangesInput.isEnabled = !running
@@ -206,6 +213,11 @@ class MainActivity : Activity() {
     @Deprecated("Dipakai agar tetap ringan tanpa AndroidX")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_CUT && resultCode == RESULT_OK) {
+            val ranges = data?.getStringExtra(CutActivity.EXTRA_RANGES) ?: return
+            rangesInput.setText(ranges)
+            return
+        }
         if (requestCode != REQUEST_PICK || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         if (TranscribeState.running) return
@@ -225,6 +237,27 @@ class MainActivity : Activity() {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_VIDEO, uri.toString()).apply()
         showVideo(uri)
         render()
+    }
+
+    private fun openCutter() {
+        val uri = videoUri ?: return
+        // Pemutar dan ekspor sama-sama memakai codec video, jadi bergantian saja.
+        if (ExportState.running) {
+            Toast.makeText(this, "Tunggu pemotongan video selesai dulu.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (ClipRanges.parse(rangesInput.text.toString()) == null) {
+            Toast.makeText(this, "Rentang klip tidak terbaca. Contoh: 02:10-03:40", Toast.LENGTH_LONG).show()
+            return
+        }
+        val intent = Intent(this, CutActivity::class.java).apply {
+            setData(uri)
+            putExtra(CutActivity.EXTRA_RANGES, rangesInput.text.toString())
+            putExtra(CutActivity.EXTRA_DURATION, videoMs)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, REQUEST_CUT)
     }
 
     /** Nama dan durasi, untuk dicocokkan dengan video di link. */
@@ -307,6 +340,7 @@ class MainActivity : Activity() {
 
     private companion object {
         const val REQUEST_PICK = 1002
+        const val REQUEST_CUT = 1004
         const val REQUEST_NOTIF = 1003
         const val PREFS = "cukurmantep"
         const val KEY_GLOSSARY = "glossary"

@@ -1,0 +1,82 @@
+package dev.cukurmantep
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.view.MotionEvent
+import android.view.View
+import dev.cukurmantep.plan.Cut
+import kotlin.math.abs
+
+/**
+ * Garis waktu berisi blok potongan. Dipakai dua kali: seluruh video (ketuk untuk memilih)
+ * dan tampilan dekat satu klip ([draggable], tepi blok bisa digeser).
+ */
+class TimelineView(context: Context, private val draggable: Boolean) : View(context) {
+    var from = 0L
+    var to = 1L
+    var cuts: List<Cut> = emptyList()
+    var selected = -1
+    var playhead = 0L
+
+    var onSeek: (Long) -> Unit = {}
+    var onEdge: (start: Boolean, ms: Long) -> Unit = { _, _ -> }
+    var onRelease: () -> Unit = {}
+
+    private var edge = 0 // 0 = tidak ada, 1 = awal, 2 = akhir
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val density = resources.displayMetrics.density
+
+    private fun x(ms: Long) = (ms - from).toFloat() / (to - from).coerceAtLeast(1) * width
+
+    override fun onDraw(canvas: Canvas) {
+        val h = height.toFloat()
+        paint.color = Color.parseColor("#DCE3E1")
+        canvas.drawRect(0f, h * 0.2f, width.toFloat(), h * 0.8f, paint)
+        paint.textSize = 12 * density
+        paint.textAlign = Paint.Align.CENTER
+        cuts.forEachIndexed { i, c ->
+            val left = x(c.startMs)
+            val right = x(c.endMs)
+            paint.color = Color.parseColor(if (i == selected) "#00695C" else "#80A8A0")
+            canvas.drawRect(left, h * 0.2f, maxOf(right, left + 2 * density), h * 0.8f, paint)
+            paint.color = Color.WHITE
+            val label = if (draggable) "Clip ${i + 1}" else "${i + 1}"
+            if (right - left > paint.measureText(label)) {
+                canvas.drawText(label, (left + right) / 2, h / 2 + 4 * density, paint)
+            }
+            if (draggable && i == selected) {
+                paint.color = Color.parseColor("#004D40")
+                canvas.drawRect(left - 4 * density, 0f, left + 4 * density, h, paint)
+                canvas.drawRect(right - 4 * density, 0f, right + 4 * density, h, paint)
+            }
+        }
+        paint.color = Color.RED
+        val p = x(playhead)
+        canvas.drawRect(p - density, 0f, p + density, h, paint)
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        val ms = (from + (e.x / width.coerceAtLeast(1) * (to - from)).toLong()).coerceIn(from, to)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent.requestDisallowInterceptTouchEvent(true)
+                edge = 0
+                val c = cuts.getOrNull(selected)
+                if (draggable && c != null) {
+                    val a = abs(e.x - x(c.startMs))
+                    val b = abs(e.x - x(c.endMs))
+                    if (minOf(a, b) < 24 * density) edge = if (a <= b) 1 else 2
+                }
+                if (edge == 0) onSeek(ms)
+            }
+            MotionEvent.ACTION_MOVE -> if (edge != 0) onEdge(edge == 1, ms) else onSeek(ms)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                edge = 0
+                onRelease()
+            }
+        }
+        return true
+    }
+}
