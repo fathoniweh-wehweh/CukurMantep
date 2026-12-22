@@ -19,6 +19,7 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Spinner
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -26,6 +27,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import dev.cukurmantep.plan.CaptionText
 import dev.cukurmantep.plan.ClipLength
 import dev.cukurmantep.plan.ClipOptions
 import dev.cukurmantep.plan.DecodeResult
@@ -71,6 +73,7 @@ class PlannerActivity : Activity() {
     private lateinit var exportView: TextView
 
     private var hasPlan = false
+    private var hasCampaign = false
     private var options = ClipOptions()
     private lateinit var lengthSpinner: Spinner
     private lateinit var countInfo: TextView
@@ -85,6 +88,9 @@ class PlannerActivity : Activity() {
     private lateinit var urlInput: EditText
     private lateinit var styleBox: LinearLayout
     private lateinit var wishInput: EditText
+    private lateinit var campaignCheck: CheckBox
+    private lateinit var captionButton: Button
+    private lateinit var persistentInput: EditText
     private val ui = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
@@ -216,6 +222,28 @@ class PlannerActivity : Activity() {
         }
 
         styleBox = buildStyleBox()
+        styleBox.visibility = View.GONE
+        val styleButton = Button(this).apply {
+            text = "Gaya subtitle & teks atas"
+            setOnClickListener {
+                styleBox.visibility = if (styleBox.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            }
+        }
+        campaignCheck = CheckBox(this).apply {
+            text = "Ada syarat kampanye (lampirkan file di chat AI)"
+            isChecked = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_CAMPAIGN, false)
+            setOnCheckedChangeListener { _, checked ->
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_CAMPAIGN, checked).apply()
+                saved?.let {
+                    if (!hasPlan) resetSession()
+                    prepareRequest(it)
+                }
+            }
+        }
+        captionButton = Button(this).apply {
+            text = "Salin caption"
+            setOnClickListener { copyCaption() }
+        }
 
         // Opsi yang jarang dipakai disembunyikan, tapi terbuka bila sudah ada isinya.
         val advanced = LinearLayout(this).apply {
@@ -235,8 +263,7 @@ class PlannerActivity : Activity() {
         }
 
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { visibility = View.GONE }
-        subtitleCard = Ui.card(this, "Subtitle", styleBox, editButton, exportButton, progress, exportView)
-        subtitleCard.visibility = View.GONE
+        subtitleCard = Ui.card(this, "Hasil", styleButton, styleBox, captionButton, editButton, exportButton, progress, exportView)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val pad = Ui.dp(this@PlannerActivity, 12)
@@ -245,10 +272,10 @@ class PlannerActivity : Activity() {
             addView(stepView)
             addView(subtitleCard)
             addView(Ui.card(this@PlannerActivity, "Pengaturan klip", videoInfo, lengthSpinner, customRow, countInfo, requestInfo))
-            addView(Ui.card(this@PlannerActivity, "Kirim ke AI", translateSpinner, advancedButton, advanced, sendButton, copyButton))
+            addView(Ui.card(this@PlannerActivity, "Kirim ke AI", campaignCheck, translateSpinner, advancedButton, advanced, sendButton, copyButton))
             addView(Ui.card(this@PlannerActivity, "Jawaban AI", answerInput, checkButton, correctionButton, resetButton, resultView))
         }
-        for (b in listOf(sendButton, copyButton, checkButton, correctionButton, resetButton, editButton, exportButton, advancedButton)) {
+        for (b in listOf(sendButton, copyButton, checkButton, correctionButton, resetButton, editButton, exportButton, advancedButton, styleButton, captionButton)) {
             Ui.style(b, main = false)
         }
         scroll = ScrollView(this).apply {
@@ -303,9 +330,19 @@ class PlannerActivity : Activity() {
         resetSession()
         prepareRequest(data)
         request?.let {
-            if (!copyOnly) sendToAi(it.text, it.tooLargeToShare, it.tooLargeToCopy)
-            else if (it.tooLargeToCopy) toast("Terlalu panjang untuk disalin.")
-            else copyForBrowser(it.text)
+            val deliver = {
+                if (!copyOnly) sendToAi(it.text, it.tooLargeToShare, it.tooLargeToCopy)
+                else if (it.tooLargeToCopy) toast("Terlalu panjang untuk disalin.")
+                else copyForBrowser(it.text)
+            }
+            if (!campaignCheck.isChecked) {
+                deliver()
+            } else {
+                AlertDialog.Builder(this)
+                    .setMessage("Di chat AI, lampirkan file syarat kampanye SEBELUM menekan kirim.")
+                    .setPositiveButton("Mengerti") { _, _ -> deliver() }
+                    .show()
+            }
         }
     }
 
@@ -321,9 +358,10 @@ class PlannerActivity : Activity() {
             data.transcript, data.videoDurationMs, data.glossary, schema, options,
             urlInput.text.toString(), wishInput.text.toString(),
             translateToIndonesian = translateSpinner.selectedItemPosition == 1,
+            hasCampaign = campaignCheck.isChecked,
         )
         request = req
-        session = PlanSession(data.videoDurationMs, options = options)
+        session = newSession(data)
         requestInfo.text = when {
             req.tooLargeToCopy -> "Video terlalu panjang untuk sekali kirim. Pakai video yang lebih pendek."
             req.isLong -> "Video panjang: chatbot gratis bisa menolak atau memotong jawaban."
@@ -334,6 +372,49 @@ class PlannerActivity : Activity() {
         if (!hasPlan) showEstimate()
     }
 
+    private fun newSession(data: SavedSession) =
+        PlanSession(data.videoDurationMs, options = options, requireCampaign = campaignCheck.isChecked)
+
+    /** Teks wajib dari kampanye mengisi kolom teks atas; dibersihkan lagi untuk video tanpa kampanye. */
+    private fun applyCampaignText(plan: Plan) {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val campaign = plan.campaign
+        if (campaign != null) {
+            persistentInput.setText(campaign.persistentText)
+        } else if (prefs.getBoolean(KEY_TEXT_FROM_CAMPAIGN, false)) {
+            persistentInput.setText("")
+        }
+        prefs.edit().putBoolean(KEY_TEXT_FROM_CAMPAIGN, campaign != null).apply()
+    }
+
+    private fun copyCaption() {
+        val data = saved ?: return
+        val campaign = loadStoredPlan(data.videoDurationMs)?.campaign ?: return
+        clipboard().setPrimaryClip(ClipData.newPlainText("Caption", CaptionText.post(campaign)))
+        toast("Caption tersalin.")
+    }
+
+    /** Langsung potong. Bila syarat melarang editing AI, pengguna ditanya dulu. */
+    private fun startAfterAccept(plan: Plan) {
+        applyCampaignText(plan)
+        val campaign = plan.campaign
+        val notes = campaign?.todo.orEmpty().joinToString("\n") { "- $it" }
+        if (campaign != null && campaign.aiBan.isNotBlank()) {
+            AlertDialog.Builder(this)
+                .setTitle("Syarat melarang editing AI")
+                .setMessage("\"${campaign.aiBan}\"\n\nKlip ini dipilih oleh AI. Pastikan dulu ke penyelenggara.")
+                .setPositiveButton("Tetap potong") { _, _ -> if (!ExportState.running) toggleExport() }
+                .setNegativeButton("Jangan dulu", null)
+                .show()
+            return
+        }
+        if (!ExportState.running) toggleExport()
+        if (notes.isNotEmpty()) {
+            AlertDialog.Builder(this).setTitle("Perlu kamu lakukan").setMessage(notes)
+                .setPositiveButton("Tutup", null).show()
+        }
+    }
+
     private fun showEstimate() {
         val data = saved ?: return
         val range = options.countRange(data.videoDurationMs)
@@ -342,6 +423,7 @@ class PlannerActivity : Activity() {
     }
 
     private fun showPlan(plan: Plan, note: String = "Rencana tersimpan.") {
+        hasCampaign = plan.campaign != null
         countInfo.text = "Jumlah klip: ${plan.clips.size} (hasil dari AI)"
         resultView.text = note + "\n\n" + PlanSummary.describe(plan)
     }
@@ -412,11 +494,10 @@ class PlannerActivity : Activity() {
     private fun renderExport() {
         val running = ExportState.running
         editButton.visibility = if (!running && hasPlan) View.VISIBLE else View.GONE
-        styleBox.visibility = if (!running && hasPlan) View.VISIBLE else View.GONE
+        captionButton.visibility = if (hasPlan && hasCampaign) View.VISIBLE else View.GONE
         exportButton.visibility = if (running || hasPlan) View.VISIBLE else View.GONE
         exportButton.text = if (running) "Batal potong" else "Potong video"
         if (exportView.text.toString() != ExportState.text) exportView.text = ExportState.text
-        subtitleCard.visibility = if (running || hasPlan || ExportState.text.isNotEmpty()) View.VISIBLE else View.GONE
         progress.visibility = if (running) View.VISIBLE else View.GONE
         val percent = ExportState.percent
         progress.isIndeterminate = percent < 0
@@ -451,7 +532,7 @@ class PlannerActivity : Activity() {
             show()
         }
         show()
-        val persistent = EditText(this).apply {
+        persistentInput = EditText(this).apply {
             hint = "Teks wajib di atas video (boleh kosong)"
             filters = arrayOf(InputFilter.LengthFilter(HeaderLayout.MAX_PERSISTENT_CHARS))
             setText(HeaderText.load(this@PlannerActivity))
@@ -463,7 +544,7 @@ class PlannerActivity : Activity() {
         }
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(persistent)
+            addView(persistentInput)
             addView(TextView(this@PlannerActivity).apply {
                 text = "Tampil dari awal sampai akhir tiap klip. Bila ada teks di atas, " +
                     "subtitle posisi \"Atas\" dipindah ke bawah."
@@ -528,7 +609,7 @@ class PlannerActivity : Activity() {
                 )
                 if (ok) {
                     scroll.scrollTo(0, 0)
-                    openEditor()
+                    startAfterAccept(o.plan)
                 }
             }
             is PlanSession.Outcome.NeedsCorrection -> {
@@ -570,7 +651,7 @@ class PlannerActivity : Activity() {
         hasPlan = false
         if (!ExportState.running) ExportState.text = ""
         renderExport()
-        session = PlanSession(data.videoDurationMs, options = options)
+        session = newSession(data)
         answerInput.setText("")
         resultView.text = ""
         correctionButton.visibility = View.GONE
@@ -613,6 +694,8 @@ class PlannerActivity : Activity() {
         const val KEY_URL_VIDEO = "video_url_for"
         const val KEY_WISH = "ai_wish"
         const val KEY_TRANSLATE = "translate_id"
+        const val KEY_CAMPAIGN = "has_campaign"
+        const val KEY_TEXT_FROM_CAMPAIGN = "text_from_campaign"
         const val SCHEMA_ASSET = "plan.schema.json"
         const val MAX_ERRORS_ON_SCREEN = 12
         const val MIN_ANSWER_CHARS = 30

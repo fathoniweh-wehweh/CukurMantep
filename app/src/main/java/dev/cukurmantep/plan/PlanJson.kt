@@ -26,7 +26,7 @@ object PlanJson {
 
     /** Field yang harus berupa angka polos di JSON. */
     private val NUMERIC_KEYS = setOf(
-        "version", "id", "start_ms", "end_ms",
+        "version", "id", "start_ms", "end_ms", "min_seconds", "max_seconds",
     )
 
     fun decode(text: String): DecodeResult = try {

@@ -14,6 +14,7 @@ class PlanSession(
     private val decode: (String) -> DecodeResult = PlanJson::decode,
     val maxCorrections: Int = MAX_CORRECTIONS,
     private val options: ClipOptions? = null,
+    private val requireCampaign: Boolean = false,
 ) {
     sealed interface Outcome {
         /** Jawaban kosong; tidak dihitung sebagai percobaan. */
@@ -84,10 +85,16 @@ class PlanSession(
             return Analysis.Bad(listOf("struktur JSON tidak sesuai skema: $message"))
         }
         // Subtitle terlalu panjang dipecah otomatis (tata letak saja, teks tidak diubah).
-        val fixed = SubtitleSplitter.apply(ok)
+        // Kampanye yang tidak diminta dibuang, supaya tidak mengubah teks atau batas durasi.
+        val fixed = SubtitleSplitter.apply(if (requireCampaign) ok else ok.copy(campaign = null))
         val v = PlanValidator.validate(fixed.plan, videoDurationMs)
         val errors = (v as? ValidationResult.Rejected)?.errors.orEmpty() +
-            options?.check(fixed.plan, videoDurationMs).orEmpty()
+            options?.check(fixed.plan, videoDurationMs).orEmpty() +
+            if (requireCampaign && fixed.plan.campaign == null) {
+                listOf("field campaign wajib ada: baca syarat kampanye yang dilampirkan di chat ini")
+            } else {
+                emptyList()
+            }
         return if (errors.isEmpty()) Analysis.Good(fixed.plan, fixed.splitCount) else Analysis.Bad(errors)
     }
 

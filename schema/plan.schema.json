@@ -12,9 +12,25 @@
       "minItems": 1,
       "maxItems": 20,
       "items": { "$ref": "#/$defs/clip" }
-    }
+    },
+    "campaign": { "$ref": "#/$defs/campaign" }
   },
   "$defs": {
+    "campaign": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["persistent_text", "caption", "hashtags", "tags", "todo", "ai_ban", "min_seconds", "max_seconds"],
+      "properties": {
+        "persistent_text": { "type": "string", "maxLength": 80 },
+        "caption": { "type": "string", "maxLength": 1000 },
+        "hashtags": { "type": "array", "maxItems": 20, "items": { "type": "string" } },
+        "tags": { "type": "array", "maxItems": 10, "items": { "type": "string" } },
+        "todo": { "type": "array", "maxItems": 20, "items": { "type": "string" } },
+        "ai_ban": { "type": "string" },
+        "min_seconds": { "type": "integer", "minimum": 0 },
+        "max_seconds": { "type": "integer", "minimum": 0 }
+      }
+    },
     "clip": {
       "type": "object",
       "additionalProperties": false,

@@ -27,6 +27,19 @@ object PlanValidator {
             errors += "jumlah klip harus 1..$MAX_CLIPS"
         }
 
+        plan.campaign?.let { k ->
+            if (k.persistentText.length > HeaderLayout.MAX_PERSISTENT_CHARS) {
+                errors += "campaign.persistent_text maksimal ${HeaderLayout.MAX_PERSISTENT_CHARS} karakter"
+            }
+            if (k.caption.length > 1000) errors += "campaign.caption maksimal 1000 karakter"
+            if (k.hashtags.size > 20 || k.tags.size > 10 || k.todo.size > 20) {
+                errors += "campaign: maksimal 20 hashtags, 10 tags, 20 todo"
+            }
+            if (k.minSeconds < 0 || k.maxSeconds < 0 || (k.maxSeconds > 0 && k.minSeconds > k.maxSeconds)) {
+                errors += "campaign: min_seconds dan max_seconds tidak valid"
+            }
+        }
+
         val ids = plan.clips.map { it.id }
         if (ids.distinct().size != ids.size) {
             errors += "id klip tidak boleh duplikat"

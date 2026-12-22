@@ -44,11 +44,18 @@ data class ClipOptions(val length: ClipLength = ClipLength.MEDIUM) {
         if (plan.clips.size > most) {
             errors += "jumlah klip maksimal $most (sekarang ${plan.clips.size})"
         }
-        val min = minMs(videoDurationMs)
+        // Batas durasi dari syarat kampanye menggantikan pilihan di layar.
+        val campaignMin = (plan.campaign?.minSeconds ?: 0) * 1000L
+        val campaignMax = (plan.campaign?.maxSeconds ?: 0) * 1000L
+        var min = if (campaignMin > 0) minOf(campaignMin, videoDurationMs) else minMs(videoDurationMs)
+        var max = if (campaignMax > 0) campaignMax else length.maxMs
+        if (min > max) {
+            if (campaignMin > 0) max = ClipLength.CUSTOM_SECONDS.last * 1000L else min = 0
+        }
         for (clip in plan.clips) {
             val duration = clip.endMs - clip.startMs
-            if (duration < min || duration > length.maxMs) {
-                errors += "klip ${clip.id}: durasi harus $min..${length.maxMs} ms (sekarang $duration ms)"
+            if (duration < min || duration > max) {
+                errors += "klip ${clip.id}: durasi harus $min..$max ms (sekarang $duration ms)"
             }
         }
         return errors

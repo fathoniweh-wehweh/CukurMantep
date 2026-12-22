@@ -8,6 +8,24 @@ import kotlinx.serialization.Serializable
 data class Plan(
     val version: Int,
     val clips: List<Clip>,
+    /** Hanya ada bila pengguna melampirkan syarat kampanye. */
+    val campaign: Campaign? = null,
+)
+
+/** Syarat kampanye yang dibaca AI dari file lampiran. Bila objeknya ada, semua field wajib. */
+@Serializable
+data class Campaign(
+    @SerialName("persistent_text") val persistentText: String,
+    val caption: String,
+    val hashtags: List<String>,
+    val tags: List<String>,
+    /** Syarat yang tidak bisa dikerjakan aplikasi. */
+    val todo: List<String>,
+    /** Kutipan larangan editing AI dari syarat; kosong bila tidak ada. */
+    @SerialName("ai_ban") val aiBan: String,
+    /** 0 berarti syarat tidak menyebut batas. */
+    @SerialName("min_seconds") val minSeconds: Int,
+    @SerialName("max_seconds") val maxSeconds: Int,
 )
 
 @Serializable

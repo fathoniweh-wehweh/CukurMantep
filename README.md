@@ -49,7 +49,7 @@ app/src/main/java/...         Model Plan dan validator (Kotlin murni)
 - [ ] M5: eksekutor potong video
 - [ ] M6: subtitle
 - [ ] M7a: teks wajib permanen + teks konteks per klip (Plan versi 2)
-- [ ] M7b: Profil Kampanye (impor syarat lewat AI, konfirmasi, peringatan larangan)
+- [ ] M7b: satu alur kampanye: lampirkan syarat di chat AI, klip + caption langsung jadi di Download/CukurMantep
 - [ ] M7c: mode manual tanpa AI perencana
 - [ ] M7d: caption siap salin, daftar centang, riwayat klip
 - [ ] M7e: opsional: 9:16, logo, gambar penutup

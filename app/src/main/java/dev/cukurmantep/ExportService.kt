@@ -25,6 +25,7 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import dev.cukurmantep.plan.CaptionText
 import dev.cukurmantep.plan.Clip
 import dev.cukurmantep.plan.DecodeResult
 import dev.cukurmantep.plan.HeaderLayout
@@ -38,7 +39,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Eksekutor M5: memotong klip sesuai Plan, satu per satu, ke Movies/CukurMantep.
+ * Eksekutor M5: memotong klip sesuai Plan, satu per satu, ke Download/CukurMantep.
  * Transformer wajib dipakai dari satu thread (di sini main thread); kerja beratnya
  * dilakukan di thread internal Media3. Hanya penyalinan ke galeri yang dipindah
  * ke thread sendiri.
@@ -49,6 +50,7 @@ class ExportService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var transformer: Transformer? = null
     private var clips: List<Clip> = emptyList()
+    private var captionText = ""
     private var index = 0
     private var done = 0
     private var active = false
@@ -102,6 +104,7 @@ class ExportService : Service() {
 
         source = Uri.parse(session.videoUri)
         clips = plan.clips.sortedBy { it.startMs }
+        captionText = CaptionText.file(plan)
         stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         startedAt = SystemClock.elapsedRealtime()
         wakeLock = getSystemService(PowerManager::class.java)
@@ -128,7 +131,8 @@ class ExportService : Service() {
         if (ExportState.cancelRequested) return finish("Dibatalkan.")
         if (index >= clips.size) {
             val seconds = (SystemClock.elapsedRealtime() - startedAt) / 1000
-            return finish("Selesai dalam $seconds dtk.")
+            val note = if (captionText.isNotEmpty() && !saveCaption()) " caption.txt gagal disimpan." else ""
+            return finish("Selesai dalam $seconds dtk.$note")
         }
         val clip = clips[index]
         val temp = tempFile()
@@ -199,24 +203,40 @@ class ExportService : Service() {
 
     private fun copyToGallery(file: File, name: String): Boolean {
         val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, name)
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, FOLDER)
-            put(MediaStore.Video.Media.IS_PENDING, 1)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, FOLDER)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         var target: Uri? = null
         return try {
-            val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
             val uri = contentResolver.insert(collection, values) ?: return false
             target = uri
             val output = contentResolver.openOutputStream(uri) ?: error("tidak bisa menulis")
             output.use { out -> file.inputStream().use { it.copyTo(out) } }
-            contentResolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+            contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             true
         } catch (e: Exception) {
             target?.let { runCatching { contentResolver.delete(it, null, null) } }
             false
         }
+    }
+
+    /** caption_<waktu>.txt di folder yang sama dengan klip. */
+    private fun saveCaption(): Boolean = try {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "caption_$stamp.txt")
+            put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, FOLDER)
+        }
+        val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val uri = contentResolver.insert(collection, values) ?: error("tidak bisa membuat berkas")
+        val output = contentResolver.openOutputStream(uri) ?: error("tidak bisa menulis")
+        output.use { it.write(captionText.toByteArray()) }
+        true
+    } catch (e: Exception) {
+        false
     }
 
     private fun report(percent: Int) {
@@ -283,7 +303,7 @@ class ExportService : Service() {
         const val CHANNEL_ID = "proses"
         const val NOTIF_ID = 3
         const val DONE_ID = 4
-        const val FOLDER = "Movies/CukurMantep"
+        const val FOLDER = "Download/CukurMantep"
         const val MAX_WAKE_MS = 2L * 60 * 60 * 1000
     }
 }
