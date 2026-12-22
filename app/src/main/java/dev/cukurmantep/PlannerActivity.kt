@@ -6,6 +6,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -15,13 +17,17 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import dev.cukurmantep.plan.DecodeResult
+import dev.cukurmantep.plan.Plan
 import dev.cukurmantep.plan.PlanJson
 import dev.cukurmantep.plan.PlanRequest
 import dev.cukurmantep.plan.PlanRequestBuilder
 import dev.cukurmantep.plan.PlanSession
 import dev.cukurmantep.plan.PlanSummary
+import dev.cukurmantep.plan.PlanValidator
 import dev.cukurmantep.plan.PlannerInputStore
 import dev.cukurmantep.plan.SavedSession
+import dev.cukurmantep.plan.ValidationResult
 import java.io.File
 
 /**
@@ -30,6 +36,7 @@ import java.io.File
  *  1) "Kirim ke AI"  : bagikan paket permintaan ke aplikasi AI pilihan (Gemini, ChatGPT, dst).
  *  2) Salin jawaban AI, kembali ke sini: kolom jawaban terisi otomatis (atau tempel manual).
  *  3) "Periksa jawaban": diterima, atau muncul tombol "Kirim koreksi ke AI" (maks 3 kali).
+ *  4) "Potong video"   : muncul setelah Plan diterima.
  *
  * Tombol lain hanya muncul saat dibutuhkan.
  */
@@ -47,6 +54,17 @@ class PlannerActivity : Activity() {
     private lateinit var correctionButton: Button
     private lateinit var resetButton: Button
     private lateinit var resultView: TextView
+    private lateinit var exportButton: Button
+    private lateinit var exportView: TextView
+
+    private var hasPlan = false
+    private val ui = Handler(Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            renderExport()
+            ui.postDelayed(this, 500)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -91,10 +109,20 @@ class PlannerActivity : Activity() {
             setTextIsSelectable(true)
         }
 
+        exportButton = Button(this).apply {
+            setOnClickListener { toggleExport() }
+        }
+        exportView = TextView(this).apply {
+            textSize = 15f
+            setTextIsSelectable(true)
+        }
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 96, 48, 48)
             addView(requestInfo)
+            addView(exportButton)
+            addView(exportView)
             addView(sendButton)
             addView(answerInput)
             addView(checkButton)
@@ -122,12 +150,58 @@ class PlannerActivity : Activity() {
             if (req.tooLargeToCopy) append("\nTerlalu panjang untuk satu permintaan; pakai video yang lebih pendek.")
         }
         if (req.tooLargeToCopy) sendButton.isEnabled = false
+
+        // Plan yang sudah diterima tetap bisa dipotong walau layar ini sempat ditutup.
+        val stored = loadStoredPlan(data.videoDurationMs)
+        if (stored != null) {
+            hasPlan = true
+            resetButton.visibility = View.VISIBLE
+            resultView.text = "Plan tersimpan.\n\n" + PlanSummary.describe(stored)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ui.post(tick)
+    }
+
+    override fun onPause() {
+        ui.removeCallbacks(tick)
+        super.onPause()
+    }
+
+    private fun loadStoredPlan(durationMs: Long): Plan? {
+        val file = File(filesDir, PlannerInputStore.PLAN_FILE)
+        if (!file.isFile) return null
+        val plan = (PlanJson.decode(file.readText()) as? DecodeResult.Ok)?.plan ?: return null
+        return plan.takeIf { PlanValidator.validate(it, durationMs) == ValidationResult.Ok }
+    }
+
+    private fun renderExport() {
+        val running = ExportState.running
+        exportButton.visibility = if (running || hasPlan) View.VISIBLE else View.GONE
+        exportButton.text = if (running) "Batal potong" else "Potong video"
+        if (exportView.text.toString() != ExportState.text) exportView.text = ExportState.text
+    }
+
+    private fun toggleExport() {
+        if (ExportState.running) {
+            ExportState.cancelRequested = true
+            return
+        }
+        if (TranscribeState.running) return toast("Tunggu transkripsi selesai dulu.")
+        if (saved?.videoUri.isNullOrEmpty()) {
+            return toast("Video sumber belum tercatat. Pilih videonya lagi di layar utama.")
+        }
+        ExportState.begin()
+        startForegroundService(Intent(this, ExportService::class.java))
+        renderExport()
     }
 
     /** Saat pengguna kembali dari aplikasi AI, isi kolom jawaban dari clipboard (bila terlihat seperti JSON). */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus || session == null || session?.isFinished == true) return
+        if (!hasFocus || hasPlan || session == null || session?.isFinished == true) return
         if (answerInput.text.isNotBlank()) return
         val clip = readClipboard()
         if (clip.length >= MIN_ANSWER_CHARS && '{' in clip && '}' in clip && !clip.startsWith("=== INSTRUKSI")) {
@@ -151,6 +225,9 @@ class PlannerActivity : Activity() {
                     File(filesDir, PlannerInputStore.PLAN_FILE),
                     PlanJson.encode(o.plan),
                 )
+                hasPlan = ok
+                if (!ExportState.running) ExportState.text = ""
+                renderExport()
                 resultView.text = "Plan DITERIMA" + (if (ok) " dan disimpan." else ", tetapi gagal menyimpan.") +
                     (if (o.subtitlesSplit > 0) "\n(${o.subtitlesSplit} subtitle terlalu panjang dipecah otomatis.)" else "") +
                     "\n\n" + PlanSummary.describe(o.plan)
@@ -184,6 +261,9 @@ class PlannerActivity : Activity() {
 
     private fun resetSession() {
         val data = saved ?: return
+        hasPlan = false
+        if (!ExportState.running) ExportState.text = ""
+        renderExport()
         session = PlanSession(data.videoDurationMs)
         answerInput.setText("")
         resultView.text = ""

@@ -14,6 +14,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 
 /**
  * Layar utama, sengaja minim tombol:
@@ -98,6 +99,11 @@ class MainActivity : Activity() {
     }
 
     private fun pickVideo() {
+        // Satu pekerjaan berat saja, supaya muat di RAM 4 GB.
+        if (ExportState.running) {
+            Toast.makeText(this, "Tunggu pemotongan video selesai dulu.", Toast.LENGTH_LONG).show()
+            return
+        }
         // Android 13+ butuh izin notifikasi agar progres terlihat saat aplikasi ditinggal.
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

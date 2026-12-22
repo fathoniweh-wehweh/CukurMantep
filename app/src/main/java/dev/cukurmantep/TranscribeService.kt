@@ -159,8 +159,10 @@ class TranscribeService : Service() {
 
         val saved = validation == ValidationResult.Ok && PlannerInputStore.saveInput(
             File(filesDir, PlannerInputStore.INPUT_FILE),
-            SavedSession(durationMs, glossary, clean),
+            SavedSession(durationMs, glossary, clean, uri.toString()),
         )
+        // Plan lama milik video sebelumnya, jangan sampai dipakai memotong video baru.
+        if (saved) File(filesDir, PlannerInputStore.PLAN_FILE).delete()
 
         val mem = Debug.MemoryInfo()
         Debug.getMemoryInfo(mem)

@@ -12,6 +12,8 @@ data class SavedSession(
     @SerialName("video_duration_ms") val videoDurationMs: Long,
     val glossary: List<String>,
     val transcript: Transcript,
+    /** Video sumber untuk eksekutor. Kosong pada data lama (sebelum M5). */
+    @SerialName("video_uri") val videoUri: String = "",
 )
 
 /** Simpan/baca file kecil di penyimpanan internal. Penulisan atomik (tulis sementara, lalu ganti nama). */

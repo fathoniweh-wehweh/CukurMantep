@@ -1,0 +1,271 @@
+package dev.cukurmantep
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.ContentValues
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.Uri
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.MediaStore
+import androidx.media3.common.MediaItem
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
+import dev.cukurmantep.plan.Clip
+import dev.cukurmantep.plan.DecodeResult
+import dev.cukurmantep.plan.PlanJson
+import dev.cukurmantep.plan.PlanValidator
+import dev.cukurmantep.plan.PlannerInputStore
+import dev.cukurmantep.plan.ValidationResult
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Eksekutor M5: memotong klip sesuai Plan, satu per satu, ke Movies/CukurMantep.
+ * Transformer wajib dipakai dari satu thread (di sini main thread); kerja beratnya
+ * dilakukan di thread internal Media3. Hanya penyalinan ke galeri yang dipindah
+ * ke thread sendiri.
+ */
+class ExportService : Service() {
+
+    private val ui = Handler(Looper.getMainLooper())
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var transformer: Transformer? = null
+    private var clips: List<Clip> = emptyList()
+    private var index = 0
+    private var done = 0
+    private var active = false
+    private lateinit var source: Uri
+    private var stamp = ""
+    private var startedAt = 0L
+
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!active) return
+            if (ExportState.cancelRequested && transformer != null) {
+                transformer?.cancel()
+                return finish("Dibatalkan.")
+            }
+            transformer?.let {
+                val holder = ProgressHolder()
+                val state = it.getProgress(holder)
+                val percent = if (state == Transformer.PROGRESS_STATE_AVAILABLE) holder.progress else -1
+                report(percent)
+            }
+            ui.postDelayed(this, 700)
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        manager().createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "Proses video", NotificationManager.IMPORTANCE_LOW),
+        )
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(NOTIF_ID, progressNotification("Menyiapkan...", -1), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        if (active) return START_NOT_STICKY
+        active = true
+        index = 0
+        done = 0
+
+        // Baca ulang dan validasi lagi: eksekutor tidak menebak.
+        val session = PlannerInputStore.loadInput(File(filesDir, PlannerInputStore.INPUT_FILE))
+        val planFile = File(filesDir, PlannerInputStore.PLAN_FILE)
+        val plan = if (planFile.isFile) (PlanJson.decode(planFile.readText()) as? DecodeResult.Ok)?.plan else null
+        if (session == null || session.videoUri.isEmpty() || plan == null ||
+            PlanValidator.validate(plan, session.videoDurationMs) != ValidationResult.Ok
+        ) {
+            finish("Gagal: Plan atau video sumber tidak ditemukan.")
+            return START_NOT_STICKY
+        }
+
+        source = Uri.parse(session.videoUri)
+        clips = plan.clips.sortedBy { it.startMs }
+        stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        startedAt = SystemClock.elapsedRealtime()
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cukurmantep:export")
+            .apply { acquire(MAX_WAKE_MS) }
+
+        exportNext()
+        ui.post(tick)
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        active = false
+        ui.removeCallbacks(tick)
+        transformer?.cancel()
+        transformer = null
+        releaseWakeLock()
+        ExportState.running = false
+        super.onDestroy()
+    }
+
+    private fun exportNext() {
+        if (!active) return
+        if (ExportState.cancelRequested) return finish("Dibatalkan.")
+        if (index >= clips.size) {
+            val seconds = (SystemClock.elapsedRealtime() - startedAt) / 1000
+            return finish("Selesai dalam $seconds dtk.")
+        }
+        val clip = clips[index]
+        val temp = tempFile()
+        temp.delete()
+        report(-1)
+
+        try {
+            val item = MediaItem.Builder()
+                .setUri(source)
+                .setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(clip.startMs)
+                        .setEndPositionMs(clip.endMs)
+                        .build(),
+                )
+                .build()
+            val t = Transformer.Builder(this)
+                .addListener(object : Transformer.Listener {
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                        transformer = null
+                        save(temp, clip)
+                    }
+
+                    override fun onError(
+                        composition: Composition,
+                        exportResult: ExportResult,
+                        exportException: ExportException,
+                    ) {
+                        transformer = null
+                        finish("Gagal pada klip ${clip.id}: ${exportException.errorCodeName}")
+                    }
+                })
+                .build()
+            transformer = t
+            t.start(item, temp.absolutePath)
+        } catch (e: Exception) {
+            transformer = null
+            finish("Gagal pada klip ${clip.id}: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    /** Salin hasil ke galeri di thread terpisah, lalu lanjut ke klip berikutnya. */
+    private fun save(temp: File, clip: Clip) {
+        Thread {
+            val ok = copyToGallery(temp, "klip_${stamp}_${clip.id}.mp4")
+            temp.delete()
+            ui.post {
+                if (!active) return@post
+                if (!ok) return@post finish("Gagal menyimpan klip ${clip.id}. Cek ruang penyimpanan.")
+                done++
+                index++
+                exportNext()
+            }
+        }.start()
+    }
+
+    private fun copyToGallery(file: File, name: String): Boolean {
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, name)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, FOLDER)
+            put(MediaStore.Video.Media.IS_PENDING, 1)
+        }
+        var target: Uri? = null
+        return try {
+            val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val uri = contentResolver.insert(collection, values) ?: return false
+            target = uri
+            val output = contentResolver.openOutputStream(uri) ?: error("tidak bisa menulis")
+            output.use { out -> file.inputStream().use { it.copyTo(out) } }
+            contentResolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+            true
+        } catch (e: Exception) {
+            target?.let { runCatching { contentResolver.delete(it, null, null) } }
+            false
+        }
+    }
+
+    private fun report(percent: Int) {
+        if (index >= clips.size) return
+        val suffix = if (percent >= 0) " $percent%" else ""
+        val text = "Memotong klip ${index + 1}/${clips.size}...$suffix"
+        ExportState.text = text
+        manager().notify(NOTIF_ID, progressNotification(text, percent))
+    }
+
+    private fun finish(message: String) {
+        if (!active) return
+        active = false
+        ui.removeCallbacks(tick)
+        transformer = null
+        tempFile().delete()
+        val text = if (done > 0) "$message $done klip tersimpan di $FOLDER." else message
+        ExportState.text = text
+        ExportState.running = false
+        releaseWakeLock()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        manager().notify(DONE_ID, doneNotification(text))
+        stopSelf()
+    }
+
+    private fun tempFile() = File(cacheDir, "klip_sementara.mp4")
+
+    private fun releaseWakeLock() {
+        runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
+        wakeLock = null
+    }
+
+    private fun manager() = getSystemService(NotificationManager::class.java)
+
+    private fun openScreen(): PendingIntent = PendingIntent.getActivity(
+        this,
+        1,
+        Intent(this, PlannerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    private fun progressNotification(text: String, percent: Int): Notification =
+        Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentTitle("CukurMantep sedang memotong")
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openScreen())
+            .setProgress(100, percent.coerceAtLeast(0), percent < 0)
+            .build()
+
+    private fun doneNotification(text: String): Notification =
+        Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("CukurMantep")
+            .setContentText(text)
+            .setAutoCancel(true)
+            .setContentIntent(openScreen())
+            .build()
+
+    private companion object {
+        const val CHANNEL_ID = "proses"
+        const val NOTIF_ID = 3
+        const val DONE_ID = 4
+        const val FOLDER = "Movies/CukurMantep"
+        const val MAX_WAKE_MS = 2L * 60 * 60 * 1000
+    }
+}

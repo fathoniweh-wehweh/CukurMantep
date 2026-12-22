@@ -19,7 +19,7 @@ android {
         // Versi naik otomatis tiap build (menit sejak 1970), supaya selalu bisa menimpa APK lama.
         val now = ZonedDateTime.now(ZoneOffset.UTC)
         versionCode = (System.currentTimeMillis() / 60_000L).toInt()
-        versionName = "0.4.0-" + now.format(DateTimeFormatter.ofPattern("yyMMdd.HHmm"))
+        versionName = "0.5.0-" + now.format(DateTimeFormatter.ofPattern("yyMMdd.HHmm"))
 
         // Hanya arm64 supaya APK kecil
         ndk {
@@ -72,6 +72,9 @@ android {
 
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+
+    // Potong video dengan codec hardware bawaan HP (tanpa FFmpeg).
+    implementation("androidx.media3:media3-transformer:1.5.1")
 
     testImplementation("junit:junit:4.13.2")
 }
