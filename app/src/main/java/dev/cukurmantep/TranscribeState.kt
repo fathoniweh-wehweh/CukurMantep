@@ -10,7 +10,11 @@ object TranscribeState {
     @Volatile var cancelRequested: Boolean = false
     @Volatile var text: String = "Pilih video untuk mulai."
 
+    /** 0..100 untuk langkah yang sedang berjalan, -1 bila belum bisa dihitung. */
+    @Volatile var percent: Int = -1
+
     fun begin() {
+        percent = -1
         running = true
         ready = false
         cancelRequested = false

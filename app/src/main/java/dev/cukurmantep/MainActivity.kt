@@ -12,6 +12,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -28,6 +29,7 @@ class MainActivity : Activity() {
     private lateinit var glossaryInput: EditText
     private lateinit var mainButton: Button
     private lateinit var plannerButton: Button
+    private lateinit var progress: ProgressBar
     private val ui = Handler(Looper.getMainLooper())
     private var shownText = ""
 
@@ -50,13 +52,13 @@ class MainActivity : Activity() {
             }
         }
         plannerButton = Button(this).apply {
-            text = "Lanjut: buat rencana"
+            text = "Lanjut: buat klip"
             visibility = View.GONE
             setOnClickListener { startActivity(Intent(this@MainActivity, PlannerActivity::class.java)) }
         }
         val savedGlossary = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GLOSSARY, "") ?: ""
         glossaryInput = EditText(this).apply {
-            hint = "Glosarium (opsional): nama dan istilah, pisahkan dengan koma"
+            hint = "Nama dan istilah khusus (opsional), pisahkan dengan koma"
             setText(savedGlossary)
         }
         status = TextView(this).apply {
@@ -65,11 +67,12 @@ class MainActivity : Activity() {
             setTextIsSelectable(true)
         }
         status.setPadding(0, 0, 0, 0)
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { visibility = View.GONE }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val pad = Ui.dp(this@MainActivity, 12)
             setPadding(pad, pad, pad, pad)
-            addView(Ui.card(this@MainActivity, "Video", glossaryInput, mainButton, plannerButton, status))
+            addView(Ui.card(this@MainActivity, "Video", glossaryInput, mainButton, progress, plannerButton, status))
         }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
@@ -90,9 +93,13 @@ class MainActivity : Activity() {
 
     private fun render() {
         val running = TranscribeState.running
-        mainButton.text = if (running) "Batal" else "Pilih video & transkripsi"
+        mainButton.text = if (running) "Batal" else "Pilih video"
         plannerButton.visibility = if (!running && TranscribeState.ready) View.VISIBLE else View.GONE
         glossaryInput.isEnabled = !running
+        progress.visibility = if (running) View.VISIBLE else View.GONE
+        val percent = TranscribeState.percent
+        progress.isIndeterminate = percent < 0
+        if (percent >= 0) progress.progress = percent
         val ready = plannerButton.visibility == View.VISIBLE
         Ui.style(mainButton, main = !running && !ready)
         Ui.style(plannerButton, main = ready)

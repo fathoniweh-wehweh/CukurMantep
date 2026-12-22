@@ -21,6 +21,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -75,6 +76,7 @@ class PlannerActivity : Activity() {
     private lateinit var editButton: Button
     private lateinit var scroll: ScrollView
     private lateinit var subtitleCard: LinearLayout
+    private lateinit var progress: ProgressBar
     private lateinit var customRow: LinearLayout
     private lateinit var urlInput: EditText
     private lateinit var styleBox: LinearLayout
@@ -177,7 +179,7 @@ class PlannerActivity : Activity() {
             setOnClickListener { check() }
         }
         correctionButton = Button(this).apply {
-            text = "Kirim koreksi ke AI"
+            text = "Kirim perbaikan ke AI"
             visibility = View.GONE
             setOnClickListener { sendToAi(lastCorrection, false, false) }
         }
@@ -223,7 +225,8 @@ class PlannerActivity : Activity() {
             }
         }
 
-        subtitleCard = Ui.card(this, "Subtitle", styleBox, editButton, exportButton, exportView)
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { visibility = View.GONE }
+        subtitleCard = Ui.card(this, "Subtitle", styleBox, editButton, exportButton, progress, exportView)
         subtitleCard.visibility = View.GONE
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -244,8 +247,9 @@ class PlannerActivity : Activity() {
         setContentView(scroll)
 
         if (data == null) {
-            requestInfo.text = "Belum ada transkrip. Pilih video di layar utama sampai selesai, " +
-                "lalu tekan \"Lanjut: buat rencana\"."
+            requestInfo.visibility = View.VISIBLE
+            requestInfo.text = "Teks video belum ada. Pilih video di layar utama sampai selesai, " +
+                "lalu tekan \"Lanjut: buat klip\"."
             sendButton.isEnabled = false
             checkButton.isEnabled = false
             countInfo.text = "Jumlah klip: -"
@@ -307,11 +311,12 @@ class PlannerActivity : Activity() {
         )
         request = req
         session = PlanSession(data.videoDurationMs, options = options)
-        requestInfo.text = buildString {
-            append("${req.segmentCount} segmen, sekitar ${req.approxTokens} token.")
-            if (req.isLong) append("\nPanjang: chatbot gratis bisa menolak atau memotong jawaban.")
-            if (req.tooLargeToCopy) append("\nTerlalu panjang untuk satu permintaan; pakai video yang lebih pendek.")
+        requestInfo.text = when {
+            req.tooLargeToCopy -> "Video terlalu panjang untuk sekali kirim. Pakai video yang lebih pendek."
+            req.isLong -> "Video panjang: chatbot gratis bisa menolak atau memotong jawaban."
+            else -> ""
         }
+        requestInfo.visibility = if (requestInfo.text.isEmpty()) View.GONE else View.VISIBLE
         sendButton.isEnabled = !req.tooLargeToCopy
         if (!hasPlan) showEstimate()
     }
@@ -323,7 +328,7 @@ class PlannerActivity : Activity() {
         countInfo.text = "Jumlah klip: otomatis, perkiraan $estimate"
     }
 
-    private fun showPlan(plan: Plan, note: String = "Plan tersimpan.") {
+    private fun showPlan(plan: Plan, note: String = "Rencana tersimpan.") {
         countInfo.text = "Jumlah klip: ${plan.clips.size} (hasil dari AI)"
         resultView.text = note + "\n\n" + PlanSummary.describe(plan)
     }
@@ -399,6 +404,10 @@ class PlannerActivity : Activity() {
         exportButton.text = if (running) "Batal potong" else "Potong video"
         if (exportView.text.toString() != ExportState.text) exportView.text = ExportState.text
         subtitleCard.visibility = if (running || hasPlan || ExportState.text.isNotEmpty()) View.VISIBLE else View.GONE
+        progress.visibility = if (running) View.VISIBLE else View.GONE
+        val percent = ExportState.percent
+        progress.isIndeterminate = percent < 0
+        if (percent >= 0) progress.progress = percent
         highlightNextStep()
     }
 
@@ -421,7 +430,7 @@ class PlannerActivity : Activity() {
             setBackgroundColor(0xFF808080.toInt())
             adjustViewBounds = true
         }
-        fun show() = preview.setImageBitmap(style.draw("Contoh subtitle klip kamu", 640, 48f))
+        fun show() = preview.setImageBitmap(style.draw(this, "Contoh subtitle klip kamu", 640, 48f))
         fun change(new: SubtitleStyle) {
             style = new
             style.save(this)
@@ -430,9 +439,11 @@ class PlannerActivity : Activity() {
         show()
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(spinner(SubtitleStyle.FONTS.map { "Font: ${it.first}" }, style.font) { change(style.copy(font = it)) })
+            addView(spinner(SubtitleStyle.FONTS.map { "Font: ${it.label}" }, style.font) { change(style.copy(font = it)) })
             addView(spinner(SubtitleStyle.COLORS.map { "Warna: ${it.first}" }, style.color) { change(style.copy(color = it)) })
             addView(spinner(SubtitleStyle.EFFECTS.map { "Efek: $it" }, style.effect) { change(style.copy(effect = it)) })
+            addView(spinner(SubtitleStyle.SIZES.map { "Ukuran: ${it.first}" }, style.size) { change(style.copy(size = it)) })
+            addView(spinner(SubtitleStyle.POSITIONS.map { "Posisi: $it" }, style.position) { change(style.copy(position = it)) })
             addView(preview)
         }
     }
@@ -483,7 +494,7 @@ class PlannerActivity : Activity() {
                 renderExport()
                 showPlan(
                     o.plan,
-                    "Plan DITERIMA" + (if (ok) " dan disimpan." else ", tetapi gagal menyimpan.") +
+                    (if (ok) "Rencana siap dan tersimpan." else "Rencana siap, tetapi gagal disimpan.") +
                         (if (o.subtitlesSplit > 0) "\n(${o.subtitlesSplit} subtitle terlalu panjang dipecah otomatis.)" else ""),
                 )
                 if (ok) {
@@ -494,20 +505,20 @@ class PlannerActivity : Activity() {
             is PlanSession.Outcome.NeedsCorrection -> {
                 lastCorrection = o.message
                 correctionButton.visibility = View.VISIBLE
-                resultView.text = "Plan DITOLAK (koreksi ${o.number}/${o.max}):\n" +
+                resultView.text = "Jawaban AI belum pas (perbaikan ${o.number} dari ${o.max}):\n" +
                     errorLines(o.errors) +
-                    "\n\nTekan \"Kirim koreksi ke AI\", lalu salin jawaban barunya dan kembali ke sini."
+                    "\n\nTekan \"Kirim perbaikan ke AI\", lalu salin jawaban barunya dan kembali ke sini."
                 answerInput.setText("")
                 AlertDialog.Builder(this)
-                    .setTitle("Plan ditolak (koreksi ${o.number}/${o.max})")
-                    .setMessage(errorLines(o.errors) + "\n\nKirim koreksi, salin jawaban barunya, lalu kembali ke sini.")
-                    .setPositiveButton("Kirim koreksi ke AI") { _, _ -> sendToAi(o.message, false, false) }
+                    .setTitle("Jawaban belum pas (${o.number} dari ${o.max})")
+                    .setMessage(errorLines(o.errors) + "\n\nKirim perbaikan, salin jawaban barunya, lalu kembali ke sini.")
+                    .setPositiveButton("Kirim perbaikan ke AI") { _, _ -> sendToAi(o.message, false, false) }
                     .setNegativeButton("Tutup", null)
                     .show()
             }
             is PlanSession.Outcome.Failed -> {
                 showFinished()
-                resultView.text = "GAGAL setelah ${o.correctionsUsed} koreksi. Kesalahan terakhir:\n" +
+                resultView.text = "Masih belum pas setelah ${o.correctionsUsed} perbaikan. Masalah terakhir:\n" +
                     errorLines(o.errors) +
                     "\n\nCoba chat AI baru (atau AI lain), lalu tekan \"Mulai ulang\"."
                 AlertDialog.Builder(this).setMessage(resultView.text).setPositiveButton("Tutup", null).show()

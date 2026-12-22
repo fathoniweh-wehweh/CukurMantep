@@ -1,5 +1,6 @@
 package dev.cukurmantep
 
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.media3.common.util.Size
 import androidx.media3.effect.BitmapOverlay
@@ -9,10 +10,14 @@ import dev.cukurmantep.plan.SubtitleCues
 import kotlin.math.min
 
 /**
- * Menempelkan subtitle ke gambar (M6) di bagian bawah, sesuai [SubtitleStyle].
+ * Menempelkan subtitle ke gambar (M6) sesuai [SubtitleStyle].
  * Bitmap hanya digambar ulang saat teksnya berganti. Satu objek untuk satu klip.
  */
-class SubtitleOverlay(private val clip: Clip, private val style: SubtitleStyle) : BitmapOverlay() {
+class SubtitleOverlay(
+    private val context: Context,
+    private val clip: Clip,
+    private val style: SubtitleStyle,
+) : BitmapOverlay() {
 
     private val empty = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
     private var bitmap = empty
@@ -21,10 +26,10 @@ class SubtitleOverlay(private val clip: Clip, private val style: SubtitleStyle) 
     private var textSize = 40f
     private var firstUs = -1L
 
-    // Bagian bawah teks berada sedikit di atas tepi bawah video.
+    // Bawah/atas: tepi teks sedikit di dalam tepi video. Tengah: teks tepat di tengah.
     private val position = OverlaySettings.Builder()
-        .setBackgroundFrameAnchor(0f, -0.7f)
-        .setOverlayFrameAnchor(0f, -1f)
+        .setBackgroundFrameAnchor(0f, when (style.position) { 1 -> 0f; 2 -> 0.75f; else -> -0.7f })
+        .setOverlayFrameAnchor(0f, when (style.position) { 1 -> 0f; 2 -> 1f; else -> -1f })
         .build()
 
     override fun configure(videoSize: Size) {
@@ -38,7 +43,7 @@ class SubtitleOverlay(private val clip: Clip, private val style: SubtitleStyle) 
         val text = SubtitleCues.textAt(clip, (presentationTimeUs - firstUs) / 1000)
         if (text != shown) {
             shown = text
-            bitmap = if (text.isEmpty()) empty else style.draw(text, width, textSize)
+            bitmap = if (text.isEmpty()) empty else style.draw(context, text, width, textSize)
         }
         return bitmap
     }

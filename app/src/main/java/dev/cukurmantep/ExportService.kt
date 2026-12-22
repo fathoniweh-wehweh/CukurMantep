@@ -163,7 +163,7 @@ class ExportService : Service() {
             transformer = t
             val edited = EditedMediaItem.Builder(item)
             if (clip.subtitles.isNotEmpty()) {
-                edited.setEffects(Effects(emptyList(), listOf(OverlayEffect(listOf(SubtitleOverlay(clip, SubtitleStyle.load(this)))))))
+                edited.setEffects(Effects(emptyList(), listOf(OverlayEffect(listOf(SubtitleOverlay(this, clip, SubtitleStyle.load(this)))))))
             }
             t.start(edited.build(), temp.absolutePath)
         } catch (e: Exception) {
@@ -214,6 +214,7 @@ class ExportService : Service() {
         val suffix = if (percent >= 0) " $percent%" else ""
         val text = "Memotong klip ${index + 1}/${clips.size}...$suffix"
         ExportState.text = text
+        ExportState.percent = (index * 100 + percent.coerceAtLeast(0)) / clips.size
         manager().notify(NOTIF_ID, progressNotification(text, percent))
     }
 

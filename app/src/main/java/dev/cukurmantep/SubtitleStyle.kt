@@ -10,66 +10,121 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 
-/** Gaya subtitle. Hanya memakai font bawaan Android, jadi APK tidak membesar. */
-data class SubtitleStyle(val font: Int = 0, val color: Int = 0, val effect: Int = 0) {
+/** Gaya subtitle. Font tambahan ada di assets/fonts (lisensinya di folder yang sama). */
+data class SubtitleStyle(
+    val font: Int = 0,
+    val color: Int = 0,
+    val effect: Int = 0,
+    val size: Int = DEFAULT_SIZE,
+    val position: Int = 0,
+) {
 
     fun save(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putInt("sub_font", font).putInt("sub_color", color).putInt("sub_effect", effect).apply()
+            .putInt("sub_font", font).putInt("sub_color", color).putInt("sub_effect", effect)
+            .putInt("sub_size", size).putInt("sub_position", position).apply()
     }
 
     /** Dipakai untuk video dan contoh di layar, supaya hasilnya sama. */
-    fun draw(text: String, width: Int, textSize: Float): Bitmap {
+    fun draw(context: Context, text: String, width: Int, baseSize: Float): Bitmap {
+        val textSize = baseSize * SIZES[size].second
+        val accent = COLORS[color].second
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             this.textSize = textSize
-            typeface = Typeface.create(FONTS[this@SubtitleStyle.font].second, FONTS[this@SubtitleStyle.font].third)
+            typeface = typeface(context)
         }
         val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
             .build()
-        val pad = (textSize * 0.4f).toInt() + 1
+        val pad = (textSize * 0.6f).toInt() + 1
         val result = Bitmap.createBitmap(width + pad * 2, layout.height + pad * 2, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
         canvas.translate(pad.toFloat(), pad.toFloat())
 
-        if (effect == EFFECT_BOX) {
-            val box = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(190, 0, 0, 0) }
-            val side = textSize * 0.25f
-            for (i in 0 until layout.lineCount) {
-                canvas.drawRect(
-                    layout.getLineLeft(i) - side, layout.getLineTop(i).toFloat(),
-                    layout.getLineRight(i) + side, layout.getLineBottom(i).toFloat(), box,
-                )
+        // Pada garis tepi berwarna dan cahaya, hurufnya putih. Warna putih dipasangkan dengan hitam.
+        val glowOrEdge = if (accent == Color.WHITE) Color.BLACK else accent
+        var fill = accent
+        when (effect) {
+            EFFECT_BOX -> drawBox(canvas, layout, textSize, Color.argb(190, 0, 0, 0))
+            EFFECT_COLOR_BOX -> {
+                drawBox(canvas, layout, textSize, accent)
+                fill = if (Color.luminance(accent) > 0.3f) Color.BLACK else Color.WHITE
             }
-        } else {
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = textSize * 0.18f
-            paint.strokeJoin = Paint.Join.ROUND
-            paint.color = Color.BLACK
-            if (effect == EFFECT_SHADOW) {
-                paint.setShadowLayer(textSize * 0.12f, textSize * 0.08f, textSize * 0.1f, Color.BLACK)
+            EFFECT_GLOW -> {
+                fill = Color.WHITE
+                paint.color = glowOrEdge
+                paint.setShadowLayer(textSize * 0.35f, 0f, 0f, glowOrEdge)
+                // Dua kali supaya cahayanya cukup tebal.
+                layout.draw(canvas)
+                layout.draw(canvas)
+                paint.clearShadowLayer()
             }
-            layout.draw(canvas)
-            paint.clearShadowLayer()
+            else -> {
+                if (effect == EFFECT_COLOR_EDGE) fill = Color.WHITE
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = textSize * 0.18f
+                paint.strokeJoin = Paint.Join.ROUND
+                paint.color = if (effect == EFFECT_COLOR_EDGE) glowOrEdge else Color.BLACK
+                if (effect == EFFECT_SHADOW) {
+                    paint.setShadowLayer(textSize * 0.12f, textSize * 0.08f, textSize * 0.1f, Color.BLACK)
+                }
+                layout.draw(canvas)
+                paint.clearShadowLayer()
+            }
         }
         paint.style = Paint.Style.FILL
-        paint.color = COLORS[this.color].second
+        paint.color = fill
         layout.draw(canvas)
         return result
     }
+
+    private fun drawBox(canvas: Canvas, layout: StaticLayout, textSize: Float, boxColor: Int) {
+        val box = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = boxColor }
+        val side = textSize * 0.25f
+        for (i in 0 until layout.lineCount) {
+            canvas.drawRect(
+                layout.getLineLeft(i) - side, layout.getLineTop(i).toFloat(),
+                layout.getLineRight(i) + side, layout.getLineBottom(i).toFloat(), box,
+            )
+        }
+    }
+
+    private fun typeface(context: Context): Typeface = loaded.getOrPut(font) {
+        val choice = FONTS[font]
+        if (choice.asset) {
+            Typeface.createFromAsset(context.assets, "fonts/${choice.source}.ttf")
+        } else {
+            Typeface.create(choice.source, choice.style)
+        }
+    }
+
+    /** Nama di layar; [source] adalah keluarga font sistem atau nama berkas di assets/fonts. */
+    data class Font(val label: String, val source: String, val style: Int = Typeface.NORMAL, val asset: Boolean = false)
 
     companion object {
         private const val PREFS = "cukurmantep"
         private const val EFFECT_SHADOW = 0
         private const val EFFECT_BOX = 2
+        private const val EFFECT_COLOR_BOX = 3
+        private const val EFFECT_COLOR_EDGE = 4
+        private const val EFFECT_GLOW = 5
+        const val DEFAULT_SIZE = 1
 
-        /** Nama di layar, keluarga font sistem, gaya. */
+        private val loaded = java.util.concurrent.ConcurrentHashMap<Int, Typeface>()
+
+        // Urutan daftar disimpan sebagai angka: tambahan baru selalu di akhir.
         val FONTS = listOf(
-            Triple("Tebal", "sans-serif", Typeface.BOLD),
-            Triple("Ekstra tebal", "sans-serif-black", Typeface.NORMAL),
-            Triple("Ramping", "sans-serif-condensed", Typeface.BOLD),
-            Triple("Santai", "casual", Typeface.BOLD),
-            Triple("Serif", "serif", Typeface.BOLD),
+            Font("Tebal", "sans-serif", Typeface.BOLD),
+            Font("Ekstra tebal", "sans-serif-black"),
+            Font("Ramping", "sans-serif-condensed", Typeface.BOLD),
+            Font("Santai", "casual", Typeface.BOLD),
+            Font("Serif", "serif", Typeface.BOLD),
+            Font("Anton", "anton", asset = true),
+            Font("Bebas Neue", "bebas", asset = true),
+            Font("Poppins", "poppins", asset = true),
+            Font("Bangers", "bangers", asset = true),
+            Font("Luckiest Guy", "luckiest", asset = true),
+            Font("Archivo Black", "archivo", asset = true),
         )
         val COLORS = listOf(
             "Putih" to Color.WHITE,
@@ -77,8 +132,17 @@ data class SubtitleStyle(val font: Int = 0, val color: Int = 0, val effect: Int 
             "Hijau" to Color.rgb(57, 255, 20),
             "Biru muda" to Color.rgb(0, 229, 255),
             "Merah" to Color.rgb(255, 59, 48),
+            "Oranye" to Color.rgb(255, 149, 0),
+            "Merah muda" to Color.rgb(255, 55, 160),
+            "Ungu" to Color.rgb(150, 80, 255),
+            "Biru" to Color.rgb(30, 110, 255),
         )
-        val EFFECTS = listOf("Garis tepi + bayangan", "Garis tepi", "Kotak hitam")
+        val EFFECTS = listOf(
+            "Garis tepi + bayangan", "Garis tepi", "Kotak hitam",
+            "Kotak berwarna", "Garis tepi berwarna", "Cahaya (glow)",
+        )
+        val SIZES = listOf("Kecil" to 0.8f, "Sedang" to 1f, "Besar" to 1.25f, "Sangat besar" to 1.5f)
+        val POSITIONS = listOf("Bawah", "Tengah", "Atas")
 
         fun load(context: Context): SubtitleStyle {
             val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -86,6 +150,8 @@ data class SubtitleStyle(val font: Int = 0, val color: Int = 0, val effect: Int 
                 p.getInt("sub_font", 0).coerceIn(FONTS.indices),
                 p.getInt("sub_color", 0).coerceIn(COLORS.indices),
                 p.getInt("sub_effect", 0).coerceIn(EFFECTS.indices),
+                p.getInt("sub_size", DEFAULT_SIZE).coerceIn(SIZES.indices),
+                p.getInt("sub_position", 0).coerceIn(POSITIONS.indices),
             )
         }
     }

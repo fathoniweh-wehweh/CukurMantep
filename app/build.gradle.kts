@@ -19,7 +19,7 @@ android {
         // Versi naik otomatis tiap build (menit sejak 1970), supaya selalu bisa menimpa APK lama.
         val now = ZonedDateTime.now(ZoneOffset.UTC)
         versionCode = (System.currentTimeMillis() / 60_000L).toInt()
-        versionName = "0.14.0-" + now.format(DateTimeFormatter.ofPattern("yyMMdd.HHmm"))
+        versionName = "0.15.0-" + now.format(DateTimeFormatter.ofPattern("yyMMdd.HHmm"))
 
         // Hanya arm64 supaya APK kecil
         ndk {

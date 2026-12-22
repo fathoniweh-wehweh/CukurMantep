@@ -96,16 +96,16 @@ class TranscribeService : Service() {
         val timeStart = SystemClock.elapsedRealtime()
 
         // 1) Audio
-        report("1/3 Mengekstrak audio... 0%", 0)
+        report("Langkah 1 dari 3: mengambil suara... 0%", 0)
         val extracted = AudioExtractor().extract(
             context = this,
             source = uri,
             output = wav,
-            onProgress = { p -> report("1/3 Mengekstrak audio... $p%", p) },
+            onProgress = { p -> report("Langkah 1 dari 3: mengambil suara... $p%", p) },
             isCancelled = cancelled,
         )
         when (extracted) {
-            is AudioExtractor.Result.Failure -> return finish("Gagal (audio): ${extracted.reason}")
+            is AudioExtractor.Result.Failure -> return finish("Suara video tidak bisa diambil: ${extracted.reason}")
             AudioExtractor.Result.Cancelled -> return finish("Dibatalkan")
             is AudioExtractor.Result.Success -> Unit
         }
@@ -113,7 +113,7 @@ class TranscribeService : Service() {
 
         // 2) Model
         val spec = WhisperModels.DEFAULT
-        report("2/3 Menyiapkan model ${spec.id}...", -1)
+        report("Langkah 2 dari 3: menyiapkan pengenal suara...", -1)
         var lastUpdate = 0L
         val model = ModelManager(File(filesDir, "models")).ensure(
             spec,
@@ -123,32 +123,32 @@ class TranscribeService : Service() {
                     lastUpdate = now
                     val pct = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else -1
                     val totalText = if (total > 0) "${total / 1_000_000}" else "?"
-                    report("2/3 Mengunduh model... ${done / 1_000_000} / $totalText MB", pct)
+                    report("Langkah 2 dari 3: mengunduh pengenal suara (sekali saja)... ${done / 1_000_000} / $totalText MB", pct)
                 }
             },
             isCancelled = cancelled,
         )
         val modelFile = when (model) {
             is ModelManager.Result.Ready -> model.file
-            is ModelManager.Result.Failure -> return finish("Gagal (model): ${model.reason}")
+            is ModelManager.Result.Failure -> return finish("Pengenal suara tidak bisa disiapkan: ${model.reason}")
             ModelManager.Result.Cancelled -> return finish("Dibatalkan")
         }
         val afterModel = SystemClock.elapsedRealtime()
 
         // 3) Transkripsi. Potongan 60 dtk + greedy: progres lebih sering naik dan jauh lebih cepat.
-        report("3/3 Transkripsi... 0%", 0)
+        report("Langkah 3 dari 3: menulis ucapan jadi teks... 0%", 0)
         val result = WhisperTranscriber(
             modelId = spec.id,
             engineFactory = { NativeWhisperEngine(modelFile, beamSize = BEAM_SIZE, glossary = glossary) },
             chunkSeconds = CHUNK_SECONDS,
         ).transcribe(
             wav,
-            onProgress = { p -> report("3/3 Transkripsi... $p%", p) },
+            onProgress = { p -> report("Langkah 3 dari 3: menulis ucapan jadi teks... $p%", p) },
             isCancelled = cancelled,
         )
         val transcript = when (result) {
             is Transcriber.Result.Success -> result.transcript
-            is Transcriber.Result.Failure -> return finish("Gagal (transkripsi): ${result.reason}")
+            is Transcriber.Result.Failure -> return finish("Ucapan tidak bisa ditulis: ${result.reason}")
             Transcriber.Result.Cancelled -> return finish("Dibatalkan")
         }
         val afterTranscribe = SystemClock.elapsedRealtime()
@@ -169,22 +169,20 @@ class TranscribeService : Service() {
         val transcribeSec = (afterTranscribe - afterModel) / 1000.0
 
         val sb = StringBuilder()
-        sb.append(if (saved) "Selesai. Transkrip siap dipakai perencana.\n" else "Selesai, tetapi transkrip belum bisa dipakai.\n")
-        sb.append("Durasi audio: ${"%.1f".format(audioSec)} dtk, transkripsi ${"%.1f".format(transcribeSec)} dtk")
-        if (audioSec > 0) sb.append(" (${"%.2f".format(transcribeSec / audioSec)}x)")
-        sb.append("\nTotal: ${"%.1f".format((afterTranscribe - timeStart) / 1000.0)} dtk, memori ${mem.totalPss / 1024} MB\n")
-        sb.append("Segmen: ${clean.segments.size}\n")
+        sb.append(if (saved) "Selesai. Teks video siap dipakai.\n" else "Selesai, tetapi teksnya belum bisa dipakai.\n")
         if (validation is ValidationResult.Rejected) {
-            sb.append("Validasi DITOLAK:\n").append(validation.errors.joinToString("\n")).append("\n")
+            sb.append(validation.errors.joinToString("\n")).append("\n")
         }
-        sb.append("\n")
+        sb.append("\nCuplikan:\n")
         for (s in clean.segments.take(MAX_SHOWN_SEGMENTS)) {
             val sec = s.startMs / 1000
             sb.append("[%02d:%02d] %s\n".format(sec / 60, sec % 60, s.text))
         }
-        if (clean.segments.size > MAX_SHOWN_SEGMENTS) {
-            sb.append("... (${clean.segments.size - MAX_SHOWN_SEGMENTS} segmen lagi)")
-        }
+        if (clean.segments.size > MAX_SHOWN_SEGMENTS) sb.append("...\n")
+        // Info teknis tetap ada, untuk mengukur kinerja di HP (M8).
+        sb.append("\nInfo teknis: video ${"%.0f".format(audioSec)} dtk, proses ")
+        sb.append("${"%.0f".format((afterTranscribe - timeStart) / 1000.0)} dtk (teks ${"%.0f".format(transcribeSec)} dtk), ")
+        sb.append("memori ${mem.totalPss / 1024} MB")
         finish(sb.toString(), ready = saved)
     }
 
@@ -195,6 +193,7 @@ class TranscribeService : Service() {
 
     private fun report(text: String, percent: Int) {
         TranscribeState.text = text
+        TranscribeState.percent = percent
         val now = SystemClock.elapsedRealtime()
         if (now - lastNotifyAt >= 1000) {
             lastNotifyAt = now
