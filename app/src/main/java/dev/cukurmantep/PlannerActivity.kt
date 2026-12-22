@@ -69,6 +69,8 @@ class PlannerActivity : Activity() {
     private lateinit var lengthSpinner: Spinner
     private lateinit var countSpinner: Spinner
     private lateinit var customRow: LinearLayout
+    private lateinit var urlInput: EditText
+    private lateinit var wishInput: EditText
     private val ui = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
@@ -123,7 +125,19 @@ class PlannerActivity : Activity() {
         }
         sendButton = Button(this).apply {
             text = "Kirim ke AI"
-            setOnClickListener { request?.let { sendToAi(it.text, it.tooLargeToShare, it.tooLargeToCopy) } }
+            setOnClickListener { sendRequest() }
+        }
+        // Link dan permintaan disimpan per video, supaya link lama tidak terbawa ke video baru.
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val sameVideo = prefs.getString(KEY_URL_VIDEO, null) == data?.videoUri
+        urlInput = EditText(this).apply {
+            hint = "Link video, mis. YouTube (opsional)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            if (sameVideo) setText(prefs.getString(KEY_URL, ""))
+        }
+        wishInput = EditText(this).apply {
+            hint = "Perintah untuk AI (opsional), mis. ambil bagian paling lucu"
+            setText(prefs.getString(KEY_WISH, ""))
         }
         answerInput = EditText(this).apply {
             hint = "Jawaban AI: salin dari AI lalu kembali ke sini (terisi otomatis), atau tempel manual"
@@ -174,6 +188,8 @@ class PlannerActivity : Activity() {
             })
             addView(customRow)
             addView(countSpinner)
+            addView(urlInput)
+            addView(wishInput)
             addView(sendButton)
             addView(answerInput)
             addView(checkButton)
@@ -202,10 +218,31 @@ class PlannerActivity : Activity() {
         }
     }
 
+    /** Permintaan baru: rakit dengan isian terbaru, buang Plan dan jawaban lama. */
+    private fun sendRequest() {
+        val data = saved ?: return
+        val url = urlInput.text.toString().trim()
+        if (url.isNotEmpty() && (!url.startsWith("https://") || url.any { it.isWhitespace() })) {
+            return toast("Link harus diawali https:// dan tanpa spasi.")
+        }
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putString(KEY_URL, url)
+            .putString(KEY_URL_VIDEO, data.videoUri)
+            .putString(KEY_WISH, wishInput.text.toString())
+            .apply()
+        File(filesDir, PlannerInputStore.PLAN_FILE).delete()
+        resetSession()
+        prepareRequest(data)
+        request?.let { sendToAi(it.text, it.tooLargeToShare, it.tooLargeToCopy) }
+    }
+
     /** Rakit paket permintaan dan sesi baru sesuai pilihan klip saat ini. */
     private fun prepareRequest(data: SavedSession) {
         val schema = assets.open(SCHEMA_ASSET).bufferedReader().use { it.readText() }
-        val req = PlanRequestBuilder.build(data.transcript, data.videoDurationMs, data.glossary, schema, options)
+        val req = PlanRequestBuilder.build(
+            data.transcript, data.videoDurationMs, data.glossary, schema, options,
+            urlInput.text.toString(), wishInput.text.toString(),
+        )
         request = req
         session = PlanSession(data.videoDurationMs, options = options)
         requestInfo.text = buildString {
@@ -403,6 +440,9 @@ class PlannerActivity : Activity() {
         const val KEY_MIN = "clip_min_seconds"
         const val KEY_MAX = "clip_max_seconds"
         const val KEY_COUNT = "clip_count_v2"
+        const val KEY_URL = "video_url"
+        const val KEY_URL_VIDEO = "video_url_for"
+        const val KEY_WISH = "ai_wish"
         const val SCHEMA_ASSET = "plan.schema.json"
         const val MAX_ERRORS_ON_SCREEN = 12
         const val MIN_ANSWER_CHARS = 30
