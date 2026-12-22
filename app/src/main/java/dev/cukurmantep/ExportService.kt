@@ -16,7 +16,10 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.media3.common.MediaItem
+import androidx.media3.effect.OverlayEffect
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
@@ -158,7 +161,11 @@ class ExportService : Service() {
                 })
                 .build()
             transformer = t
-            t.start(item, temp.absolutePath)
+            val edited = EditedMediaItem.Builder(item)
+            if (clip.subtitles.isNotEmpty()) {
+                edited.setEffects(Effects(emptyList(), listOf(OverlayEffect(listOf(SubtitleOverlay(clip))))))
+            }
+            t.start(edited.build(), temp.absolutePath)
         } catch (e: Exception) {
             transformer = null
             finish("Gagal pada klip ${clip.id}: ${e.message ?: e.javaClass.simpleName}")
