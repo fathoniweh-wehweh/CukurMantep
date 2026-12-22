@@ -6,7 +6,7 @@ import org.junit.Test
 
 class SubtitleTextTest {
     private val plan = Plan(
-        1,
+        2,
         listOf(
             Clip(1, 0, 10_000, listOf(Subtitle(0, 2_000, "halo budi"), Subtitle(2_000, 4_000, "apa kabar"))),
             Clip(2, 20_000, 30_000, listOf(Subtitle(20_000, 22_000, "budiman dan Budi"))),

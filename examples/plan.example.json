@@ -1,8 +1,9 @@
 {
-  "version": 1,
+  "version": 2,
   "clips": [
     {
       "id": 1,
+      "context_text": "Cara hemat listrik di rumah",
       "start_ms": 12400,
       "end_ms": 47900,
       "subtitles": [
@@ -12,6 +13,7 @@
     },
     {
       "id": 2,
+      "context_text": "Tips kedua: perangkat standby",
       "start_ms": 92000,
       "end_ms": 120500,
       "subtitles": [

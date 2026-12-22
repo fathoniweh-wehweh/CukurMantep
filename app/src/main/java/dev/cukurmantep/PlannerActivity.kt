@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
+import android.text.InputFilter
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
@@ -28,6 +29,7 @@ import android.widget.Toast
 import dev.cukurmantep.plan.ClipLength
 import dev.cukurmantep.plan.ClipOptions
 import dev.cukurmantep.plan.DecodeResult
+import dev.cukurmantep.plan.HeaderLayout
 import dev.cukurmantep.plan.Plan
 import dev.cukurmantep.plan.PlanJson
 import dev.cukurmantep.plan.PlanRequest
@@ -449,8 +451,23 @@ class PlannerActivity : Activity() {
             show()
         }
         show()
+        val persistent = EditText(this).apply {
+            hint = "Teks wajib di atas video (boleh kosong)"
+            filters = arrayOf(InputFilter.LengthFilter(HeaderLayout.MAX_PERSISTENT_CHARS))
+            setText(HeaderText.load(this@PlannerActivity))
+            addTextChangedListener(object : TextWatcher {
+                override fun afterTextChanged(s: Editable?) = HeaderText.save(this@PlannerActivity, s.toString())
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            })
+        }
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            addView(persistent)
+            addView(TextView(this@PlannerActivity).apply {
+                text = "Tampil dari awal sampai akhir tiap klip. Bila ada teks di atas, " +
+                    "subtitle posisi \"Atas\" dipindah ke bawah."
+            })
             addView(spinner(SubtitleStyle.FONTS.map { "Font: ${it.label}" }, style.font) { change(style.copy(font = it)) })
             addView(spinner(SubtitleStyle.COLORS.map { "Warna: ${it.first}" }, style.color) { change(style.copy(color = it)) })
             addView(spinner(SubtitleStyle.EFFECTS.map { "Efek: $it" }, style.effect) { change(style.copy(effect = it)) })

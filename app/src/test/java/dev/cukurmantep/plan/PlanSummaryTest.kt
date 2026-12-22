@@ -16,7 +16,7 @@ class PlanSummaryTest {
     @Test
     fun ringkasanMemuatHitunganYangBenar() {
         val plan = Plan(
-            version = 1,
+            version = 2,
             clips = listOf(
                 Clip(1, 10_000, 40_000, listOf(Subtitle(10_000, 12_000, "a"), Subtitle(12_000, 14_000, "b"))),
                 Clip(2, 60_000, 90_000, listOf(Subtitle(60_000, 62_000, "c"))),

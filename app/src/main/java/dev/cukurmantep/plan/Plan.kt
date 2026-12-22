@@ -1,5 +1,6 @@
 package dev.cukurmantep.plan
 
+import kotlinx.serialization.Required
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -15,6 +16,8 @@ data class Clip(
     @SerialName("start_ms") val startMs: Long,
     @SerialName("end_ms") val endMs: Long,
     val subtitles: List<Subtitle>,
+    /** Teks konteks di layar (siapa bicara, bahas apa). Wajib ada di JSON, boleh kosong. */
+    @Required @SerialName("context_text") val contextText: String = "",
 )
 
 @Serializable

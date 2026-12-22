@@ -7,7 +7,7 @@ import org.junit.Test
 class PlanValidatorM4Test {
 
     private fun plan(clip: Clip) = Plan(
-        version = 1,
+        version = 2,
         clips = listOf(clip),
     )
 

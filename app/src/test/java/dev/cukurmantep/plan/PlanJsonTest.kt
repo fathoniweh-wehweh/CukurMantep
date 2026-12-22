@@ -45,7 +45,7 @@ class PlanJsonTest {
 
     @Test
     fun fieldTambahanDitolak() {
-        val withExtra = example.replaceFirst("\"version\": 1,", "\"version\": 1, \"catatan\": \"hai\",")
+        val withExtra = example.replaceFirst("\"version\": 2,", "\"version\": 2, \"catatan\": \"hai\",")
         assertTrue(error(withExtra).isNotBlank())
     }
 

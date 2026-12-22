@@ -48,7 +48,11 @@ app/src/main/java/...         Model Plan dan validator (Kotlin murni)
 - [1] M4e: versi APK naik otomatis tiap build (bisa menimpa APK lama), versi tampil di judul layar, validator: id klip minimal 1 dan maksimal 500 subtitle per klip
 - [ ] M5: eksekutor potong video
 - [ ] M6: subtitle
-- [-] M7: thumbnail (dilewati, belum diperlukan)
+- [ ] M7a: teks wajib permanen + teks konteks per klip (Plan versi 2)
+- [ ] M7b: Profil Kampanye (impor syarat lewat AI, konfirmasi, peringatan larangan)
+- [ ] M7c: mode manual tanpa AI perencana
+- [ ] M7d: caption siap salin, daftar centang, riwayat klip
+- [ ] M7e: opsional: 9:16, logo, gambar penutup
 - [ ] M8: optimasi ukuran dan memori di perangkat 4 GB
 
 ## Lisensi

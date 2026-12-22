@@ -9,7 +9,7 @@ class PlanValidatorTest {
     private val durationMs = 10_000L
 
     private fun validPlan() = Plan(
-        version = 1,
+        version = 2,
         clips = listOf(
             Clip(
                 id = 1,

@@ -17,6 +17,7 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.media3.common.MediaItem
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
@@ -26,6 +27,7 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import dev.cukurmantep.plan.Clip
 import dev.cukurmantep.plan.DecodeResult
+import dev.cukurmantep.plan.HeaderLayout
 import dev.cukurmantep.plan.PlanJson
 import dev.cukurmantep.plan.PlanValidator
 import dev.cukurmantep.plan.PlannerInputStore
@@ -162,8 +164,16 @@ class ExportService : Service() {
                 .build()
             transformer = t
             val edited = EditedMediaItem.Builder(item)
+            val header = HeaderLayout.lines(HeaderText.load(this), clip.contextText)
+            val overlays = ArrayList<TextureOverlay>()
             if (clip.subtitles.isNotEmpty()) {
-                edited.setEffects(Effects(emptyList(), listOf(OverlayEffect(listOf(SubtitleOverlay(this, clip, SubtitleStyle.load(this)))))))
+                val style = SubtitleStyle.load(this)
+                val position = HeaderLayout.subtitlePosition(style.position, header.isNotEmpty())
+                overlays += SubtitleOverlay(this, clip, style.copy(position = position))
+            }
+            if (header.isNotEmpty()) overlays += HeaderOverlay(this, header)
+            if (overlays.isNotEmpty()) {
+                edited.setEffects(Effects(emptyList(), listOf(OverlayEffect(overlays))))
             }
             t.start(edited.build(), temp.absolutePath)
         } catch (e: Exception) {

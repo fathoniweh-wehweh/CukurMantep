@@ -11,10 +11,11 @@ sealed interface ValidationResult {
  * Parsing JSON (kotlinx.serialization) dan cek skema dilakukan sebelum ini.
  */
 object PlanValidator {
-    const val SUPPORTED_VERSION = 1
+    const val SUPPORTED_VERSION = 2
     const val MAX_CLIPS = 20
     const val MAX_SUBTITLE_CHARS = 84
     const val MAX_SUBTITLES_PER_CLIP = 500
+    const val MAX_CONTEXT_CHARS = 80
 
     fun validate(plan: Plan, videoDurationMs: Long): ValidationResult {
         val errors = mutableListOf<String>()
@@ -36,6 +37,9 @@ object PlanValidator {
             if (clip.id < 1) errors += "$c: id harus bernilai 1 atau lebih"
             if (clip.subtitles.size > MAX_SUBTITLES_PER_CLIP) {
                 errors += "$c: jumlah subtitle melebihi $MAX_SUBTITLES_PER_CLIP"
+            }
+            if (clip.contextText.length > MAX_CONTEXT_CHARS) {
+                errors += "$c: context_text maksimal $MAX_CONTEXT_CHARS karakter (sekarang ${clip.contextText.length})"
             }
             if (clip.startMs < 0) errors += "$c: start_ms negatif"
             if (clip.endMs <= clip.startMs) errors += "$c: end_ms harus lebih besar dari start_ms (start_ms=${clip.startMs}, end_ms=${clip.endMs})"

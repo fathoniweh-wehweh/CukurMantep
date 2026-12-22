@@ -2,7 +2,7 @@ package dev.cukurmantep.plan
 
 /**
  * Subtitle sebagai teks biasa untuk halaman edit. Satu baris per subtitle: "nomor| teks".
- * Baris "=== Klip ..." hanya penanda. Waktu tidak bisa diubah dari sini. Kotlin murni.
+ * Baris "=== Klip ..." hanya penanda, baris "K| teks" di bawahnya adalah teks konteks klip. Waktu tidak bisa diubah dari sini. Kotlin murni.
  */
 object SubtitleText {
     sealed interface Result {
@@ -12,6 +12,7 @@ object SubtitleText {
 
     private const val HEADER = "==="
     private val LINE = Regex("^\\s*(\\d{1,6})\\s*\\|(.*)$")
+    private val CONTEXT = Regex("^\\s*[Kk]\\s*\\|(.*)$")
     private val SPACES = Regex("\\s+")
 
     fun toText(plan: Plan): String {
@@ -20,6 +21,7 @@ object SubtitleText {
         for (clip in plan.clips.sortedBy { it.startMs }) {
             if (sb.isNotEmpty()) sb.append('\n')
             sb.append("$HEADER Klip ${clip.id} (${PlanSummary.clock(clip.startMs)} - ${PlanSummary.clock(clip.endMs)}) $HEADER\n")
+            sb.append("K| ").append(clip.contextText.trim().replace(SPACES, " ")).append('\n')
             for (s in clip.subtitles) {
                 number++
                 sb.append(number).append("| ").append(s.text.trim().replace(SPACES, " ")).append('\n')
@@ -36,10 +38,23 @@ object SubtitleText {
         val total = plan.clips.sumOf { it.subtitles.size }
         val texts = HashMap<Int, StringBuilder>()
         var current: StringBuilder? = null
+        val sorted = plan.clips.sortedBy { it.startMs }
+        // Teks konteks per posisi klip. Baris "K|" yang tidak ada = teks lama dipertahankan.
+        val contexts = HashMap<Int, StringBuilder>()
+        var clipIndex = -1
         for (line in edited.lineSequence()) {
             if (line.isBlank()) continue
             if (line.trimStart().startsWith(HEADER)) {
                 current = null
+                clipIndex++
+                continue
+            }
+            val context = CONTEXT.find(line)
+            if (context != null) {
+                if (clipIndex !in sorted.indices) return error("baris K| harus di bawah penanda klip")
+                if (clipIndex in contexts) return error("baris K| muncul dua kali dalam satu klip")
+                current = StringBuilder(context.groupValues[1])
+                contexts[clipIndex] = current
                 continue
             }
             val match = LINE.find(line)
@@ -64,8 +79,9 @@ object SubtitleText {
         }
 
         var number = 0
-        val clips = plan.clips.sortedBy { it.startMs }.map { clip ->
+        val clips = sorted.mapIndexed { index, clip ->
             clip.copy(
+                contextText = contexts[index]?.toString()?.trim()?.replace(SPACES, " ") ?: clip.contextText,
                 subtitles = clip.subtitles.mapNotNull { s ->
                     number++
                     val text = texts.getValue(number).toString().trim().replace(SPACES, " ")
@@ -91,7 +107,8 @@ object SubtitleText {
         var count = 0
         val result = edited.split('\n').joinToString("\n") { line ->
             if (line.trimStart().startsWith(HEADER)) return@joinToString line
-            val start = LINE.find(line)?.groups?.get(2)?.range?.first ?: 0
+            val start = LINE.find(line)?.groups?.get(2)?.range?.first
+                ?: CONTEXT.find(line)?.groups?.get(1)?.range?.first ?: 0
             line.substring(0, start) + pattern.replace(line.substring(start)) {
                 count++
                 replacement

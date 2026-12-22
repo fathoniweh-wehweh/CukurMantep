@@ -9,7 +9,7 @@ class SubtitleSplitterTest {
     private fun words(n: Int) = (1..n).joinToString(" ") { "kata$it" }
 
     private fun plan(vararg subs: Subtitle) = Plan(
-        version = 1,
+        version = 2,
         clips = listOf(Clip(1, 0, 60_000, subs.toList())),
     )
 

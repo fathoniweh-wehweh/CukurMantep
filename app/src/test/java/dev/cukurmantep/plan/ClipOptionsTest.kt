@@ -5,7 +5,7 @@ import org.junit.Test
 
 class ClipOptionsTest {
     private fun plan(vararg ranges: Pair<Long, Long>) = Plan(
-        1,
+        2,
         ranges.mapIndexed { i, r -> Clip(i + 1, r.first, r.second, emptyList()) },
     )
 

@@ -104,7 +104,7 @@ data class SubtitleStyle(
     companion object {
         private const val PREFS = "cukurmantep"
         private const val EFFECT_SHADOW = 0
-        private const val EFFECT_BOX = 2
+        const val EFFECT_BOX = 2
         private const val EFFECT_COLOR_BOX = 3
         private const val EFFECT_COLOR_EDGE = 4
         private const val EFFECT_GLOW = 5

@@ -14,7 +14,7 @@ class PlanSessionTest {
     private val duration = 10_000L
 
     private val goodPlan = Plan(
-        version = 1,
+        version = 2,
         clips = listOf(Clip(1, 1_000, 5_000, listOf(Subtitle(1_000, 3_000, "Halo")))),
     )
 
