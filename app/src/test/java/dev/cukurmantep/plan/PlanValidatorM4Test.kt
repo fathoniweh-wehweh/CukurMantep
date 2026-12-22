@@ -9,7 +9,6 @@ class PlanValidatorM4Test {
     private fun plan(clip: Clip) = Plan(
         version = 1,
         clips = listOf(clip),
-        thumbnail = Thumbnail(clip.id, clip.startMs, "Judul", "bottom", 1280, 720, "jpg"),
     )
 
     private fun errors(plan: Plan): List<String> {

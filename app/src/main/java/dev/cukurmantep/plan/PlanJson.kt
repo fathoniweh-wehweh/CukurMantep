@@ -26,15 +26,18 @@ object PlanJson {
 
     /** Field yang harus berupa angka polos di JSON. */
     private val NUMERIC_KEYS = setOf(
-        "version", "id", "start_ms", "end_ms", "at_ms", "clip_id", "width", "height",
+        "version", "id", "start_ms", "end_ms",
     )
 
     fun decode(text: String): DecodeResult = try {
-        val quoted = findQuotedNumbers(strict.parseToJsonElement(text), "plan")
+        // Thumbnail tidak dipakai lagi: buang diam-diam bila AI (atau Plan lama) masih menyertakannya.
+        val root = strict.parseToJsonElement(text)
+        val cleaned = if (root is JsonObject) JsonObject(root - "thumbnail") else root
+        val quoted = findQuotedNumbers(cleaned, "plan")
         if (quoted.isNotEmpty()) {
             DecodeResult.Error(quoted.first())
         } else {
-            DecodeResult.Ok(strict.decodeFromString(Plan.serializer(), text))
+            DecodeResult.Ok(strict.decodeFromJsonElement(Plan.serializer(), cleaned))
         }
     } catch (e: IllegalArgumentException) {
         // SerializationException turunan IllegalArgumentException. Pesannya bisa panjang

@@ -18,14 +18,5 @@
         { "start_ms": 92000, "end_ms": 96500, "text": "Tips kedua, matikan standby" }
       ]
     }
-  ],
-  "thumbnail": {
-    "clip_id": 1,
-    "at_ms": 23100,
-    "title": "Rahasia Hemat Listrik",
-    "title_position": "bottom",
-    "width": 1280,
-    "height": 720,
-    "format": "jpg"
-  }
+  ]
 }

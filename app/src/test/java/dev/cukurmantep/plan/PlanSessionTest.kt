@@ -16,7 +16,6 @@ class PlanSessionTest {
     private val goodPlan = Plan(
         version = 1,
         clips = listOf(Clip(1, 1_000, 5_000, listOf(Subtitle(1_000, 3_000, "Halo")))),
-        thumbnail = Thumbnail(1, 2_000, "Judul", "bottom", 1280, 720, "jpg"),
     )
 
     /** Tiruan: "GOOD" -> Plan valid, "LONG" -> klip melebihi durasi, selain itu salah struktur. */

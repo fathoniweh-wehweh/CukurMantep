@@ -4,7 +4,7 @@
   "title": "Plan",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "clips", "thumbnail"],
+  "required": ["version", "clips"],
   "properties": {
     "version": { "const": 1 },
     "clips": {
@@ -12,8 +12,7 @@
       "minItems": 1,
       "maxItems": 20,
       "items": { "$ref": "#/$defs/clip" }
-    },
-    "thumbnail": { "$ref": "#/$defs/thumbnail" }
+    }
   },
   "$defs": {
     "clip": {
@@ -39,20 +38,6 @@
         "start_ms": { "type": "integer", "minimum": 0 },
         "end_ms": { "type": "integer", "minimum": 1 },
         "text": { "type": "string", "minLength": 1, "maxLength": 84 }
-      }
-    },
-    "thumbnail": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["clip_id", "at_ms", "title", "title_position", "width", "height", "format"],
-      "properties": {
-        "clip_id": { "type": "integer", "minimum": 1 },
-        "at_ms": { "type": "integer", "minimum": 0 },
-        "title": { "type": "string", "minLength": 1, "maxLength": 60 },
-        "title_position": { "enum": ["top", "center", "bottom"] },
-        "width": { "enum": [720, 1080, 1280, 1920] },
-        "height": { "enum": [720, 1080, 1280, 1920] },
-        "format": { "enum": ["jpg", "png"] }
       }
     }
   }

@@ -28,10 +28,6 @@ Aturan Plan (versi 1):
 - Momen yang layak: dibuka kalimat yang memancing rasa ingin tahu, berisi
   cerita, pendapat tegas, hal lucu, atau tips yang utuh, dan bisa dipahami
   tanpa menonton bagian lain. Mulai dan akhiri di batas kalimat.
-- "thumbnail": clip_id merujuk ke klip yang ada, at_ms berada di dalam klip itu,
-  title 1-60 karakter, title_position salah satu dari top|center|bottom,
-  ukuran salah satu dari 1280x720, 1920x1080, 720x1280, 1080x1920,
-  format jpg atau png.
 - Semua field wajib. Jangan menambah field lain.
 
 Aturan teks subtitle:

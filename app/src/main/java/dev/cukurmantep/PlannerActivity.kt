@@ -1,6 +1,7 @@
 package dev.cukurmantep
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -43,8 +44,9 @@ import java.io.File
  *
  *  1) "Kirim ke AI"  : bagikan paket permintaan ke aplikasi AI pilihan (Gemini, ChatGPT, dst).
  *  2) Salin jawaban AI, kembali ke sini: kolom jawaban terisi otomatis (atau tempel manual).
- *  3) "Periksa jawaban": diterima, atau muncul tombol "Kirim koreksi ke AI" (maks 3 kali).
- *  4) "Potong video"   : muncul setelah Plan diterima.
+ *  3) "Periksa jawaban": diterima lalu halaman edit subtitle terbuka, atau ditolak dan
+ *     muncul dialog "Kirim koreksi ke AI" (maks 3 kali).
+ *  4) Simpan di halaman edit, lalu "Potong video".
  *
  * Tombol lain hanya muncul saat dibutuhkan.
  */
@@ -68,7 +70,10 @@ class PlannerActivity : Activity() {
     private var hasPlan = false
     private var options = ClipOptions()
     private lateinit var lengthSpinner: Spinner
-    private lateinit var countSpinner: Spinner
+    private lateinit var countInfo: TextView
+    private lateinit var videoInfo: TextView
+    private lateinit var editButton: Button
+    private lateinit var scroll: ScrollView
     private lateinit var customRow: LinearLayout
     private lateinit var urlInput: EditText
     private lateinit var styleBox: LinearLayout
@@ -121,10 +126,12 @@ class PlannerActivity : Activity() {
             val length = if (custom) savedCustom() else ClipLength.PRESETS[it]
             changeOptions(options.copy(length = length))
         }
-        val counts = ClipOptions.COUNTS.map { if (it == ClipOptions.AUTO) "otomatis" else it.toString() }
-        countSpinner = spinner(counts.map { "Jumlah klip: $it" }, ClipOptions.COUNTS.indexOf(options.count)) {
-            changeOptions(options.copy(count = ClipOptions.COUNTS[it]))
+        videoInfo = TextView(this).apply {
+            textSize = 16f
+            setPadding(0, 24, 0, 0)
+            text = "Panjang video: " + (data?.let { PlanSummary.clock(it.videoDurationMs) } ?: "-")
         }
+        countInfo = TextView(this).apply { textSize = 16f }
         sendButton = Button(this).apply {
             text = "Kirim ke AI"
             setOnClickListener { sendRequest(copyOnly = false) }
@@ -186,21 +193,28 @@ class PlannerActivity : Activity() {
             setTextIsSelectable(true)
         }
 
+        editButton = Button(this).apply {
+            text = "Edit subtitle"
+            setOnClickListener { openEditor() }
+        }
+
         styleBox = buildStyleBox()
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 96, 48, 48)
-            addView(requestInfo)
+            addView(editButton)
             addView(styleBox)
             addView(exportButton)
             addView(exportView)
+            addView(videoInfo)
             addView(lengthSpinner)
             addView(TextView(this@PlannerActivity).apply {
                 text = "Atur sendiri: isi sama untuk durasi pas (mis. 120 dan 120)."
             })
             addView(customRow)
-            addView(countSpinner)
+            addView(countInfo)
+            addView(requestInfo)
             addView(urlInput)
             addView(wishInput)
             addView(sendButton)
@@ -211,13 +225,15 @@ class PlannerActivity : Activity() {
             addView(resetButton)
             addView(resultView)
         }
-        setContentView(ScrollView(this).apply { addView(root) })
+        scroll = ScrollView(this).apply { addView(root) }
+        setContentView(scroll)
 
         if (data == null) {
             requestInfo.text = "Belum ada transkrip. Pilih video di layar utama sampai selesai, " +
                 "lalu tekan \"Lanjut: buat rencana\"."
             sendButton.isEnabled = false
             checkButton.isEnabled = false
+            countInfo.text = "Jumlah klip: -"
             return
         }
 
@@ -228,12 +244,20 @@ class PlannerActivity : Activity() {
         if (stored != null) {
             hasPlan = true
             resetButton.visibility = View.VISIBLE
-            resultView.text = "Plan tersimpan.\n\n" + PlanSummary.describe(stored)
+            showPlan(stored)
         }
     }
 
     /** Permintaan baru: rakit dengan isian terbaru, buang Plan dan jawaban lama. */
-    private fun sendRequest(copyOnly: Boolean) {
+    private fun sendRequest(copyOnly: Boolean, confirmed: Boolean = false) {
+        if (hasPlan && !confirmed) {
+            AlertDialog.Builder(this)
+                .setMessage("Rencana dan hasil edit subtitle yang tersimpan akan dibuang. Lanjutkan?")
+                .setPositiveButton("Lanjutkan") { _, _ -> sendRequest(copyOnly, confirmed = true) }
+                .setNegativeButton("Batal", null)
+                .show()
+            return
+        }
         val data = saved ?: return
         val url = urlInput.text.toString().trim()
         if (url.isNotEmpty() && (!url.startsWith("https://") || url.any { it.isWhitespace() })) {
@@ -274,7 +298,22 @@ class PlannerActivity : Activity() {
             if (req.tooLargeToCopy) append("\nTerlalu panjang untuk satu permintaan; pakai video yang lebih pendek.")
         }
         sendButton.isEnabled = !req.tooLargeToCopy
+        if (!hasPlan) showEstimate()
     }
+
+    private fun showEstimate() {
+        val data = saved ?: return
+        val range = options.countRange(data.videoDurationMs)
+        val estimate = if (range.first == range.last) "${range.last}" else "${range.first}-${range.last}"
+        countInfo.text = "Jumlah klip: otomatis, perkiraan $estimate"
+    }
+
+    private fun showPlan(plan: Plan, note: String = "Plan tersimpan.") {
+        countInfo.text = "Jumlah klip: ${plan.clips.size} (hasil dari AI)"
+        resultView.text = note + "\n\n" + PlanSummary.describe(plan)
+    }
+
+    private fun openEditor() = startActivity(Intent(this, SubtitleEditorActivity::class.java))
 
     private fun spinner(items: List<String>, selected: Int, onPick: (Int) -> Unit) = Spinner(this).apply {
         adapter = ArrayAdapter(this@PlannerActivity, android.R.layout.simple_spinner_dropdown_item, items)
@@ -285,17 +324,15 @@ class PlannerActivity : Activity() {
         }
     }
 
-    /** Pilihan berubah: Plan lama tidak berlaku lagi, minta yang baru ke AI. */
+    /** Pilihan berubah: rakit permintaan baru. Rencana tersimpan baru dibuang saat "Kirim ke AI". */
     private fun changeOptions(new: ClipOptions) {
         if (new == options) return
         options = new
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putInt(KEY_LENGTH, ClipLength.PRESETS.indexOf(new.length))
-            .putInt(KEY_COUNT, new.count)
             .apply()
         val data = saved ?: return
-        File(filesDir, PlannerInputStore.PLAN_FILE).delete()
-        resetSession()
+        if (!hasPlan) resetSession()
         prepareRequest(data)
     }
 
@@ -316,12 +353,14 @@ class PlannerActivity : Activity() {
         // -1 = atur sendiri. Kunci baru, supaya pilihan versi lama tidak salah baca.
         val preset = prefs.getInt(KEY_LENGTH, 1)
         val length = ClipLength.PRESETS.getOrNull(preset) ?: savedCustom()
-        val count = prefs.getInt(KEY_COUNT, ClipOptions.AUTO).takeIf { it in ClipOptions.COUNTS } ?: ClipOptions.AUTO
-        return ClipOptions(length, count)
+        return ClipOptions(length)
     }
 
     override fun onResume() {
         super.onResume()
+        // Kembali dari halaman edit: ringkasan mengikuti rencana yang disimpan.
+        val data = saved
+        if (hasPlan && data != null) loadStoredPlan(data.videoDurationMs)?.let { showPlan(it) }
         ui.post(tick)
     }
 
@@ -339,6 +378,7 @@ class PlannerActivity : Activity() {
 
     private fun renderExport() {
         val running = ExportState.running
+        editButton.visibility = if (!running && hasPlan) View.VISIBLE else View.GONE
         styleBox.visibility = if (!running && hasPlan) View.VISIBLE else View.GONE
         exportButton.visibility = if (running || hasPlan) View.VISIBLE else View.GONE
         exportButton.text = if (running) "Batal potong" else "Potong video"
@@ -412,9 +452,15 @@ class PlannerActivity : Activity() {
                 hasPlan = ok
                 if (!ExportState.running) ExportState.text = ""
                 renderExport()
-                resultView.text = "Plan DITERIMA" + (if (ok) " dan disimpan." else ", tetapi gagal menyimpan.") +
-                    (if (o.subtitlesSplit > 0) "\n(${o.subtitlesSplit} subtitle terlalu panjang dipecah otomatis.)" else "") +
-                    "\n\n" + PlanSummary.describe(o.plan)
+                showPlan(
+                    o.plan,
+                    "Plan DITERIMA" + (if (ok) " dan disimpan." else ", tetapi gagal menyimpan.") +
+                        (if (o.subtitlesSplit > 0) "\n(${o.subtitlesSplit} subtitle terlalu panjang dipecah otomatis.)" else ""),
+                )
+                if (ok) {
+                    scroll.scrollTo(0, 0)
+                    openEditor()
+                }
             }
             is PlanSession.Outcome.NeedsCorrection -> {
                 lastCorrection = o.message
@@ -423,12 +469,19 @@ class PlannerActivity : Activity() {
                     errorLines(o.errors) +
                     "\n\nTekan \"Kirim koreksi ke AI\", lalu salin jawaban barunya dan kembali ke sini."
                 answerInput.setText("")
+                AlertDialog.Builder(this)
+                    .setTitle("Plan ditolak (koreksi ${o.number}/${o.max})")
+                    .setMessage(errorLines(o.errors) + "\n\nKirim koreksi, salin jawaban barunya, lalu kembali ke sini.")
+                    .setPositiveButton("Kirim koreksi ke AI") { _, _ -> sendToAi(o.message, false, false) }
+                    .setNegativeButton("Tutup", null)
+                    .show()
             }
             is PlanSession.Outcome.Failed -> {
                 showFinished()
                 resultView.text = "GAGAL setelah ${o.correctionsUsed} koreksi. Kesalahan terakhir:\n" +
                     errorLines(o.errors) +
                     "\n\nCoba chat AI baru (atau AI lain), lalu tekan \"Mulai ulang\"."
+                AlertDialog.Builder(this).setMessage(resultView.text).setPositiveButton("Tutup", null).show()
             }
         }
     }
@@ -454,6 +507,7 @@ class PlannerActivity : Activity() {
         correctionButton.visibility = View.GONE
         resetButton.visibility = View.GONE
         lastCorrection = ""
+        showEstimate()
     }
 
     private fun clipboard() = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -486,7 +540,6 @@ class PlannerActivity : Activity() {
         const val KEY_LENGTH = "clip_preset"
         const val KEY_MIN = "clip_min_seconds"
         const val KEY_MAX = "clip_max_seconds"
-        const val KEY_COUNT = "clip_count_v2"
         const val KEY_URL = "video_url"
         const val KEY_URL_VIDEO = "video_url_for"
         const val KEY_WISH = "ai_wish"

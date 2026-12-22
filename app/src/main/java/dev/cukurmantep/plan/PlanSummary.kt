@@ -11,9 +11,6 @@ object PlanSummary {
         for (c in plan.clips.sortedBy { it.startMs }) {
             sb.append("  klip ${c.id}: ${clock(c.startMs)} - ${clock(c.endMs)}, ${c.subtitles.size} subtitle\n")
         }
-        val t = plan.thumbnail
-        sb.append("Thumbnail: klip ${t.clipId} @ ${clock(t.atMs)}, \"${t.title}\" (${t.titlePosition}, ")
-        sb.append("${t.width}x${t.height} ${t.format})")
         return sb.toString()
     }
 

@@ -19,19 +19,19 @@ data class ClipLength(val minMs: Long, val maxMs: Long) {
     }
 }
 
-/** Pilihan panjang dan jumlah klip: dikirim ke perencana, lalu dicek pada jawabannya. */
-data class ClipOptions(val length: ClipLength = ClipLength.MEDIUM, val count: Int = AUTO) {
+/**
+ * Pilihan panjang klip: dikirim ke perencana, lalu dicek pada jawabannya.
+ * Jumlah klip selalu otomatis; angka di layar hanya perkiraan.
+ */
+data class ClipOptions(val length: ClipLength = ClipLength.MEDIUM) {
 
     /** Video yang lebih pendek dari batas bawah dipakai utuh. */
     fun minMs(videoDurationMs: Long): Long = minOf(length.minMs, videoDurationMs)
 
-    /** Jumlah klip terbanyak yang muat di video. */
-    private fun fits(videoDurationMs: Long): Int =
-        (videoDurationMs / length.minMs).coerceIn(1L, PlanValidator.MAX_CLIPS.toLong()).toInt()
-
+    /** Perkiraan jumlah klip. Batas atasnya wajib, batas bawahnya hanya anjuran untuk AI. */
     fun countRange(videoDurationMs: Long): IntRange {
-        val most = fits(videoDurationMs)
-        if (count != AUTO) return minOf(count, most).let { it..it }
+        // Jumlah klip terbanyak yang muat di video.
+        val most = (videoDurationMs / length.minMs).coerceIn(1L, PlanValidator.MAX_CLIPS.toLong()).toInt()
         // Durasi pas: sisakan ruang supaya AI tidak dipaksa mengambil seluruh video.
         val usable = if (length.minMs == length.maxMs) videoDurationMs * 4 / 5 else videoDurationMs
         val least = (usable / length.maxMs).coerceIn(1L, 5L).toInt()
@@ -40,9 +40,9 @@ data class ClipOptions(val length: ClipLength = ClipLength.MEDIUM, val count: In
 
     fun check(plan: Plan, videoDurationMs: Long): List<String> {
         val errors = ArrayList<String>()
-        val wanted = countRange(videoDurationMs)
-        if (plan.clips.size !in wanted) {
-            errors += "jumlah klip harus ${wanted.first} sampai ${wanted.last} (sekarang ${plan.clips.size})"
+        val most = countRange(videoDurationMs).last
+        if (plan.clips.size > most) {
+            errors += "jumlah klip maksimal $most (sekarang ${plan.clips.size})"
         }
         val min = minMs(videoDurationMs)
         for (clip in plan.clips) {
@@ -52,11 +52,5 @@ data class ClipOptions(val length: ClipLength = ClipLength.MEDIUM, val count: In
             }
         }
         return errors
-    }
-
-    companion object {
-        /** Sebanyak momen yang layak. */
-        const val AUTO = 0
-        val COUNTS = listOf(AUTO, 1, 3, 5)
     }
 }

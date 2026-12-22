@@ -1,6 +1,6 @@
 # CukurMantep
 
-Aplikasi Android ringan untuk memotong video otomatis, menambah subtitle, dan membuat thumbnail.
+Aplikasi Android ringan untuk memotong video otomatis dan menambah subtitle.
 
 > Nama proyek masih placeholder. Ganti sesuai keinginan.
 
@@ -19,7 +19,7 @@ Aplikasi dibagi menjadi tiga bagian dengan tugas yang tegas:
 
 1. **Transkripsi** (di perangkat): AI ringan (whisper.cpp, model kecil) mengubah audio menjadi teks + timestamp.
 2. **Perencana** (di luar perangkat): AI yang jauh lebih cerdas membaca transkrip lalu menghasilkan **Plan** berupa JSON kaku.
-3. **Eksekutor** (di perangkat): kode biasa, tanpa AI. Memvalidasi Plan lalu menjalankan potong video, subtitle, dan thumbnail.
+3. **Eksekutor** (di perangkat): kode biasa, tanpa AI. Memvalidasi Plan lalu menjalankan potong video dan subtitle.
 
 Aturan emas: eksekutor **tidak menebak**. Plan yang tidak valid ditolak, dan alasannya dikirim balik ke perencana untuk diperbaiki.
 
@@ -48,7 +48,7 @@ app/src/main/java/...         Model Plan dan validator (Kotlin murni)
 - [1] M4e: versi APK naik otomatis tiap build (bisa menimpa APK lama), versi tampil di judul layar, validator: id klip minimal 1 dan maksimal 500 subtitle per klip
 - [ ] M5: eksekutor potong video
 - [ ] M6: subtitle
-- [ ] M7: thumbnail
+- [-] M7: thumbnail (dilewati, belum diperlukan)
 - [ ] M8: optimasi ukuran dan memori di perangkat 4 GB
 
 ## Lisensi

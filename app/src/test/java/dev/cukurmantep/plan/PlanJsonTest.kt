@@ -34,7 +34,13 @@ class PlanJsonTest {
 
     @Test
     fun fieldWajibHilangDitolak() {
-        assertTrue(error(example.replace("\"thumbnail\"", "\"thumb\"")).isNotBlank())
+        assertTrue(error(example.replace("\"version\"", "\"versi\"")).isNotBlank())
+    }
+
+    @Test
+    fun thumbnailDariJawabanLamaDiabaikan() {
+        val old = example.trim().dropLast(1) + ",\"thumbnail\":{\"clip_id\":\"1\"}}"
+        assertTrue(PlanJson.decode(old) is DecodeResult.Ok)
     }
 
     @Test

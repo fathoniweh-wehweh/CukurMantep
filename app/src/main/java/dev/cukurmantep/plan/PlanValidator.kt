@@ -14,12 +14,7 @@ object PlanValidator {
     const val SUPPORTED_VERSION = 1
     const val MAX_CLIPS = 20
     const val MAX_SUBTITLE_CHARS = 84
-    const val MAX_TITLE_CHARS = 60
     const val MAX_SUBTITLES_PER_CLIP = 500
-
-    private val POSITIONS = setOf("top", "center", "bottom")
-    private val FORMATS = setOf("jpg", "png")
-    private val SIZES = setOf(1280 to 720, 1920 to 1080, 720 to 1280, 1080 to 1920)
 
     fun validate(plan: Plan, videoDurationMs: Long): ValidationResult {
         val errors = mutableListOf<String>()
@@ -69,20 +64,6 @@ object PlanValidator {
         plan.clips.sortedBy { it.startMs }.zipWithNext().forEach { (a, b) ->
             if (b.startMs < a.endMs) errors += "klip ${a.id} dan klip ${b.id} tumpang tindih"
         }
-
-        val t = plan.thumbnail
-        val target = plan.clips.firstOrNull { it.id == t.clipId }
-        if (target == null) {
-            errors += "thumbnail: clip_id ${t.clipId} tidak ada"
-        } else if (t.atMs < target.startMs || t.atMs >= target.endMs) {
-            errors += "thumbnail: at_ms di luar klip ${target.id}"
-        }
-        if (t.title.isBlank() || t.title.length > MAX_TITLE_CHARS) {
-            errors += "thumbnail: title harus 1..$MAX_TITLE_CHARS karakter"
-        }
-        if (t.titlePosition !in POSITIONS) errors += "thumbnail: title_position tidak dikenal"
-        if (t.format !in FORMATS) errors += "thumbnail: format tidak dikenal"
-        if ((t.width to t.height) !in SIZES) errors += "thumbnail: ukuran tidak didukung"
 
         return if (errors.isEmpty()) ValidationResult.Ok else ValidationResult.Rejected(errors)
     }

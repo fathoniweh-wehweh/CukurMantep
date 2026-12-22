@@ -9,7 +9,7 @@ Video
   -> [Perencana] kirim transkrip + durasi video -> terima Plan (JSON)
   -> [Eksekutor] validasi Plan (skema + aturan)
         ditolak -> kirim daftar error ke Perencana, ulangi (maks 3 kali)
-  -> [Eksekutor] potong klip -> subtitle -> thumbnail
+  -> [Eksekutor] potong klip -> subtitle
   -> hasil di penyimpanan
 ```
 
@@ -32,7 +32,6 @@ Skema JSON (`schema/plan.schema.json`) menangkap bentuk dan tipe data. Aturan ya
 | Klip tidak tumpang tindih | Validator |
 | Klip berada dalam durasi video | Validator |
 | Subtitle berada di dalam klipnya, tidak tumpang tindih | Validator |
-| `thumbnail.at_ms` berada di dalam klip yang dirujuk | Validator |
 
 ## Kontrak Transkrip (M3)
 
@@ -77,7 +76,6 @@ Bahan M4 (transkrip bersih + durasi + glosarium) disimpan oleh uji M3 ke `planne
 - **ABI:** hanya `arm64-v8a`.
 - **Model Whisper:** tidak dibundel di APK. Diunduh saat pertama kali, simpan di penyimpanan internal app.
 - **Potong video:** Media3 Transformer (encoder hardware) sebagai pilihan utama. Jika memakai FFmpeg, build sendiri versi minimal karena ffmpeg-kit sudah tidak dikembangkan lagi (periksa status terbaru sebelum memutuskan).
-- **Thumbnail:** `MediaMetadataRetriever` + `Canvas`. Tanpa AI.
 - **Memori:** proses klip satu per satu, transkripsi per potongan sekitar 30 detik.
 
 ## Keamanan

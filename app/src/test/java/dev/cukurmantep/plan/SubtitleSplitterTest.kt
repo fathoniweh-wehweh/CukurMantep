@@ -11,7 +11,6 @@ class SubtitleSplitterTest {
     private fun plan(vararg subs: Subtitle) = Plan(
         version = 1,
         clips = listOf(Clip(1, 0, 60_000, subs.toList())),
-        thumbnail = Thumbnail(1, 1000, "Judul", "bottom", 1280, 720, "jpg"),
     )
 
     @Test

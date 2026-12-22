@@ -26,6 +26,12 @@
             android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode" />
 
+        <activity
+            android:name=".SubtitleEditorActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode" />
+
         <!-- Transkripsi berjalan di sini supaya tetap hidup saat aplikasi ditinggal. -->
         <service
             android:name=".TranscribeService"

@@ -19,15 +19,6 @@ class PlanValidatorTest {
             ),
             Clip(id = 2, startMs = 6_000, endMs = 9_000, subtitles = emptyList()),
         ),
-        thumbnail = Thumbnail(
-            clipId = 1,
-            atMs = 2_000,
-            title = "Judul",
-            titlePosition = "bottom",
-            width = 1280,
-            height = 720,
-            format = "jpg",
-        ),
     )
 
     private fun errorsOf(plan: Plan): List<String> {
@@ -65,19 +56,5 @@ class PlanValidatorTest {
             ),
         )
         assertTrue(errorsOf(bad).any { "di luar rentang klip" in it })
-    }
-
-    @Test
-    fun thumbnailDiLuarKlipDitolak() {
-        val plan = validPlan()
-        val bad = plan.copy(thumbnail = plan.thumbnail.copy(atMs = 5_500))
-        assertTrue(errorsOf(bad).any { "di luar klip" in it })
-    }
-
-    @Test
-    fun posisiJudulTidakDikenalDitolak() {
-        val plan = validPlan()
-        val bad = plan.copy(thumbnail = plan.thumbnail.copy(titlePosition = "kiri"))
-        assertTrue(errorsOf(bad).any { "title_position" in it })
     }
 }
