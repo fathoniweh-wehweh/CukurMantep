@@ -7,10 +7,15 @@ data class ClipLength(val minMs: Long, val maxMs: Long) {
         val MEDIUM = ClipLength(30_000, 60_000)
         val LONG = ClipLength(60_000, 90_000)
         val PRESETS = listOf(SHORT, MEDIUM, LONG)
-        val CUSTOM_SECONDS = 10..600
+        val CUSTOM_SECONDS = 5..600
 
-        /** Panjang pilihan sendiri, diberi kelonggaran 10 detik supaya kalimat bisa selesai. */
-        fun custom(seconds: Int) = ClipLength(maxOf(5, seconds - 10) * 1000L, (seconds + 10) * 1000L)
+        /**
+         * Batas buatan sendiri. Min sama dengan maks berarti durasi pas. Selain itu diberi
+         * jarak aman 0,2 detik supaya pembulatan frame tidak melanggar aturan kampanye.
+         */
+        fun custom(minSeconds: Int, maxSeconds: Int): ClipLength =
+            if (minSeconds == maxSeconds) ClipLength(minSeconds * 1000L, maxSeconds * 1000L)
+            else ClipLength(minSeconds * 1000L + 200, maxSeconds * 1000L - 200)
     }
 }
 
@@ -27,7 +32,9 @@ data class ClipOptions(val length: ClipLength = ClipLength.MEDIUM, val count: In
     fun countRange(videoDurationMs: Long): IntRange {
         val most = fits(videoDurationMs)
         if (count != AUTO) return minOf(count, most).let { it..it }
-        val least = (videoDurationMs / length.maxMs).coerceIn(1L, 5L).toInt()
+        // Durasi pas: sisakan ruang supaya AI tidak dipaksa mengambil seluruh video.
+        val usable = if (length.minMs == length.maxMs) videoDurationMs * 4 / 5 else videoDurationMs
+        val least = (usable / length.maxMs).coerceIn(1L, 5L).toInt()
         return minOf(least, most)..most
     }
 

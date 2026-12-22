@@ -23,6 +23,8 @@ Aturan Plan (versi 1):
 - Jika input punya "clip_options": buat "min_count" sampai "max_count" klip,
   masing-masing berdurasi "min_ms" sampai "max_ms". Ambil semua momen yang
   layak sampai batas itu, jangan berhenti di satu klip bila boleh lebih.
+- Jika "min_ms" sama dengan "max_ms": durasi harus pas, hitung end_ms =
+  start_ms + min_ms. Aturan batas kalimat hanya berlaku untuk awal klip.
 - Momen yang layak: dibuka kalimat yang memancing rasa ingin tahu, berisi
   cerita, pendapat tegas, hal lucu, atau tips yang utuh, dan bisa dipahami
   tanpa menonton bagian lain. Mulai dan akhiri di batas kalimat.

@@ -22,7 +22,13 @@ class ClipOptionsTest {
 
     @Test
     fun otomatisMengikutiDurasi() {
-        assertEquals(4..6, ClipOptions(ClipLength.custom(60)).countRange(300_000))
+        assertEquals(4..5, ClipOptions(ClipLength.custom(60, 60)).countRange(300_000))
+    }
+
+    @Test
+    fun batasSendiriKetat() {
+        assertEquals(ClipLength(120_000, 120_000), ClipLength.custom(120, 120))
+        assertEquals(ClipLength(60_200, 89_800), ClipLength.custom(60, 90))
     }
 
     @Test

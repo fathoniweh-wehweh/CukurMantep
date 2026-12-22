@@ -68,7 +68,7 @@ class PlannerActivity : Activity() {
     private var options = ClipOptions()
     private lateinit var lengthSpinner: Spinner
     private lateinit var countSpinner: Spinner
-    private lateinit var secondsInput: EditText
+    private lateinit var customRow: LinearLayout
     private val ui = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
@@ -89,27 +89,32 @@ class PlannerActivity : Activity() {
         requestInfo = TextView(this).apply { textSize = 14f }
         options = loadOptions()
         val preset = ClipLength.PRESETS.indexOf(options.length)
-        secondsInput = EditText(this).apply {
-            hint = "Panjang tiap klip dalam detik (10-600)"
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setText(savedSeconds().toString())
+        val minInput = secondsField("Minimal (detik)", savedSeconds(KEY_MIN, 60))
+        val maxInput = secondsField("Maksimal (detik)", savedSeconds(KEY_MAX, 90))
+        val watcher = object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) {
+                val min = minInput.text.toString().toIntOrNull() ?: return
+                val max = maxInput.text.toString().toIntOrNull() ?: return
+                if (min !in ClipLength.CUSTOM_SECONDS || max !in ClipLength.CUSTOM_SECONDS || min > max) return
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(KEY_MIN, min).putInt(KEY_MAX, max).apply()
+                if (customRow.visibility == View.VISIBLE) changeOptions(options.copy(length = ClipLength.custom(min, max)))
+            }
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+        }
+        minInput.addTextChangedListener(watcher)
+        maxInput.addTextChangedListener(watcher)
+        customRow = LinearLayout(this).apply {
+            val half = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            addView(minInput, half)
+            addView(maxInput, half)
             visibility = if (preset < 0) View.VISIBLE else View.GONE
-            addTextChangedListener(object : TextWatcher {
-                override fun afterTextChanged(s: Editable?) {
-                    val seconds = s?.toString()?.toIntOrNull() ?: return
-                    if (seconds !in ClipLength.CUSTOM_SECONDS || visibility != View.VISIBLE) return
-                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(KEY_SECONDS, seconds).apply()
-                    changeOptions(options.copy(length = ClipLength.custom(seconds)))
-                }
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            })
         }
         val lengths = listOf("15-30 detik", "30-60 detik", "60-90 detik", "Atur sendiri")
         lengthSpinner = spinner(lengths.map { "Panjang klip: $it" }, if (preset < 0) ClipLength.PRESETS.size else preset) {
             val custom = it == ClipLength.PRESETS.size
-            secondsInput.visibility = if (custom) View.VISIBLE else View.GONE
-            val length = if (custom) ClipLength.custom(savedSeconds()) else ClipLength.PRESETS[it]
+            customRow.visibility = if (custom) View.VISIBLE else View.GONE
+            val length = if (custom) savedCustom() else ClipLength.PRESETS[it]
             changeOptions(options.copy(length = length))
         }
         val counts = ClipOptions.COUNTS.map { if (it == ClipOptions.AUTO) "otomatis" else it.toString() }
@@ -164,7 +169,10 @@ class PlannerActivity : Activity() {
             addView(exportButton)
             addView(exportView)
             addView(lengthSpinner)
-            addView(secondsInput)
+            addView(TextView(this@PlannerActivity).apply {
+                text = "Atur sendiri: isi sama untuk durasi pas (mis. 120 dan 120)."
+            })
+            addView(customRow)
             addView(countSpinner)
             addView(sendButton)
             addView(answerInput)
@@ -231,13 +239,23 @@ class PlannerActivity : Activity() {
         prepareRequest(data)
     }
 
-    private fun savedSeconds(): Int = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_SECONDS, 60)
+    private fun savedSeconds(key: String, fallback: Int): Int =
+        getSharedPreferences(PREFS, MODE_PRIVATE).getInt(key, fallback)
+
+    private fun savedCustom() = ClipLength.custom(savedSeconds(KEY_MIN, 60), savedSeconds(KEY_MAX, 90))
+
+    /** Kolom angka kecil; label tetap terlihat sebagai hint saat kosong. */
+    private fun secondsField(label: String, value: Int) = EditText(this).apply {
+        hint = label
+        inputType = InputType.TYPE_CLASS_NUMBER
+        setText(value.toString())
+    }
 
     private fun loadOptions(): ClipOptions {
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         // -1 = atur sendiri. Kunci baru, supaya pilihan versi lama tidak salah baca.
         val preset = prefs.getInt(KEY_LENGTH, 1)
-        val length = ClipLength.PRESETS.getOrNull(preset) ?: ClipLength.custom(savedSeconds())
+        val length = ClipLength.PRESETS.getOrNull(preset) ?: savedCustom()
         val count = prefs.getInt(KEY_COUNT, ClipOptions.AUTO).takeIf { it in ClipOptions.COUNTS } ?: ClipOptions.AUTO
         return ClipOptions(length, count)
     }
@@ -382,7 +400,8 @@ class PlannerActivity : Activity() {
     private companion object {
         const val PREFS = "cukurmantep"
         const val KEY_LENGTH = "clip_preset"
-        const val KEY_SECONDS = "clip_seconds"
+        const val KEY_MIN = "clip_min_seconds"
+        const val KEY_MAX = "clip_max_seconds"
         const val KEY_COUNT = "clip_count_v2"
         const val SCHEMA_ASSET = "plan.schema.json"
         const val MAX_ERRORS_ON_SCREEN = 12
