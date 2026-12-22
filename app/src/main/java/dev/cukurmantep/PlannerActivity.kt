@@ -18,6 +18,7 @@ import android.widget.ArrayAdapter
 import android.widget.Spinner
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -70,6 +71,7 @@ class PlannerActivity : Activity() {
     private lateinit var countSpinner: Spinner
     private lateinit var customRow: LinearLayout
     private lateinit var urlInput: EditText
+    private lateinit var styleBox: LinearLayout
     private lateinit var wishInput: EditText
     private val ui = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
@@ -125,7 +127,15 @@ class PlannerActivity : Activity() {
         }
         sendButton = Button(this).apply {
             text = "Kirim ke AI"
-            setOnClickListener { sendRequest() }
+            setOnClickListener { sendRequest(copyOnly = false) }
+        }
+        // Untuk AI yang dibuka lewat browser, yang tidak muncul di menu Bagikan.
+        val copyButton = Button(this).apply {
+            text = "Salin (untuk AI di browser)"
+            isEnabled = data != null
+            setOnClickListener {
+                if (lastCorrection.isNotEmpty()) copyForBrowser(lastCorrection) else sendRequest(copyOnly = true)
+            }
         }
         // Link dan permintaan disimpan per video, supaya link lama tidak terbawa ke video baru.
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
@@ -176,10 +186,13 @@ class PlannerActivity : Activity() {
             setTextIsSelectable(true)
         }
 
+        styleBox = buildStyleBox()
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 96, 48, 48)
             addView(requestInfo)
+            addView(styleBox)
             addView(exportButton)
             addView(exportView)
             addView(lengthSpinner)
@@ -191,6 +204,7 @@ class PlannerActivity : Activity() {
             addView(urlInput)
             addView(wishInput)
             addView(sendButton)
+            addView(copyButton)
             addView(answerInput)
             addView(checkButton)
             addView(correctionButton)
@@ -219,7 +233,7 @@ class PlannerActivity : Activity() {
     }
 
     /** Permintaan baru: rakit dengan isian terbaru, buang Plan dan jawaban lama. */
-    private fun sendRequest() {
+    private fun sendRequest(copyOnly: Boolean) {
         val data = saved ?: return
         val url = urlInput.text.toString().trim()
         if (url.isNotEmpty() && (!url.startsWith("https://") || url.any { it.isWhitespace() })) {
@@ -233,7 +247,16 @@ class PlannerActivity : Activity() {
         File(filesDir, PlannerInputStore.PLAN_FILE).delete()
         resetSession()
         prepareRequest(data)
-        request?.let { sendToAi(it.text, it.tooLargeToShare, it.tooLargeToCopy) }
+        request?.let {
+            if (!copyOnly) sendToAi(it.text, it.tooLargeToShare, it.tooLargeToCopy)
+            else if (it.tooLargeToCopy) toast("Terlalu panjang untuk disalin.")
+            else copyForBrowser(it.text)
+        }
+    }
+
+    private fun copyForBrowser(text: String) {
+        clipboard().setPrimaryClip(ClipData.newPlainText("Permintaan", text))
+        toast("Tersalin. Buka AI di browser, tempel, lalu salin jawabannya dan kembali ke sini.")
     }
 
     /** Rakit paket permintaan dan sesi baru sesuai pilihan klip saat ini. */
@@ -316,9 +339,33 @@ class PlannerActivity : Activity() {
 
     private fun renderExport() {
         val running = ExportState.running
+        styleBox.visibility = if (!running && hasPlan) View.VISIBLE else View.GONE
         exportButton.visibility = if (running || hasPlan) View.VISIBLE else View.GONE
         exportButton.text = if (running) "Batal potong" else "Potong video"
         if (exportView.text.toString() != ExportState.text) exportView.text = ExportState.text
+    }
+
+    /** Pilihan font, warna, dan efek subtitle, dengan contoh di atas latar abu-abu. */
+    private fun buildStyleBox(): LinearLayout {
+        var style = SubtitleStyle.load(this)
+        val preview = ImageView(this).apply {
+            setBackgroundColor(0xFF808080.toInt())
+            adjustViewBounds = true
+        }
+        fun show() = preview.setImageBitmap(style.draw("Contoh subtitle klip kamu", 640, 48f))
+        fun change(new: SubtitleStyle) {
+            style = new
+            style.save(this)
+            show()
+        }
+        show()
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(spinner(SubtitleStyle.FONTS.map { "Font: ${it.first}" }, style.font) { change(style.copy(font = it)) })
+            addView(spinner(SubtitleStyle.COLORS.map { "Warna: ${it.first}" }, style.color) { change(style.copy(color = it)) })
+            addView(spinner(SubtitleStyle.EFFECTS.map { "Efek: $it" }, style.effect) { change(style.copy(effect = it)) })
+            addView(preview)
+        }
     }
 
     private fun toggleExport() {
@@ -341,7 +388,7 @@ class PlannerActivity : Activity() {
         if (!hasFocus || hasPlan || session == null || session?.isFinished == true) return
         if (answerInput.text.isNotBlank()) return
         val clip = readClipboard()
-        if (clip.length >= MIN_ANSWER_CHARS && '{' in clip && '}' in clip && !clip.startsWith("=== INSTRUKSI")) {
+        if (clip.length >= MIN_ANSWER_CHARS && '{' in clip && '}' in clip && !clip.startsWith("=== INSTRUKSI") && !clip.startsWith("Plan ditolak")) {
             answerInput.setText(clip)
         }
     }

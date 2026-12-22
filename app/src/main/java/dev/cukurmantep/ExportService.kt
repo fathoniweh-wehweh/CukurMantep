@@ -163,7 +163,7 @@ class ExportService : Service() {
             transformer = t
             val edited = EditedMediaItem.Builder(item)
             if (clip.subtitles.isNotEmpty()) {
-                edited.setEffects(Effects(emptyList(), listOf(OverlayEffect(listOf(SubtitleOverlay(clip))))))
+                edited.setEffects(Effects(emptyList(), listOf(OverlayEffect(listOf(SubtitleOverlay(clip, SubtitleStyle.load(this)))))))
             }
             t.start(edited.build(), temp.absolutePath)
         } catch (e: Exception) {
