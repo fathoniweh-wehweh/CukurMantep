@@ -74,6 +74,16 @@ class PlanRequestBuilderTest {
     }
 
     @Test
+    fun terjemahanHanyaBilaDiminta() {
+        val biasa = PlanRequestBuilder.build(transcript("Hello"), 5_000, emptyList(), schema)
+        val terjemah = PlanRequestBuilder.build(
+            transcript("Hello"), 5_000, emptyList(), schema, translateToIndonesian = true,
+        )
+        assertFalse("TERJEMAHKAN" in biasa.text)
+        assertTrue("TERJEMAHKAN" in terjemah.text.substringAfter("=== TUGAS ==="))
+    }
+
+    @Test
     fun penandaPanjang() {
         val short = PlanRequestBuilder.build(transcript("Halo"), 5_000, emptyList(), schema)
         assertFalse(short.isLong)

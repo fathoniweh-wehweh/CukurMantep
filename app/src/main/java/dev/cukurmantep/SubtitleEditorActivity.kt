@@ -60,14 +60,19 @@ class SubtitleEditorActivity : Activity() {
             addView(button("A+") { resize(2f) }, LinearLayout.LayoutParams(wide))
             addView(button("Ganti kata") { askReplace() }, LinearLayout.LayoutParams(wide))
         }
+        editor.background = null
+        val panel = Ui.panel(this)
+        panel.addView(TextView(this).apply {
+            text = "Ubah teks setelah tanda |. Kosongkan teks untuk membuang subtitle."
+        })
+        panel.addView(editor, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 24, 24, 24)
+            val pad = Ui.dp(this@SubtitleEditorActivity, 12)
+            setPadding(pad, pad, pad, pad)
+            addView(Ui.steps(this@SubtitleEditorActivity, 3))
             addView(tools)
-            addView(TextView(this@SubtitleEditorActivity).apply {
-                text = "Ubah teks setelah tanda |. Kosongkan teks untuk membuang subtitle."
-            })
-            addView(editor, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(panel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
             addView(button("Simpan") { save() }.also { Ui.style(it, main = true) })
         }
         // Bungkus terpisah: fitsSystemWindows menimpa padding view yang memakainya.

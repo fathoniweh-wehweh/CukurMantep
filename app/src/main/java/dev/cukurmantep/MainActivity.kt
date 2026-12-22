@@ -8,12 +8,15 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 
@@ -30,6 +33,8 @@ class MainActivity : Activity() {
     private lateinit var mainButton: Button
     private lateinit var plannerButton: Button
     private lateinit var progress: ProgressBar
+    private lateinit var languageSpinner: Spinner
+    private lateinit var elapsed: TextView
     private val ui = Handler(Looper.getMainLooper())
     private var shownText = ""
 
@@ -61,6 +66,16 @@ class MainActivity : Activity() {
             hint = "Nama dan istilah khusus (opsional), pisahkan dengan koma"
             setText(savedGlossary)
         }
+        val savedLanguage = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_LANGUAGE, "id")
+        languageSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                LANGUAGES.map { "Bahasa video: ${it.first}" },
+            )
+            setSelection(LANGUAGES.indexOfFirst { it.second == savedLanguage }.coerceAtLeast(0))
+        }
+        elapsed = TextView(this).apply { visibility = View.GONE }
         status = TextView(this).apply {
             textSize = 15f
             setPadding(0, 32, 0, 0)
@@ -72,7 +87,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             val pad = Ui.dp(this@MainActivity, 12)
             setPadding(pad, pad, pad, pad)
-            addView(Ui.card(this@MainActivity, "Video", glossaryInput, mainButton, progress, plannerButton, status))
+            addView(Ui.steps(this@MainActivity, 1))
+            addView(Ui.card(this@MainActivity, "Video", languageSpinner, glossaryInput, mainButton, progress, elapsed, plannerButton, status))
         }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
@@ -98,8 +114,13 @@ class MainActivity : Activity() {
         glossaryInput.isEnabled = !running
         progress.visibility = if (running) View.VISIBLE else View.GONE
         val percent = TranscribeState.percent
-        progress.isIndeterminate = percent < 0
-        if (percent >= 0) progress.progress = percent
+        // Selama persen belum naik, garisnya dibuat bergerak supaya terlihat masih bekerja.
+        progress.isIndeterminate = percent <= 0
+        if (percent > 0) progress.progress = percent
+        languageSpinner.isEnabled = !running
+        elapsed.visibility = progress.visibility
+        val seconds = (SystemClock.elapsedRealtime() - TranscribeState.startedAt) / 1000
+        elapsed.text = "Sudah berjalan %d:%02d".format(seconds / 60, seconds % 60)
         val ready = plannerButton.visibility == View.VISIBLE
         Ui.style(mainButton, main = !running && !ready)
         Ui.style(plannerButton, main = ready)
@@ -146,10 +167,14 @@ class MainActivity : Activity() {
         val glossaryRaw = glossaryInput.text.toString()
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_GLOSSARY, glossaryRaw).apply()
 
+        val language = LANGUAGES[languageSpinner.selectedItemPosition].second
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_LANGUAGE, language).apply()
+
         TranscribeState.begin()
         val svc = Intent(this, TranscribeService::class.java).apply {
             setData(uri)
             putExtra(TranscribeService.EXTRA_GLOSSARY, glossaryRaw)
+            putExtra(TranscribeService.EXTRA_LANGUAGE, language)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         startForegroundService(svc)
@@ -161,5 +186,9 @@ class MainActivity : Activity() {
         const val REQUEST_NOTIF = 1003
         const val PREFS = "cukurmantep"
         const val KEY_GLOSSARY = "glossary"
+        const val KEY_LANGUAGE = "video_language"
+
+        /** Nama di layar dan kode Whisper. */
+        val LANGUAGES = listOf("Indonesia" to "id", "Inggris" to "en", "Deteksi otomatis" to "auto")
     }
 }

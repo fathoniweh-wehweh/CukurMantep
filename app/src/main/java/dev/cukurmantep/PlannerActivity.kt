@@ -72,6 +72,8 @@ class PlannerActivity : Activity() {
     private var options = ClipOptions()
     private lateinit var lengthSpinner: Spinner
     private lateinit var countInfo: TextView
+    private lateinit var stepView: TextView
+    private lateinit var translateSpinner: Spinner
     private lateinit var videoInfo: TextView
     private lateinit var editButton: Button
     private lateinit var scroll: ScrollView
@@ -165,6 +167,11 @@ class PlannerActivity : Activity() {
             hint = "Perintah untuk AI (opsional), mis. ambil bagian paling lucu"
             setText(prefs.getString(KEY_WISH, ""))
         }
+        // Pilihan ini juga disimpan per video, sama seperti link.
+        translateSpinner = spinner(
+            listOf("Subtitle: sesuai ucapan", "Subtitle: terjemahkan ke Indonesia"),
+            if (sameVideo && prefs.getBoolean(KEY_TRANSLATE, false)) 1 else 0,
+        ) {}
         answerInput = EditText(this).apply {
             hint = "Jawaban AI: salin dari AI lalu kembali ke sini (terisi otomatis), atau tempel manual"
             minLines = 6
@@ -232,9 +239,11 @@ class PlannerActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             val pad = Ui.dp(this@PlannerActivity, 12)
             setPadding(pad, pad, pad, pad)
+            stepView = Ui.steps(this@PlannerActivity, 2)
+            addView(stepView)
             addView(subtitleCard)
             addView(Ui.card(this@PlannerActivity, "Pengaturan klip", videoInfo, lengthSpinner, customRow, countInfo, requestInfo))
-            addView(Ui.card(this@PlannerActivity, "Kirim ke AI", advancedButton, advanced, sendButton, copyButton))
+            addView(Ui.card(this@PlannerActivity, "Kirim ke AI", translateSpinner, advancedButton, advanced, sendButton, copyButton))
             addView(Ui.card(this@PlannerActivity, "Jawaban AI", answerInput, checkButton, correctionButton, resetButton, resultView))
         }
         for (b in listOf(sendButton, copyButton, checkButton, correctionButton, resetButton, editButton, exportButton, advancedButton)) {
@@ -286,6 +295,7 @@ class PlannerActivity : Activity() {
             .putString(KEY_URL, url)
             .putString(KEY_URL_VIDEO, data.videoUri)
             .putString(KEY_WISH, wishInput.text.toString())
+            .putBoolean(KEY_TRANSLATE, translateSpinner.selectedItemPosition == 1)
             .apply()
         File(filesDir, PlannerInputStore.PLAN_FILE).delete()
         resetSession()
@@ -308,6 +318,7 @@ class PlannerActivity : Activity() {
         val req = PlanRequestBuilder.build(
             data.transcript, data.videoDurationMs, data.glossary, schema, options,
             urlInput.text.toString(), wishInput.text.toString(),
+            translateToIndonesian = translateSpinner.selectedItemPosition == 1,
         )
         request = req
         session = PlanSession(data.videoDurationMs, options = options)
@@ -409,6 +420,7 @@ class PlannerActivity : Activity() {
         progress.isIndeterminate = percent < 0
         if (percent >= 0) progress.progress = percent
         highlightNextStep()
+        Ui.showStep(stepView, if (running || hasPlan) 4 else 2)
     }
 
     /** Hanya satu tombol berwarna penuh: langkah yang sebaiknya ditekan sekarang. */
@@ -583,6 +595,7 @@ class PlannerActivity : Activity() {
         const val KEY_URL = "video_url"
         const val KEY_URL_VIDEO = "video_url_for"
         const val KEY_WISH = "ai_wish"
+        const val KEY_TRANSLATE = "translate_id"
         const val SCHEMA_ASSET = "plan.schema.json"
         const val MAX_ERRORS_ON_SCREEN = 12
         const val MIN_ANSWER_CHARS = 30

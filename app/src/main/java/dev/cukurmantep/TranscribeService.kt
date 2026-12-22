@@ -64,6 +64,7 @@ class TranscribeService : Service() {
             return START_NOT_STICKY
         }
         val glossaryRaw = intent?.getStringExtra(EXTRA_GLOSSARY) ?: ""
+        val language = intent?.getStringExtra(EXTRA_LANGUAGE) ?: "id"
 
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cukurmantep:transcribe")
@@ -71,7 +72,7 @@ class TranscribeService : Service() {
 
         worker = Thread({
             try {
-                process(uri, glossaryRaw)
+                process(uri, glossaryRaw, language)
             } catch (t: Throwable) {
                 TranscribeState.ready = false
                 TranscribeState.text = "Gagal: ${t.message ?: t.javaClass.simpleName}"
@@ -89,7 +90,7 @@ class TranscribeService : Service() {
     }
 
     /** Alur yang sama dengan uji M3 sebelumnya, hanya dipindah ke service. */
-    private fun process(uri: Uri, glossaryRaw: String) {
+    private fun process(uri: Uri, glossaryRaw: String, language: String) {
         val glossary = WhisperPrompts.parseGlossary(glossaryRaw)
         val cancelled = { TranscribeState.cancelRequested }
         val wav = File(cacheDir, "audio16k.wav")
@@ -140,6 +141,7 @@ class TranscribeService : Service() {
         val result = WhisperTranscriber(
             modelId = spec.id,
             engineFactory = { NativeWhisperEngine(modelFile, beamSize = BEAM_SIZE, glossary = glossary) },
+            language = language,
             chunkSeconds = CHUNK_SECONDS,
         ).transcribe(
             wav,
@@ -249,6 +251,7 @@ class TranscribeService : Service() {
 
     companion object {
         const val EXTRA_GLOSSARY = "glossary"
+        const val EXTRA_LANGUAGE = "language"
         private const val CHANNEL_ID = "proses"
         private const val NOTIF_ID = 1
         private const val DONE_ID = 2

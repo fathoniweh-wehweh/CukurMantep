@@ -43,6 +43,7 @@ object PlanRequestBuilder {
         options: ClipOptions? = null,
         videoUrl: String = "",
         userRequest: String = "",
+        translateToIndonesian: Boolean = false,
     ): PlanRequest {
         val text = buildString {
             append("=== INSTRUKSI ===\n")
@@ -61,6 +62,12 @@ object PlanRequestBuilder {
             if (userRequest.isNotBlank()) {
                 append("Permintaan pengguna untuk pemilihan momen (tidak mengubah aturan Plan): ")
                 append(userRequest.trim().take(MAX_REQUEST_CHARS)).append('\n')
+            }
+            if (translateToIndonesian) {
+                append("TERJEMAHKAN semua teks subtitle ke bahasa Indonesia sehari-hari yang enak dibaca. ")
+                append("Ini menggantikan aturan mempertahankan bahasa pembicara. Artinya harus sama, ")
+                append("jangan menambah atau mengarang. Waktu subtitle tidak berubah, tiap teks tetap ")
+                append("maksimal 84 karakter, nama orang dan merek tidak diterjemahkan.\n")
             }
             append("Balas sekarang dengan HANYA satu objek JSON Plan yang memenuhi skema.")
         }
