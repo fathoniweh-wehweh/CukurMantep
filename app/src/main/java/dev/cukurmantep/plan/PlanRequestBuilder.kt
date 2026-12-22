@@ -58,6 +58,7 @@ object PlanRequestBuilder {
         userRequest: String = "",
         translateToIndonesian: Boolean = false,
         hasCampaign: Boolean = false,
+        ranges: List<List<Long>> = emptyList(),
     ): PlanRequest {
         val text = buildString {
             append("=== INSTRUKSI ===\n")
@@ -82,6 +83,12 @@ object PlanRequestBuilder {
                 append("Ini menggantikan aturan mempertahankan bahasa pembicara. Artinya harus sama, ")
                 append("jangan menambah atau mengarang. Waktu subtitle tidak berubah, tiap teks tetap ")
                 append("maksimal 84 karakter, nama orang dan merek tidak diterjemahkan.\n")
+            }
+            if (ranges.isNotEmpty()) {
+                append("Hanya rentang berikut (ms) yang ditranskrip: ")
+                append(ranges.joinToString(", ") { "${it[0]}-${it[1]}" })
+                append(". Setiap klip WAJIB berada di dalam salah satu rentang. Buat paling banyak satu klip ")
+                append("per rentang, abaikan min_count, dan rapikan awal serta akhirnya di batas kalimat.\n")
             }
             if (hasCampaign) append(CAMPAIGN_TASK)
             append("Balas sekarang dengan HANYA satu objek JSON Plan yang memenuhi skema.")

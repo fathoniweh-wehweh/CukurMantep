@@ -53,7 +53,7 @@ Fokus: clipper **podcast / konten kreator**. Bukan editor video: tampilan edit h
 - [ ] T3: pilihan "Akurat (base)" / "Cepat (tiny)"
 - [ ] T4: impor subtitle SRT/VTT, sehingga transkripsi dilewati
 - [ ] T5: simpan hasil per potongan, bisa dilanjutkan bila proses terhenti
-- [ ] T6: pilih rentang menit yang ditranskrip
+- [ ] T6: tempel rentang klip, hanya itu yang ditranskrip (kode ada, uji di HP)
 
 ### M7: "1 Persiapan" (satu layar)
 

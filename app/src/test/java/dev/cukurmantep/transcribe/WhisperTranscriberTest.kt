@@ -50,6 +50,19 @@ class WhisperTranscriberTest {
         WhisperTranscriber("base-q5_1", { engine }, language = "id", chunkSeconds = chunkSeconds)
 
     @Test
+    fun hanyaRentangYangDiprosesDenganWaktuAsli() {
+        val engine = FakeEngine()
+        val t = WhisperTranscriber(
+            "base-q5_1", { engine }, language = "id", chunkSeconds = 1,
+            ranges = listOf(1_000L..2_500L),
+        )
+        val r = t.transcribe(wav(48_000)) as Transcriber.Result.Success
+
+        assertEquals(listOf(16_000, 8_000), engine.counts)
+        assertEquals(listOf(1_100L, 2_100L), r.transcript.segments.map { it.startMs })
+    }
+
+    @Test
     fun offsetTiapPotonganDitambahkanKeTimestamp() {
         val engine = FakeEngine()
         val r = transcriber(engine).transcribe(wav(40_000)) // 2,5 dtk -> potongan 1 dtk, 1 dtk, 0,5 dtk

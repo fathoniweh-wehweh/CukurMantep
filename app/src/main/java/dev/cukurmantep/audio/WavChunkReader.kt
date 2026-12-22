@@ -25,10 +25,16 @@ class WavChunkReader(file: File, val chunkSamples: Int) : Closeable {
         raf.seek(WavWriter.HEADER_SIZE.toLong())
     }
 
+    /** Pindah ke posisi [ms] dari awal audio. */
+    fun seekTo(ms: Long) {
+        nextSample = (ms * PcmConverter.TARGET_RATE / 1000).coerceIn(0L, totalSamples)
+        raf.seek(WavWriter.HEADER_SIZE + nextSample * 2)
+    }
+
     /** Mengisi [out] (ukuran minimal [chunkSamples]) dan mengembalikan jumlah sample; 0 jika habis. */
-    fun read(out: FloatArray): Int {
+    fun read(out: FloatArray, maxSamples: Int = chunkSamples): Int {
         require(out.size >= chunkSamples) { "array output lebih kecil dari chunkSamples" }
-        val wanted = minOf(chunkSamples.toLong(), totalSamples - nextSample).toInt()
+        val wanted = minOf(minOf(chunkSamples, maxSamples).toLong(), totalSamples - nextSample).toInt()
         if (wanted <= 0) return 0
 
         raf.readFully(bytes, 0, wanted * 2)

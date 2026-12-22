@@ -15,6 +15,7 @@ class PlanSession(
     val maxCorrections: Int = MAX_CORRECTIONS,
     private val options: ClipOptions? = null,
     private val requireCampaign: Boolean = false,
+    private val ranges: List<List<Long>> = emptyList(),
 ) {
     sealed interface Outcome {
         /** Jawaban kosong; tidak dihitung sebagai percobaan. */
@@ -90,6 +91,9 @@ class PlanSession(
         val v = PlanValidator.validate(fixed.plan, videoDurationMs)
         val errors = (v as? ValidationResult.Rejected)?.errors.orEmpty() +
             options?.check(fixed.plan, videoDurationMs).orEmpty() +
+            fixed.plan.clips.filter { c ->
+                ranges.isNotEmpty() && ranges.none { c.startMs >= it[0] && c.endMs <= it[1] }
+            }.map { "klip ${it.id}: harus berada di dalam rentang yang ditranskrip" } +
             if (requireCampaign && fixed.plan.campaign == null) {
                 listOf("field campaign wajib ada: baca syarat kampanye yang dilampirkan di chat ini")
             } else {

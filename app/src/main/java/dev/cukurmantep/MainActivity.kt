@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.InputType
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -19,6 +20,7 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import dev.cukurmantep.plan.ClipRanges
 
 /**
  * Layar utama, sengaja minim tombol:
@@ -30,6 +32,7 @@ class MainActivity : Activity() {
 
     private lateinit var status: TextView
     private lateinit var glossaryInput: EditText
+    private lateinit var rangesInput: EditText
     private lateinit var mainButton: Button
     private lateinit var plannerButton: Button
     private lateinit var progress: ProgressBar
@@ -66,6 +69,11 @@ class MainActivity : Activity() {
             hint = "Nama dan istilah khusus (opsional), pisahkan dengan koma"
             setText(savedGlossary)
         }
+        rangesInput = EditText(this).apply {
+            hint = "Rentang klip (opsional), satu per baris: 02:10-03:40"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 2
+        }
         val savedLanguage = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_LANGUAGE, "id")
         languageSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(
@@ -88,7 +96,7 @@ class MainActivity : Activity() {
             val pad = Ui.dp(this@MainActivity, 12)
             setPadding(pad, pad, pad, pad)
             addView(Ui.steps(this@MainActivity, 1))
-            addView(Ui.card(this@MainActivity, "Video", languageSpinner, glossaryInput, mainButton, progress, elapsed, plannerButton, status))
+            addView(Ui.card(this@MainActivity, "Video", languageSpinner, glossaryInput, rangesInput, mainButton, progress, elapsed, plannerButton, status))
         }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
@@ -112,6 +120,7 @@ class MainActivity : Activity() {
         mainButton.text = if (running) "Batal" else "Pilih video"
         plannerButton.visibility = if (!running && TranscribeState.ready) View.VISIBLE else View.GONE
         glossaryInput.isEnabled = !running
+        rangesInput.isEnabled = !running
         progress.visibility = if (running) View.VISIBLE else View.GONE
         val percent = TranscribeState.percent
         // Selama persen belum naik, garisnya dibuat bergerak supaya terlihat masih bekerja.
@@ -135,6 +144,11 @@ class MainActivity : Activity() {
         // Satu pekerjaan berat saja, supaya muat di RAM 4 GB.
         if (ExportState.running) {
             Toast.makeText(this, "Tunggu pemotongan video selesai dulu.", Toast.LENGTH_LONG).show()
+            return
+        }
+        // Salah ketik diketahui sekarang, bukan setelah menunggu lama.
+        if (ClipRanges.parse(rangesInput.text.toString()) == null) {
+            Toast.makeText(this, "Rentang klip tidak terbaca. Contoh: 02:10-03:40", Toast.LENGTH_LONG).show()
             return
         }
         // Android 13+ butuh izin notifikasi agar progres terlihat saat aplikasi ditinggal.
@@ -175,6 +189,7 @@ class MainActivity : Activity() {
             setData(uri)
             putExtra(TranscribeService.EXTRA_GLOSSARY, glossaryRaw)
             putExtra(TranscribeService.EXTRA_LANGUAGE, language)
+            putExtra(TranscribeService.EXTRA_RANGES, rangesInput.text.toString())
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         startForegroundService(svc)

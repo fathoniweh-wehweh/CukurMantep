@@ -18,6 +18,8 @@ class WhisperTranscriber(
     private val engineFactory: () -> WhisperEngine,
     private val language: String = "id",
     private val chunkSeconds: Int = DEFAULT_CHUNK_SECONDS,
+    /** Rentang (ms) yang ditranskrip; kosong = seluruh audio. Harus urut dan tidak bertumpuk. */
+    private val ranges: List<LongRange> = emptyList(),
 ) : Transcriber {
 
     override fun transcribe(
@@ -45,24 +47,34 @@ class WhisperTranscriber(
                 val segments = ArrayList<Segment>()
                 onProgress(0)
 
-                while (true) {
-                    if (isCancelled()) return Transcriber.Result.Cancelled
-                    val offsetMs = reader.positionMs
-                    val n = reader.read(buffer)
-                    if (n == 0) break
+                val windows = ranges.ifEmpty { listOf(0L..totalMs) }
+                val selectedMs = windows.sumOf { it.last - it.first }.coerceAtLeast(1L)
+                var doneMs = 0L
 
-                    val result = withCancelWatcher(engine, isCancelled) {
-                        engine.transcribe(buffer, n, language)
+                for (window in windows) {
+                    reader.seekTo(window.first)
+                    while (true) {
+                        if (isCancelled()) return Transcriber.Result.Cancelled
+                        val offsetMs = reader.positionMs
+                        val left = (window.last - offsetMs) * PcmConverter.TARGET_RATE / 1000
+                        if (left <= 0) break
+                        val n = reader.read(buffer, minOf(left, chunkSamples.toLong()).toInt())
+                        if (n == 0) break
+
+                        val result = withCancelWatcher(engine, isCancelled) {
+                            engine.transcribe(buffer, n, language)
+                        }
+                        when (result) {
+                            is WhisperEngine.Result.Success ->
+                                result.segments.mapTo(segments) {
+                                    it.copy(startMs = it.startMs + offsetMs, endMs = it.endMs + offsetMs)
+                                }
+                            is WhisperEngine.Result.Failure -> return Transcriber.Result.Failure(result.reason)
+                            WhisperEngine.Result.Cancelled -> return Transcriber.Result.Cancelled
+                        }
+                        doneMs += reader.positionMs - offsetMs
+                        onProgress((doneMs * 100 / selectedMs).toInt().coerceIn(0, 99))
                     }
-                    when (result) {
-                        is WhisperEngine.Result.Success ->
-                            result.segments.mapTo(segments) {
-                                it.copy(startMs = it.startMs + offsetMs, endMs = it.endMs + offsetMs)
-                            }
-                        is WhisperEngine.Result.Failure -> return Transcriber.Result.Failure(result.reason)
-                        WhisperEngine.Result.Cancelled -> return Transcriber.Result.Cancelled
-                    }
-                    onProgress((reader.positionMs * 100 / totalMs).toInt().coerceIn(0, 99))
                 }
 
                 onProgress(100)

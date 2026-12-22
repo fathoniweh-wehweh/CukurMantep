@@ -359,6 +359,7 @@ class PlannerActivity : Activity() {
             urlInput.text.toString(), wishInput.text.toString(),
             translateToIndonesian = translateSpinner.selectedItemPosition == 1,
             hasCampaign = campaignCheck.isChecked,
+            ranges = data.ranges,
         )
         request = req
         session = newSession(data)
@@ -373,7 +374,7 @@ class PlannerActivity : Activity() {
     }
 
     private fun newSession(data: SavedSession) =
-        PlanSession(data.videoDurationMs, options = options, requireCampaign = campaignCheck.isChecked)
+        PlanSession(data.videoDurationMs, options = options, requireCampaign = campaignCheck.isChecked, ranges = data.ranges)
 
     /** Teks wajib dari kampanye mengisi kolom teks atas; dibersihkan lagi untuk video tanpa kampanye. */
     private fun applyCampaignText(plan: Plan) {

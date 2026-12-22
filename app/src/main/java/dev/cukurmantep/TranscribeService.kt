@@ -14,6 +14,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import dev.cukurmantep.audio.AudioExtractor
 import dev.cukurmantep.audio.WavInfo
+import dev.cukurmantep.plan.ClipRanges
 import dev.cukurmantep.plan.PlannerInputStore
 import dev.cukurmantep.plan.SavedSession
 import dev.cukurmantep.plan.ValidationResult
@@ -66,6 +67,7 @@ class TranscribeService : Service() {
         }
         val glossaryRaw = intent?.getStringExtra(EXTRA_GLOSSARY) ?: ""
         val language = intent?.getStringExtra(EXTRA_LANGUAGE) ?: "id"
+        val rangesRaw = intent?.getStringExtra(EXTRA_RANGES) ?: ""
 
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cukurmantep:transcribe")
@@ -73,7 +75,7 @@ class TranscribeService : Service() {
 
         worker = Thread({
             try {
-                process(uri, glossaryRaw, language)
+                process(uri, glossaryRaw, language, rangesRaw)
             } catch (t: Throwable) {
                 TranscribeState.ready = false
                 TranscribeState.text = "Gagal: ${t.message ?: t.javaClass.simpleName}"
@@ -91,7 +93,7 @@ class TranscribeService : Service() {
     }
 
     /** Alur yang sama dengan uji M3 sebelumnya, hanya dipindah ke service. */
-    private fun process(uri: Uri, glossaryRaw: String, language: String) {
+    private fun process(uri: Uri, glossaryRaw: String, language: String, rangesRaw: String) {
         val glossary = WhisperPrompts.parseGlossary(glossaryRaw)
         val cancelled = { TranscribeState.cancelRequested }
         val wav = File(cacheDir, "audio16k.wav")
@@ -112,6 +114,13 @@ class TranscribeService : Service() {
             is AudioExtractor.Result.Success -> Unit
         }
         val audioSec = WavInfo.durationMs(wav) / 1000.0
+
+        val rawRanges = ClipRanges.parse(rangesRaw)
+            ?: return finish("Rentang klip tidak terbaca. Contoh: 02:10-03:40")
+        val ranges = ClipRanges.prepare(rawRanges, WavInfo.durationMs(wav))
+        if (rawRanges.isNotEmpty() && ranges.isEmpty()) {
+            return finish("Semua rentang klip berada di luar durasi video.")
+        }
 
         // 2) Model
         val spec = WhisperModels.DEFAULT
@@ -144,6 +153,7 @@ class TranscribeService : Service() {
             engineFactory = { NativeWhisperEngine(modelFile, applicationInfo.nativeLibraryDir, beamSize = BEAM_SIZE, glossary = glossary) },
             language = language,
             chunkSeconds = CHUNK_SECONDS,
+            ranges = ranges,
         ).transcribe(
             wav,
             onProgress = { p -> report("Langkah 3 dari 3: menulis ucapan jadi teks... $p%", p) },
@@ -162,7 +172,7 @@ class TranscribeService : Service() {
 
         val saved = validation == ValidationResult.Ok && PlannerInputStore.saveInput(
             File(filesDir, PlannerInputStore.INPUT_FILE),
-            SavedSession(durationMs, glossary, clean, uri.toString()),
+            SavedSession(durationMs, glossary, clean, uri.toString(), ranges.map { listOf(it.first, it.last) }),
         )
         // Plan lama milik video sebelumnya, jangan sampai dipakai memotong video baru.
         if (saved) File(filesDir, PlannerInputStore.PLAN_FILE).delete()
@@ -175,6 +185,10 @@ class TranscribeService : Service() {
         sb.append(if (saved) "Selesai. Teks video siap dipakai.\n" else "Selesai, tetapi teksnya belum bisa dipakai.\n")
         if (validation is ValidationResult.Rejected) {
             sb.append(validation.errors.joinToString("\n")).append("\n")
+        }
+        if (ranges.isNotEmpty()) {
+            val total = ranges.sumOf { it.last - it.first } / 1000
+            sb.append("Ditranskrip: ${ranges.size} rentang, total $total dtk\n")
         }
         sb.append("\nCuplikan:\n")
         for (s in clean.segments.take(MAX_SHOWN_SEGMENTS)) {
@@ -254,6 +268,7 @@ class TranscribeService : Service() {
     companion object {
         const val EXTRA_GLOSSARY = "glossary"
         const val EXTRA_LANGUAGE = "language"
+        const val EXTRA_RANGES = "ranges"
         private const val CHANNEL_ID = "proses"
         private const val NOTIF_ID = 1
         private const val DONE_ID = 2
