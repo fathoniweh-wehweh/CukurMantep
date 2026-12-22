@@ -286,7 +286,7 @@ class PlannerActivity : Activity() {
 
         if (data == null) {
             requestInfo.visibility = View.VISIBLE
-            requestInfo.text = "Teks video belum ada. Pilih video di layar utama sampai selesai, " +
+            requestInfo.text = "Teks video belum ada. Di layar utama, pilih video lalu tulis subtitle sampai selesai, " +
                 "lalu tekan \"Lanjut: buat klip\"."
             sendButton.isEnabled = false
             checkButton.isEnabled = false

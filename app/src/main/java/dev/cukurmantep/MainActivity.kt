@@ -2,15 +2,19 @@ package dev.cukurmantep
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.text.InputType
 import android.view.View
 import android.widget.ArrayAdapter
@@ -27,9 +31,10 @@ import dev.cukurmantep.plan.MomentPrompt
 
 /**
  * Layar utama, sengaja minim tombol:
- *  1) Pilih video  -> transkripsi berjalan sendiri di latar (aman ditinggal).
- *  2) Buat rencana -> muncul hanya setelah transkrip siap.
- * Selama proses berjalan, tombol pertama berubah menjadi "Batal".
+ *  1) Pilih video   -> hanya disimpan, belum diproses.
+ *  2) Minta momen   -> jawaban AI ditempel ke kolom rentang.
+ *  3) Tulis subtitle -> transkripsi di latar (aman ditinggal), tombolnya menjadi "Batal".
+ *  4) Buat klip     -> muncul hanya setelah transkrip siap.
  */
 class MainActivity : Activity() {
 
@@ -37,6 +42,10 @@ class MainActivity : Activity() {
     private lateinit var glossaryInput: EditText
     private lateinit var rangesInput: EditText
     private lateinit var mainButton: Button
+    private lateinit var pickButton: Button
+    private lateinit var videoInfo: TextView
+    private var videoUri: Uri? = null
+    private var videoMs = 0L
     private lateinit var linkInput: EditText
     private lateinit var momentButton: Button
     private lateinit var plannerButton: Button
@@ -59,9 +68,11 @@ class MainActivity : Activity() {
             packageManager.getPackageInfo(packageName, 0).versionName
         }.getOrNull() ?: "?")
 
+        pickButton = Button(this).apply { setOnClickListener { pickVideo() } }
+        videoInfo = TextView(this)
         mainButton = Button(this).apply {
             setOnClickListener {
-                if (TranscribeState.running) TranscribeState.cancelRequested = true else pickVideo()
+                if (TranscribeState.running) TranscribeState.cancelRequested = true else confirmTranscribe()
             }
         }
         plannerButton = Button(this).apply {
@@ -84,7 +95,7 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
         }
         momentButton = Button(this).apply {
-            text = "1. Minta momen ke AI"
+            text = "2. Minta momen ke AI"
             setOnClickListener { askMoments() }
         }
         Ui.style(momentButton, main = false)
@@ -110,12 +121,13 @@ class MainActivity : Activity() {
             val pad = Ui.dp(this@MainActivity, 12)
             setPadding(pad, pad, pad, pad)
             addView(Ui.steps(this@MainActivity, 1))
-            addView(Ui.card(this@MainActivity, "Video", languageSpinner, glossaryInput, linkInput, momentButton, rangesInput, mainButton, progress, elapsed, plannerButton, status))
+            addView(Ui.card(this@MainActivity, "Video", languageSpinner, pickButton, videoInfo, glossaryInput, linkInput, momentButton, rangesInput, mainButton, progress, elapsed, plannerButton, status))
         }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
             addView(root)
         })
+        getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_VIDEO, null)?.let { showVideo(Uri.parse(it)) }
         render()
     }
 
@@ -131,7 +143,10 @@ class MainActivity : Activity() {
 
     private fun render() {
         val running = TranscribeState.running
-        mainButton.text = if (running) "Batal" else "Pilih video"
+        mainButton.text = if (running) "Batal" else "3. Tulis subtitle"
+        mainButton.isEnabled = running || videoUri != null
+        pickButton.text = if (videoUri == null) "1. Pilih video" else "1. Ganti video"
+        pickButton.isEnabled = !running
         plannerButton.visibility = if (!running && TranscribeState.ready) View.VISIBLE else View.GONE
         glossaryInput.isEnabled = !running
         rangesInput.isEnabled = !running
@@ -147,7 +162,8 @@ class MainActivity : Activity() {
         val seconds = (SystemClock.elapsedRealtime() - TranscribeState.startedAt) / 1000
         elapsed.text = "Sudah berjalan %d:%02d".format(seconds / 60, seconds % 60)
         val ready = plannerButton.visibility == View.VISIBLE
-        Ui.style(mainButton, main = !running && !ready)
+        Ui.style(pickButton, main = !running && videoUri == null)
+        Ui.style(mainButton, main = !running && !ready && videoUri != null)
         Ui.style(plannerButton, main = ready)
         val t = TranscribeState.text
         if (t != shownText) {
@@ -179,22 +195,6 @@ class MainActivity : Activity() {
     }
 
     private fun pickVideo() {
-        // Satu pekerjaan berat saja, supaya muat di RAM 4 GB.
-        if (ExportState.running) {
-            Toast.makeText(this, "Tunggu pemotongan video selesai dulu.", Toast.LENGTH_LONG).show()
-            return
-        }
-        // Salah ketik diketahui sekarang, bukan setelah menunggu lama.
-        if (ClipRanges.parse(rangesInput.text.toString()) == null) {
-            Toast.makeText(this, "Rentang klip tidak terbaca. Contoh: 02:10-03:40", Toast.LENGTH_LONG).show()
-            return
-        }
-        // Android 13+ butuh izin notifikasi agar progres terlihat saat aplikasi ditinggal.
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIF)
-        }
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "video/*"
@@ -210,17 +210,88 @@ class MainActivity : Activity() {
         val uri = data?.data ?: return
         if (TranscribeState.running) return
 
-        // Agar service tetap boleh membaca video walau layar ini sudah ditinggal.
+        // Agar video tetap bisa dibaca setelah aplikasi ditutup.
         try {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: Exception) {
         }
 
-        val glossaryRaw = glossaryInput.text.toString()
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_GLOSSARY, glossaryRaw).apply()
+        // Rentang dan transkrip milik video lama tidak berlaku untuk video lain.
+        if (uri != videoUri) {
+            rangesInput.setText("")
+            TranscribeState.ready = false
+            TranscribeState.text = "Video siap. Minta momen ke AI, lalu tulis subtitle."
+        }
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_VIDEO, uri.toString()).apply()
+        showVideo(uri)
+        render()
+    }
 
+    /** Nama dan durasi, untuk dicocokkan dengan video di link. */
+    private fun showVideo(uri: Uri) {
+        val name = runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        }.getOrNull()
+        if (name == null) {
+            videoUri = null
+            videoMs = 0L
+            videoInfo.text = "Belum ada video."
+            return
+        }
+        val retriever = MediaMetadataRetriever()
+        videoMs = try {
+            retriever.setDataSource(this, uri)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (_: Exception) {
+            0L
+        } finally {
+            retriever.release()
+        }
+        videoUri = uri
+        val sec = videoMs / 1000
+        videoInfo.text = if (videoMs > 0) "%s (%d:%02d)".format(name, sec / 60, sec % 60) else name
+    }
+
+    /** Video panjang tanpa rentang berarti transkripsi penuh: diingatkan dulu. */
+    private fun confirmTranscribe() {
+        val ranges = ClipRanges.parse(rangesInput.text.toString())
+        // Salah ketik diketahui sekarang, bukan setelah menunggu lama.
+        if (ranges == null) {
+            Toast.makeText(this, "Rentang klip tidak terbaca. Contoh: 02:10-03:40", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (ranges.isNotEmpty() || videoMs < LONG_VIDEO_MS) return startTranscribe()
+        AlertDialog.Builder(this)
+            .setTitle("Transkrip seluruh video?")
+            .setMessage("Video ini panjang dan rentang klip masih kosong. Prosesnya lama dan HP bisa panas.")
+            .setNegativeButton("Isi rentang dulu", null)
+            .setPositiveButton("Tetap lanjut") { _, _ -> startTranscribe() }
+            .show()
+    }
+
+    private fun startTranscribe() {
+        val uri = videoUri ?: return
+        if (TranscribeState.running) return
+        // Satu pekerjaan berat saja, supaya muat di RAM 4 GB.
+        if (ExportState.running) {
+            Toast.makeText(this, "Tunggu pemotongan video selesai dulu.", Toast.LENGTH_LONG).show()
+            return
+        }
+        // Android 13+ butuh izin notifikasi agar progres terlihat saat aplikasi ditinggal.
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIF)
+        }
+
+        val glossaryRaw = glossaryInput.text.toString()
         val language = LANGUAGES[languageSpinner.selectedItemPosition].second
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_LANGUAGE, language).apply()
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putString(KEY_GLOSSARY, glossaryRaw)
+            .putString(KEY_LANGUAGE, language)
+            .apply()
 
         TranscribeState.begin()
         val svc = Intent(this, TranscribeService::class.java).apply {
@@ -240,6 +311,8 @@ class MainActivity : Activity() {
         const val PREFS = "cukurmantep"
         const val KEY_GLOSSARY = "glossary"
         const val KEY_LANGUAGE = "video_language"
+        const val KEY_VIDEO = "video_uri"
+        const val LONG_VIDEO_MS = 20L * 60 * 1000
 
         /** Nama di layar dan kode Whisper. */
         val LANGUAGES = listOf("Indonesia" to "id", "Inggris" to "en", "Deteksi otomatis" to "auto")

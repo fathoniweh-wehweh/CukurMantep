@@ -1,8 +1,8 @@
 # CukurMantep
 
-Aplikasi Android ringan untuk membuat klip dari **video panjang dan podcast**, secara semi-otomatis.
+Aplikasi Android ringan untuk membuat klip dari **video panjang dan podcast** sesuai syarat pemilik kampanye, secara semi-otomatis.
 
-Konsepnya: **clipper tanpa editor video**. Layar edit hanya muncul kalau memang perlu.
+Konsepnya **clipper tanpa editor video**: tidak ada timeline. Kamu memeriksa dan menyetujui, layar tata letak hanya dibuka bila perlu.
 
 ## Target
 
@@ -10,134 +10,124 @@ Konsepnya: **clipper tanpa editor video**. Layar edit hanya muncul kalau memang 
 |---|---|
 | Android | 11 (API 30) ke atas |
 | RAM | 4 GB |
-| Ukuran APK | di bawah 100 MB (batas keras 200 MB) |
+| Ukuran aplikasi | di bawah 100 MB (batas keras 200 MB), perlu diukur |
 | CPU | arm64-v8a |
+
+Model suara Whisper diunduh terpisah saat pertama dipakai (sekitar 60 MB).
 
 ## Prinsip: potong dulu, baru transkrip
 
-Transkripsi di HP adalah bagian paling lama dan paling panas. Jadi yang ditranskrip hanya momen yang akan dipakai, bukan seluruh video.
+Transkripsi di HP adalah bagian paling lama dan paling panas, jadi hanya momen terpilih yang ditranskrip. Contoh: dari video 48 menit diambil 8 klip @1 menit (plus jeda 3 detik di awal dan akhir), berarti sekitar 9 menit audio, kira-kira seperlima pekerjaan penuh.
 
-Contoh: video 48 menit, 8 klip @1 menit (plus jeda 3 detik di awal dan akhir) = sekitar 9 menit audio, kira-kira seperlima pekerjaan transkripsi penuh.
-
-"Potong" di sini berarti **menandai rentang waktu**, belum membuat file video. Video hanya di-render sekali di akhir, sehingga kualitas tidak turun dua kali dan HP tidak bekerja dua kali.
+"Potong" berarti **menandai rentang waktu**. Video di-render sekali di akhir, sehingga kualitas tidak turun dua kali.
 
 ## Alur
 
-1. **Proyek baru.** Isi nama proyek, pilih video di HP, tempel link YouTube, tambahkan file syarat kampanye (PDF/gambar/teks).
-2. **AI ke-1: pilih momen.** Aplikasi membuat teks permintaan. Kirim ke AI yang bisa menonton video dari link (mis. Gemini), lampirkan file syarat. Jawabannya (JSON) ditempel kembali.
-3. **Cek momen.** Daftar klip dengan tombol putar, centang pakai/buang, geser awal/akhir beberapa detik.
-4. **Transkripsi di HP**, hanya momen yang dicentang.
-5. **AI ke-2: rapikan subtitle.** Kirim teks klip ke chat yang sama.
-6. **Cek subtitle dan syarat.**
-7. **Tata letak** (hanya bila perlu).
-8. **Render** ke folder siap upload.
+1. **Proyek.** Isi nama proyek, pilih video mentah, tempel link YouTube, masukkan file syarat (PDF/gambar/teks) dan aset (logo dll). Belum ada transkripsi.
+2. **Minta momen ke AI.** Aplikasi membagikan perintah + link + file syarat ke AI yang bisa menonton video (mis. Gemini). Jawabannya ditempel kembali.
+3. **Cek momen.** Putar, centang pakai/buang, geser awal/akhir.
+4. **Subtitle**, hanya untuk momen terpilih. Pilih salah satu:
+   - di HP (Whisper), lalu teksnya dirapikan AI; atau
+   - audio potongan dikirim ke AI, hasil SRT diimpor. HP tetap adem, tetapi waktu teksnya wajib dicek.
+5. **Cek subtitle.**
+6. **Tata letak** (bila perlu).
+7. **Cek kelengkapan** kampanye.
+8. **Render** ke folder hasil.
+
+Mode manual: tempel rentang sendiri (`02:10-03:40`), tanpa AI.
 
 Catatan:
+- File di HP harus versi yang sama dengan link. Bandingkan durasinya.
+- Link harus publik. Waktu dan isi jawaban AI bisa salah, jadi selalu diputar dulu.
 
-- File video di HP harus versi yang sama dengan link. Kalau durasinya beda, semua waktu akan meleset.
-- Link harus video publik. Waktu dari AI bisa meleset beberapa detik, karena itu ada langkah 3.
-- Mode manual tetap ada: tempel rentang sendiri (`02:10-03:40`), tanpa AI.
-
-### Hasil
+### Folder hasil
 
 ```
 Download/CukurMantep/Video Panjang dan Podcast/<nama proyek>/
   siap-upload/   klip jadi + caption.txt
-  potongan/      potongan mentah (opsional)
+  potongan/      audio/potongan mentah
 ```
 
 ## Siapa mengerjakan apa
 
-| Pekerjaan | AI luar | Aplikasi | Kamu |
+| Pekerjaan | AI | Aplikasi | Manual |
 |---|:-:|:-:|:-:|
-| Membaca syarat kampanye | ✔ | | periksa |
+| Membaca syarat kampanye | ✔ | tampilkan formulir | periksa |
 | Memilih momen dan hook | ✔ | | setujui |
-| Teks konteks, caption, hashtag, tag | ✔ | simpan | periksa |
-| Transkripsi | | ✔ | |
-| Memperbaiki teks subtitle | ✔ | | periksa |
-| Potong, tempel teks wajib dan subtitle | | ✔ | |
-| Cek durasi minimal/maksimal | | ✔ | |
-| Menyediakan logo atau aset kampanye | | tempel | impor |
-| Upload, tag akun, klaim views | | | ✔ |
-| Tanya penyelenggara bila syarat tidak jelas | | | ✔ |
+| Teks konteks dan caption | ✔ | simpan | periksa |
+| Transkripsi | opsi | opsi | |
+| Merapikan subtitle | ✔ | | periksa |
+| Potong, tempel teks/logo, render | | ✔ | |
+| Cek durasi dan teks wajib | | ✔ | |
+| Logo dan aset kampanye | | pasang | unduh dan impor |
+| Upload, tag, klaim views | | | ✔ |
+| Bertanya ke penyelenggara | | | ✔ |
 
-## Syarat kampanye
+## Lapisan di video
 
-Syarat ditentukan pemilik kampanye. AI membacanya, lalu aplikasi menampilkannya sebagai formulir yang bisa diperiksa. Jenis yang umum:
+1. Video (9:16)
+2. Logo/watermark (bila diminta)
+3. Teks wajib, mis. "Nonton Full di YouTube Paraswara", tampil penuh dari awal sampai akhir
+4. Teks konteks: siapa bicara dan membahas apa
+5. Subtitle
+
+Teks wajib dan teks konteks **bukan** subtitle. Ketiganya tidak boleh saling menutupi.
+
+## Jenis syarat kampanye
 
 | Syarat | Ditangani |
 |---|---|
-| Tulisan wajib sepanjang video | Aplikasi |
-| Durasi minimal/maksimal | Aplikasi |
+| Teks wajib, durasi min/maks | Aplikasi |
+| Logo, watermark, posisi tertentu | Aplikasi |
+| Rasio dan tata letak | Aplikasi |
+| Gambar/video penutup | Aplikasi (M8) |
 | Caption, hashtag, tag, ajakan | caption.txt |
-| Logo, watermark, gambar penutup | Aplikasi (M8) |
-| Rasio 9:16 dan tata letak | Aplikasi (M8) |
-| Larangan isi (salah tafsir, SARA, punchline terpotong) | AI + dicek kamu |
-| Aturan posting dan views | Daftar centang |
+| Hanya boleh dari aset yang diberikan | Cek manual |
+| Larangan isi (SARA, salah tafsir, punchline terpotong) | AI + cek manual |
+| Aturan views dan posting | Daftar centang |
+| Larangan software editing AI | Peringatan sebelum AI dipakai |
 
-**Penting:** sebagian kampanye melarang software editing AI (mis. "AI/Opus Clip editing software"). Alur ini memakai AI untuk memilih momen dan merapikan subtitle. Tanyakan dulu ke penyelenggara apakah itu termasuk. Kalau ya, pakai mode manual.
+**Penting:** sebagian kampanye melarang software editing AI. Alur ini memakai AI untuk memilih momen dan subtitle, dan aplikasi ini sendiri memakai Whisper (AI). Tanyakan ke penyelenggara sebelum membuat klip. Mode manual tanpa subtitle otomatis adalah pilihan paling aman.
 
-## Jawaban AI ke-1 (rancangan)
-
-```json
-{
-  "campaign": {
-    "persistent_text": "Nonton Full di YouTube Paraswara",
-    "min_seconds": 15,
-    "max_seconds": 0,
-    "caption": "...",
-    "hashtags": ["#ParaWarga"],
-    "tags": ["@weareparaswara"],
-    "todo": ["..."],
-    "ai_ban": "..."
-  },
-  "clips": [
-    { "id": 1, "start": "02:10", "end": "03:05", "angle": "Curhat tanggal tua", "context_text": "..." }
-  ]
-}
-```
-
-Aplikasi memvalidasi jawaban. Yang tidak valid ditolak dan pesan koreksinya dikirim balik ke AI. Aplikasi tidak menebak.
-
-## Roadmap
+## Status dan roadmap
 
 ### Sudah ada di kode (perlu diuji di HP)
-
-- [x] Ekstrak audio, transkripsi whisper.cpp per potongan 120 detik
-- [x] Kirim/terima rencana lewat salin-tempel, dengan validasi
-- [x] Potong klip, subtitle, gaya, dan editor teks subtitle
-- [x] Teks wajib, teks konteks, caption dari syarat kampanye
+- [x] Ekstrak audio dan transkripsi whisper.cpp
 - [x] Transkripsi hanya pada rentang yang ditempel
-- [x] Varian CPU ARM dipilih otomatis (ggml)
+- [x] Tombol "Minta momen ke AI" (versi awal)
+- [x] Rencana klip lewat salin-tempel, dengan validasi
+- [x] Potong klip, gaya dan editor subtitle
+- [x] Teks wajib, teks konteks, caption
 
-### M7: alur "potong dulu"
-
-- [ ] Nama proyek dan folder hasil per proyek
-- [ ] Permintaan AI ke-1 (link + syarat, tanpa transkrip) dan pembaca jawabannya
+### M7a: alur "potong dulu"
+- [x] "Pilih video" tidak langsung transkripsi (perlu diuji di HP)
+- [ ] Nama proyek dan folder per proyek
+- [ ] Simpan file syarat di proyek, ikut dibagikan ke AI
+- [ ] AI ke-1 mengembalikan momen **dan** syarat (JSON)
 - [ ] Daftar momen: putar, centang, geser waktu
 - [ ] Ambil audio hanya pada rentang (sekarang seluruh video)
-- [x] Momen berdekatan yang melebur tetap bisa jadi klip terpisah
-- [x] Tombol "Minta momen ke AI" (versi awal: jawaban ditempel ke kolom rentang)
-- [ ] Simpan transkrip per klip, bisa dilanjutkan bila terhenti
-- [ ] Permintaan AI ke-2 (rapikan subtitle)
-- [ ] Peringatan bila syarat membatasi AI, sebelum AI ke-1 dipakai
+- [ ] Simpan transkrip per klip
+- [ ] Peringatan larangan AI
 
-### M8: tata letak dan aset
+### M7b: format minimum siap upload
+- [ ] 9:16: latar blur atau potong tengah
+- [ ] Impor logo PNG, pilih posisi
+- [ ] Posisi subtitle
+- [ ] Pratinjau satu frame
+- [ ] Daftar centang kelengkapan
 
-- [ ] 9:16: latar blur, potong tengah, atau dua pembicara atas-bawah
-- [ ] Geser posisi potongan; posisi subtitle
-- [ ] Impor logo PNG dan gambar penutup
-- [ ] Pratinjau satu frame (tanpa timeline)
+### M8: tata letak lanjutan
+- [ ] Dua pembicara atas-bawah, geser area potong
+- [ ] Gambar/video penutup
+- [ ] Templat tata letak per kampanye
 
 ### M9: ringan dan adem
-
-- [ ] Mode hemat panas (2 thread) dan pilihan model cepat (tiny)
-- [ ] Impor SRT/VTT, transkripsi dilewati
-- [ ] Ukur ukuran APK, memori, dan baterai di HP 4 GB
+- [ ] Impor SRT/VTT
+- [ ] Mode hemat panas dan model tiny
+- [ ] Ukur ukuran aplikasi, memori, baterai di HP 4 GB
 
 ### Nanti
-
-Kampanye musik, video musik, film, dan mode edit saja.
+Kampanye musik, video musik, dan film.
 
 ## Isi repo
 
@@ -150,4 +140,4 @@ examples/   Contoh rencana
 
 ## Lisensi
 
-Belum dipilih. Tambahkan file `LICENSE`. `app/debug.keystore` hanya untuk uji pribadi, jangan dipakai untuk rilis.
+Belum dipilih. `app/debug.keystore` hanya untuk uji pribadi, jangan dipakai untuk rilis.
