@@ -12,18 +12,23 @@ class ClipOptionsTest {
 
     @Test
     fun sesuaiPilihanDiterima() {
-        assertEquals(0, ClipOptions().check(plan(0L to 45_000L), 600_000).size)
+        assertEquals(0, ClipOptions(count = 1).check(plan(0L to 45_000L), 600_000).size)
     }
 
     @Test
     fun durasiDanJumlahSalahDitolak() {
-        assertEquals(3, ClipOptions().check(plan(0L to 10_000L, 20_000L to 90_000L), 600_000).size)
+        assertEquals(3, ClipOptions(count = 1).check(plan(0L to 10_000L, 20_000L to 90_000L), 600_000).size)
+    }
+
+    @Test
+    fun otomatisMengikutiDurasi() {
+        assertEquals(4..6, ClipOptions(ClipLength.custom(60)).countRange(300_000))
     }
 
     @Test
     fun videoPendekMenurunkanBatas() {
         val options = ClipOptions(ClipLength.MEDIUM, 5)
-        assertEquals(1, options.clipCount(20_000))
+        assertEquals(1..1, options.countRange(20_000))
         assertEquals(0, options.check(plan(0L to 20_000L), 20_000).size)
     }
 }

@@ -70,7 +70,9 @@ object PlanRequestBuilder {
         sb.append("{\"video_duration_ms\":").append(videoDurationMs)
         sb.append(",\"glossary\":[").append(terms.joinToString(",") { JsonText.quote(it) }).append(']')
         if (options != null) {
-            sb.append(",\"clip_options\":{\"count\":").append(options.clipCount(videoDurationMs))
+            val count = options.countRange(videoDurationMs)
+            sb.append(",\"clip_options\":{\"min_count\":").append(count.first)
+            sb.append(",\"max_count\":").append(count.last)
             sb.append(",\"min_ms\":").append(options.minMs(videoDurationMs))
             sb.append(",\"max_ms\":").append(options.length.maxMs).append('}')
         }
