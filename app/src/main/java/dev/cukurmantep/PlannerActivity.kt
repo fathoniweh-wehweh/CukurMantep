@@ -11,12 +11,17 @@ import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Spinner
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import dev.cukurmantep.plan.ClipLength
+import dev.cukurmantep.plan.ClipOptions
 import dev.cukurmantep.plan.DecodeResult
 import dev.cukurmantep.plan.Plan
 import dev.cukurmantep.plan.PlanJson
@@ -58,6 +63,9 @@ class PlannerActivity : Activity() {
     private lateinit var exportView: TextView
 
     private var hasPlan = false
+    private var options = ClipOptions()
+    private lateinit var lengthSpinner: Spinner
+    private lateinit var countSpinner: Spinner
     private val ui = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
@@ -76,6 +84,13 @@ class PlannerActivity : Activity() {
         val data = saved
 
         requestInfo = TextView(this).apply { textSize = 14f }
+        options = loadOptions()
+        lengthSpinner = spinner(ClipLength.entries.map { "Panjang klip: ${it.label}" }, options.length.ordinal) {
+            changeOptions(options.copy(length = ClipLength.entries[it]))
+        }
+        countSpinner = spinner(ClipOptions.COUNTS.map { "Jumlah klip: $it" }, ClipOptions.COUNTS.indexOf(options.count)) {
+            changeOptions(options.copy(count = ClipOptions.COUNTS[it]))
+        }
         sendButton = Button(this).apply {
             text = "Kirim ke AI"
             setOnClickListener { request?.let { sendToAi(it.text, it.tooLargeToShare, it.tooLargeToCopy) } }
@@ -123,6 +138,8 @@ class PlannerActivity : Activity() {
             addView(requestInfo)
             addView(exportButton)
             addView(exportView)
+            addView(lengthSpinner)
+            addView(countSpinner)
             addView(sendButton)
             addView(answerInput)
             addView(checkButton)
@@ -140,16 +157,7 @@ class PlannerActivity : Activity() {
             return
         }
 
-        val schema = assets.open(SCHEMA_ASSET).bufferedReader().use { it.readText() }
-        val req = PlanRequestBuilder.build(data.transcript, data.videoDurationMs, data.glossary, schema)
-        request = req
-        session = PlanSession(data.videoDurationMs)
-        requestInfo.text = buildString {
-            append("${req.segmentCount} segmen, sekitar ${req.approxTokens} token.")
-            if (req.isLong) append("\nPanjang: chatbot gratis bisa menolak atau memotong jawaban.")
-            if (req.tooLargeToCopy) append("\nTerlalu panjang untuk satu permintaan; pakai video yang lebih pendek.")
-        }
-        if (req.tooLargeToCopy) sendButton.isEnabled = false
+        prepareRequest(data)
 
         // Plan yang sudah diterima tetap bisa dipotong walau layar ini sempat ditutup.
         val stored = loadStoredPlan(data.videoDurationMs)
@@ -158,6 +166,51 @@ class PlannerActivity : Activity() {
             resetButton.visibility = View.VISIBLE
             resultView.text = "Plan tersimpan.\n\n" + PlanSummary.describe(stored)
         }
+    }
+
+    /** Rakit paket permintaan dan sesi baru sesuai pilihan klip saat ini. */
+    private fun prepareRequest(data: SavedSession) {
+        val schema = assets.open(SCHEMA_ASSET).bufferedReader().use { it.readText() }
+        val req = PlanRequestBuilder.build(data.transcript, data.videoDurationMs, data.glossary, schema, options)
+        request = req
+        session = PlanSession(data.videoDurationMs, options = options)
+        requestInfo.text = buildString {
+            append("${req.segmentCount} segmen, sekitar ${req.approxTokens} token.")
+            if (req.isLong) append("\nPanjang: chatbot gratis bisa menolak atau memotong jawaban.")
+            if (req.tooLargeToCopy) append("\nTerlalu panjang untuk satu permintaan; pakai video yang lebih pendek.")
+        }
+        sendButton.isEnabled = !req.tooLargeToCopy
+    }
+
+    private fun spinner(items: List<String>, selected: Int, onPick: (Int) -> Unit) = Spinner(this).apply {
+        adapter = ArrayAdapter(this@PlannerActivity, android.R.layout.simple_spinner_dropdown_item, items)
+        setSelection(selected.coerceAtLeast(0))
+        onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = onPick(position)
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+    }
+
+    /** Pilihan berubah: Plan lama tidak berlaku lagi, minta yang baru ke AI. */
+    private fun changeOptions(new: ClipOptions) {
+        if (new == options) return
+        options = new
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putString(KEY_LENGTH, new.length.name)
+            .putInt(KEY_COUNT, new.count)
+            .apply()
+        val data = saved ?: return
+        File(filesDir, PlannerInputStore.PLAN_FILE).delete()
+        resetSession()
+        prepareRequest(data)
+    }
+
+    private fun loadOptions(): ClipOptions {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val name = prefs.getString(KEY_LENGTH, null)
+        val length = ClipLength.entries.firstOrNull { it.name == name } ?: ClipLength.MEDIUM
+        val count = prefs.getInt(KEY_COUNT, 1).takeIf { it in ClipOptions.COUNTS } ?: 1
+        return ClipOptions(length, count)
     }
 
     override fun onResume() {
@@ -264,7 +317,7 @@ class PlannerActivity : Activity() {
         hasPlan = false
         if (!ExportState.running) ExportState.text = ""
         renderExport()
-        session = PlanSession(data.videoDurationMs)
+        session = PlanSession(data.videoDurationMs, options = options)
         answerInput.setText("")
         resultView.text = ""
         correctionButton.visibility = View.GONE
@@ -298,6 +351,9 @@ class PlannerActivity : Activity() {
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
     private companion object {
+        const val PREFS = "cukurmantep"
+        const val KEY_LENGTH = "clip_length"
+        const val KEY_COUNT = "clip_count"
         const val SCHEMA_ASSET = "plan.schema.json"
         const val MAX_ERRORS_ON_SCREEN = 12
         const val MIN_ANSWER_CHARS = 30

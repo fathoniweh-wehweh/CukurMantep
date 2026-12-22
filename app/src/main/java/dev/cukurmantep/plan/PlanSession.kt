@@ -13,6 +13,7 @@ class PlanSession(
     private val videoDurationMs: Long,
     private val decode: (String) -> DecodeResult = PlanJson::decode,
     val maxCorrections: Int = MAX_CORRECTIONS,
+    private val options: ClipOptions? = null,
 ) {
     sealed interface Outcome {
         /** Jawaban kosong; tidak dihitung sebagai percobaan. */
@@ -84,10 +85,10 @@ class PlanSession(
         }
         // Subtitle terlalu panjang dipecah otomatis (tata letak saja, teks tidak diubah).
         val fixed = SubtitleSplitter.apply(ok)
-        return when (val v = PlanValidator.validate(fixed.plan, videoDurationMs)) {
-            ValidationResult.Ok -> Analysis.Good(fixed.plan, fixed.splitCount)
-            is ValidationResult.Rejected -> Analysis.Bad(v.errors)
-        }
+        val v = PlanValidator.validate(fixed.plan, videoDurationMs)
+        val errors = (v as? ValidationResult.Rejected)?.errors.orEmpty() +
+            options?.check(fixed.plan, videoDurationMs).orEmpty()
+        return if (errors.isEmpty()) Analysis.Good(fixed.plan, fixed.splitCount) else Analysis.Bad(errors)
     }
 
     companion object {

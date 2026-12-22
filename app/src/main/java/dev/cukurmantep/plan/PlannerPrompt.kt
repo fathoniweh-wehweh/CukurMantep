@@ -20,6 +20,9 @@ Aturan Plan (versi 1):
 - Ucapan yang lebih dari 84 karakter dipecah menjadi beberapa subtitle
   berurutan, dengan waktu dibagi di antara bagian-bagiannya.
 - Maksimal 20 klip.
+- Jika input punya "clip_options": buat tepat "count" klip, masing-masing
+  berdurasi "min_ms" sampai "max_ms". Pilih bagian paling menarik yang bisa
+  dipahami berdiri sendiri, mulai dan berakhir di batas kalimat.
 - "thumbnail": clip_id merujuk ke klip yang ada, at_ms berada di dalam klip itu,
   title 1-60 karakter, title_position salah satu dari top|center|bottom,
   ukuran salah satu dari 1280x720, 1920x1080, 720x1280, 1080x1920,

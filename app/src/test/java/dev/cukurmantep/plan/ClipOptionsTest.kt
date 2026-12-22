@@ -1,0 +1,29 @@
+package dev.cukurmantep.plan
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class ClipOptionsTest {
+    private fun plan(vararg ranges: Pair<Long, Long>) = Plan(
+        1,
+        ranges.mapIndexed { i, r -> Clip(i + 1, r.first, r.second, emptyList()) },
+        Thumbnail(1, ranges[0].first, "judul", "bottom", 1280, 720, "jpg"),
+    )
+
+    @Test
+    fun sesuaiPilihanDiterima() {
+        assertEquals(0, ClipOptions().check(plan(0L to 45_000L), 600_000).size)
+    }
+
+    @Test
+    fun durasiDanJumlahSalahDitolak() {
+        assertEquals(3, ClipOptions().check(plan(0L to 10_000L, 20_000L to 90_000L), 600_000).size)
+    }
+
+    @Test
+    fun videoPendekMenurunkanBatas() {
+        val options = ClipOptions(ClipLength.MEDIUM, 5)
+        assertEquals(1, options.clipCount(20_000))
+        assertEquals(0, options.check(plan(0L to 20_000L), 20_000).size)
+    }
+}
