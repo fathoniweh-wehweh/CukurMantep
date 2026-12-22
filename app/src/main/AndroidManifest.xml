@@ -10,7 +10,8 @@
     <application
         android:allowBackup="false"
         android:label="CukurMantep"
-        android:theme="@android:style/Theme.DeviceDefault.Light">
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@style/Tema">
 
         <activity
             android:name=".MainActivity"

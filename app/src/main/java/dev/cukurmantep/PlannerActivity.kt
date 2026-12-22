@@ -74,6 +74,7 @@ class PlannerActivity : Activity() {
     private lateinit var videoInfo: TextView
     private lateinit var editButton: Button
     private lateinit var scroll: ScrollView
+    private lateinit var subtitleCard: LinearLayout
     private lateinit var customRow: LinearLayout
     private lateinit var urlInput: EditText
     private lateinit var styleBox: LinearLayout
@@ -113,10 +114,17 @@ class PlannerActivity : Activity() {
         }
         minInput.addTextChangedListener(watcher)
         maxInput.addTextChangedListener(watcher)
-        customRow = LinearLayout(this).apply {
+        val fields = LinearLayout(this).apply {
             val half = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             addView(minInput, half)
             addView(maxInput, half)
+        }
+        customRow = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(fields)
+            addView(TextView(this@PlannerActivity).apply {
+                text = "Isi sama untuk durasi pas (mis. 120 dan 120)."
+            })
             visibility = if (preset < 0) View.VISIBLE else View.GONE
         }
         val lengths = listOf("15-30 detik", "30-60 detik", "60-90 detik", "Atur sendiri")
@@ -128,7 +136,6 @@ class PlannerActivity : Activity() {
         }
         videoInfo = TextView(this).apply {
             textSize = 16f
-            setPadding(0, 24, 0, 0)
             text = "Panjang video: " + (data?.let { PlanSummary.clock(it.videoDurationMs) } ?: "-")
         }
         countInfo = TextView(this).apply { textSize = 16f }
@@ -181,7 +188,6 @@ class PlannerActivity : Activity() {
         }
         resultView = TextView(this).apply {
             textSize = 15f
-            setPadding(0, 24, 0, 0)
             setTextIsSelectable(true)
         }
 
@@ -200,32 +206,41 @@ class PlannerActivity : Activity() {
 
         styleBox = buildStyleBox()
 
-        val root = LinearLayout(this).apply {
+        // Opsi yang jarang dipakai disembunyikan, tapi terbuka bila sudah ada isinya.
+        val advanced = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 96, 48, 48)
-            addView(editButton)
-            addView(styleBox)
-            addView(exportButton)
-            addView(exportView)
-            addView(videoInfo)
-            addView(lengthSpinner)
-            addView(TextView(this@PlannerActivity).apply {
-                text = "Atur sendiri: isi sama untuk durasi pas (mis. 120 dan 120)."
-            })
-            addView(customRow)
-            addView(countInfo)
-            addView(requestInfo)
             addView(urlInput)
             addView(wishInput)
-            addView(sendButton)
-            addView(copyButton)
-            addView(answerInput)
-            addView(checkButton)
-            addView(correctionButton)
-            addView(resetButton)
-            addView(resultView)
+            val filled = urlInput.text.isNotEmpty() || wishInput.text.isNotEmpty()
+            visibility = if (filled) View.VISIBLE else View.GONE
         }
-        scroll = ScrollView(this).apply { addView(root) }
+        val advancedButton = Button(this).apply {
+            fun label() = if (advanced.visibility == View.VISIBLE) "Tutup opsi lanjutan" else "Opsi lanjutan"
+            text = label()
+            setOnClickListener {
+                advanced.visibility = if (advanced.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                text = label()
+            }
+        }
+
+        subtitleCard = Ui.card(this, "Subtitle", styleBox, editButton, exportButton, exportView)
+        subtitleCard.visibility = View.GONE
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = Ui.dp(this@PlannerActivity, 12)
+            setPadding(pad, pad, pad, pad)
+            addView(subtitleCard)
+            addView(Ui.card(this@PlannerActivity, "Pengaturan klip", videoInfo, lengthSpinner, customRow, countInfo, requestInfo))
+            addView(Ui.card(this@PlannerActivity, "Kirim ke AI", advancedButton, advanced, sendButton, copyButton))
+            addView(Ui.card(this@PlannerActivity, "Jawaban AI", answerInput, checkButton, correctionButton, resetButton, resultView))
+        }
+        for (b in listOf(sendButton, copyButton, checkButton, correctionButton, resetButton, editButton, exportButton, advancedButton)) {
+            Ui.style(b, main = false)
+        }
+        scroll = ScrollView(this).apply {
+            fitsSystemWindows = true
+            addView(root)
+        }
         setContentView(scroll)
 
         if (data == null) {
@@ -383,6 +398,20 @@ class PlannerActivity : Activity() {
         exportButton.visibility = if (running || hasPlan) View.VISIBLE else View.GONE
         exportButton.text = if (running) "Batal potong" else "Potong video"
         if (exportView.text.toString() != ExportState.text) exportView.text = ExportState.text
+        subtitleCard.visibility = if (running || hasPlan || ExportState.text.isNotEmpty()) View.VISIBLE else View.GONE
+        highlightNextStep()
+    }
+
+    /** Hanya satu tombol berwarna penuh: langkah yang sebaiknya ditekan sekarang. */
+    private fun highlightNextStep() {
+        val next = when {
+            ExportState.running -> null
+            hasPlan -> exportButton
+            answerInput.text.isNotBlank() -> checkButton
+            lastCorrection.isNotEmpty() -> correctionButton
+            else -> sendButton
+        }
+        for (b in listOf(sendButton, checkButton, correctionButton, exportButton)) Ui.style(b, b === next)
     }
 
     /** Pilihan font, warna, dan efek subtitle, dengan contoh di atas latar abu-abu. */

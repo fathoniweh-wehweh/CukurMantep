@@ -68,7 +68,7 @@ class SubtitleEditorActivity : Activity() {
                 text = "Ubah teks setelah tanda |. Kosongkan teks untuk membuang subtitle."
             })
             addView(editor, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-            addView(button("Simpan") { save() })
+            addView(button("Simpan") { save() }.also { Ui.style(it, main = true) })
         }
         // Bungkus terpisah: fitsSystemWindows menimpa padding view yang memakainya.
         setContentView(FrameLayout(this).apply {
@@ -140,8 +140,8 @@ class SubtitleEditorActivity : Activity() {
 
     private fun button(label: String, onClick: () -> Unit) = Button(this).apply {
         text = label
-        isAllCaps = false
         setOnClickListener { onClick() }
+        Ui.style(this, main = false)
     }
 
     private fun prefs() = getSharedPreferences("cukurmantep", MODE_PRIVATE)

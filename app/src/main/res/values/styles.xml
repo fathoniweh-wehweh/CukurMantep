@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Warna utama teal tua; sama dengan yang di Ui.kt. -->
+    <color name="utama">#00695C</color>
+    <color name="utama_gelap">#004D40</color>
+    <color name="latar">#F4F6F5</color>
+
+    <style name="Tema" parent="@android:style/Theme.Material.Light.DarkActionBar">
+        <item name="android:colorPrimary">@color/utama</item>
+        <item name="android:colorPrimaryDark">@color/utama_gelap</item>
+        <item name="android:colorAccent">@color/utama</item>
+        <item name="android:windowBackground">@color/latar</item>
+    </style>
+</resources>

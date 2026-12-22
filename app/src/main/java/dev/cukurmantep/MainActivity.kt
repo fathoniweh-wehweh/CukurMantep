@@ -64,15 +64,17 @@ class MainActivity : Activity() {
             setPadding(0, 32, 0, 0)
             setTextIsSelectable(true)
         }
+        status.setPadding(0, 0, 0, 0)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 96, 48, 48)
-            addView(mainButton)
-            addView(plannerButton)
-            addView(glossaryInput)
-            addView(status)
+            val pad = Ui.dp(this@MainActivity, 12)
+            setPadding(pad, pad, pad, pad)
+            addView(Ui.card(this@MainActivity, "Video", glossaryInput, mainButton, plannerButton, status))
         }
-        setContentView(ScrollView(this).apply { addView(root) })
+        setContentView(ScrollView(this).apply {
+            fitsSystemWindows = true
+            addView(root)
+        })
         render()
     }
 
@@ -91,6 +93,9 @@ class MainActivity : Activity() {
         mainButton.text = if (running) "Batal" else "Pilih video & transkripsi"
         plannerButton.visibility = if (!running && TranscribeState.ready) View.VISIBLE else View.GONE
         glossaryInput.isEnabled = !running
+        val ready = plannerButton.visibility == View.VISIBLE
+        Ui.style(mainButton, main = !running && !ready)
+        Ui.style(plannerButton, main = ready)
         val t = TranscribeState.text
         if (t != shownText) {
             shownText = t
