@@ -30,7 +30,7 @@ android {
         // puluhan kali lebih lambat dan hasil ukur waktunya tidak berguna.
         externalNativeBuild {
             cmake {
-                arguments += "-DCMAKE_BUILD_TYPE=Release"
+                arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_shared")
             }
         }
     }
@@ -50,6 +50,13 @@ android {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
             version = "3.22.1"
+        }
+    }
+
+    // ggml memuat varian CPU dari folder pustaka, jadi .so harus diekstrak saat dipasang.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
 

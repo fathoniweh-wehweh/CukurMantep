@@ -13,6 +13,7 @@ import java.io.File
  */
 class NativeWhisperEngine(
     modelFile: File,
+    libDir: String,
     private val threads: Int = defaultThreads(),
     beamSize: Int = DEFAULT_BEAM_SIZE,
     private val glossary: List<String> = emptyList(),
@@ -26,7 +27,7 @@ class NativeWhisperEngine(
 
     init {
         check(modelFile.isFile) { "File model tidak ditemukan: ${modelFile.name}" }
-        WhisperNative.ensureLoaded()
+        WhisperNative.ensureLoaded(libDir)
         handle = WhisperNative.nativeInit(modelFile.absolutePath)
         check(handle != 0L) { "Gagal memuat model Whisper (file rusak atau memori kurang)" }
     }

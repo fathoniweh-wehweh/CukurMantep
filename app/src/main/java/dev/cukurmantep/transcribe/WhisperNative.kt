@@ -5,15 +5,19 @@ internal object WhisperNative {
 
     @Volatile private var loaded = false
 
-    fun ensureLoaded() {
+    fun ensureLoaded(libDir: String) {
         if (loaded) return
         synchronized(this) {
             if (!loaded) {
                 System.loadLibrary("cukurwhisper")
+                nativeLoadBackends(libDir)
                 loaded = true
             }
         }
     }
+
+    @JvmStatic private external fun nativeLoadBackends(dir: String)
+    @JvmStatic external fun nativeSystemInfo(): String
 
     /** 0 jika gagal memuat model. */
     @JvmStatic external fun nativeInit(modelPath: String): Long

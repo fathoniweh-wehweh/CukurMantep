@@ -49,7 +49,7 @@ Keluaran tahap transkripsi, dan bahan yang dikirim ke perencana:
 
 - Waktu dalam milidetik, relatif terhadap video sumber.
 - Keluaran mentah Whisper selalu lewat `TranscriptNormalizer` (urut, trim, buang anotasi non-ucapan seperti `[Musik]`, buang kredit subtitle hafalan Whisper, buang pengulangan macet, potong ke durasi, hilangkan tumpang tindih), lalu `TranscriptValidator`. Aturan lengkapnya ada di KDoc `TranscriptNormalizer`.
-- Dekode Whisper: beam search lebar 5 (`NativeWhisperEngine.DEFAULT_BEAM_SIZE`; turunkan ke 1 untuk greedy jika terlalu lambat) dan prompt pembuka per bahasa (`WhisperPrompts`) yang dipasang di setiap jendela 30 detik (`carry_initial_prompt`) supaya ejaan, tanda baca, dan huruf kapital konsisten. Prompt Indonesia bergaya obrolan podcast/vlog, dan pengguna bisa mengisi glosarium (nama pembicara, istilah khas) yang ditambahkan ke prompt dalam batas panjang tetap. Glosarium yang sama diteruskan ke perencana (lihat `docs/PLANNER_PROMPT.md`), yang merapikan teks subtitle dari konteks.
+- Dekode Whisper: greedy (`TranscribeService.BEAM_SIZE = 1`; naikkan ke 2..5 bila ingin lebih akurat) dan prompt pembuka per bahasa (`WhisperPrompts`) yang dipasang di setiap jendela 30 detik (`carry_initial_prompt`) supaya ejaan, tanda baca, dan huruf kapital konsisten. Prompt Indonesia bergaya obrolan podcast/vlog, dan pengguna bisa mengisi glosarium (nama pembicara, istilah khas) yang ditambahkan ke prompt dalam batas panjang tetap. Glosarium yang sama diteruskan ke perencana (lihat `docs/PLANNER_PROMPT.md`), yang merapikan teks subtitle dari konteks.
 - Model diunduh oleh `ModelManager` ke penyimpanan internal: HTTPS saja, bisa dilanjutkan, dicek SHA-256, dan URL dikunci ke satu commit Hugging Face. Default `base-q5_1` (sekitar 60 MB), opsi cepat `tiny-q5_1` (sekitar 32 MB).
 
 ## Perencana: paket permintaan dan jawaban (M4)
@@ -76,7 +76,7 @@ Bahan M4 (transkrip bersih + durasi + glosarium) disimpan oleh uji M3 ke `planne
 - **ABI:** hanya `arm64-v8a`.
 - **Model Whisper:** tidak dibundel di APK. Diunduh saat pertama kali, simpan di penyimpanan internal app.
 - **Potong video:** Media3 Transformer (encoder hardware) sebagai pilihan utama. Jika memakai FFmpeg, build sendiri versi minimal karena ffmpeg-kit sudah tidak dikembangkan lagi (periksa status terbaru sebelum memutuskan).
-- **Memori:** proses klip satu per satu, transkripsi per potongan sekitar 30 detik.
+- **Memori:** proses klip satu per satu, transkripsi per potongan 120 detik.
 
 ## Keamanan
 

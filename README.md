@@ -37,23 +37,46 @@ app/src/main/java/...         Model Plan dan validator (Kotlin murni)
 
 ## Roadmap
 
-- [1] M0: proyek Android kosong (Kotlin, minSdk 30, arm64 only)
-- [1] M1: parse + validasi Plan (unit test untuk `PlanValidator`)
-- [1] M2: ekstrak audio 16 kHz mono
-- [1] M3: transkripsi dengan whisper.cpp (model diunduh saat pertama kali)
-- [1] M4a: bangun paket permintaan (prompt + skema + transkrip), tombol Salin/Bagikan
-- [1] M4b: tempel jawaban -> ekstrak JSON -> validasi -> terima atau buat pesan koreksi (maks 3 kali)
-- [1] M4c: transkripsi jalan di latar (foreground service, aman ditinggal), layar disederhanakan (satu tombol Kirim ke AI, jawaban terisi otomatis dari clipboard)
-- [1] M4d: subtitle > 84 karakter dipecah otomatis (tata letak saja), pesan koreksi memuat panjang teks
-- [1] M4e: versi APK naik otomatis tiap build (bisa menimpa APK lama), versi tampil di judul layar, validator: id klip minimal 1 dan maksimal 500 subtitle per klip
-- [ ] M5: eksekutor potong video
-- [ ] M6: subtitle
-- [ ] M7a: teks wajib permanen + teks konteks per klip (Plan versi 2)
-- [ ] M7b: satu alur kampanye: lampirkan syarat di chat AI, klip + caption langsung jadi di Download/CukurMantep
-- [ ] M7c: mode manual tanpa AI perencana
-- [ ] M7d: caption siap salin, daftar centang, riwayat klip
-- [ ] M7e: opsional: 9:16, logo, gambar penutup
-- [ ] M8: optimasi ukuran dan memori di perangkat 4 GB
+Fokus: clipper **podcast / konten kreator**. Bukan editor video: tampilan edit hanya muncul bila perlu.
+
+### Sudah ada di kode (uji ulang di HP sebelum dianggap selesai)
+
+- [x] M0-M4: proyek, validasi Plan, ekstrak audio, transkripsi, kirim/terima Plan
+- [x] M5: potong klip ke Download/CukurMantep
+- [x] M6: subtitle, gaya, dan editor teks subtitle
+- [x] Teks wajib + teks konteks, syarat kampanye lewat lampiran di chat AI, salin caption
+
+### T: Transkripsi ringan (sekarang)
+
+- [ ] T1: potongan 120 dtk, lalu catat "Info teknis" sebelum dan sesudah
+- [ ] T2: pakai instruksi ARM (dotprod) sesuai kemampuan HP
+- [ ] T3: pilihan "Akurat (base)" / "Cepat (tiny)"
+- [ ] T4: impor subtitle SRT/VTT, sehingga transkripsi dilewati
+- [ ] T5: simpan hasil per potongan, bisa dilanjutkan bila proses terhenti
+- [ ] T6: pilih rentang menit yang ditranskrip
+
+### M7: "1 Persiapan" (satu layar)
+
+- [ ] Pilih video, lalu tiga bagian: Subtitle, Tata letak, Syarat kampanye
+- [ ] Tambah file syarat (PDF/gambar/teks), ikut terlampir saat Kirim ke AI
+- [ ] Hasil bacaan AI jadi formulir yang bisa diperiksa dan diubah
+- [ ] Daftar centang untuk syarat yang tidak bisa dikerjakan aplikasi
+- [ ] Peringatan bila syarat membatasi AI (memberi tahu, tidak melarang)
+- [ ] Mode manual: isi formulir sendiri, tanpa AI perencana, subtitle opsional
+
+### M8: Tata letak sederhana
+
+- [ ] Preset 9:16: potong tengah, latar blur, atau dua pembicara atas-bawah
+- [ ] Geser posisi potongan, posisi subtitle (atas/tengah/bawah)
+- [ ] Impor logo (PNG), pilih sudut dan ukuran
+- [ ] Gambar/kartu penutup
+- [ ] Pratinjau satu frame (tanpa timeline)
+
+### M9: Optimasi ukuran, memori, dan baterai di HP 4 GB
+
+### Nanti (belum dikerjakan)
+
+Kampanye musik (audio), video musik, film, dan mode edit saja.
 
 ## Lisensi
 

@@ -22,6 +22,7 @@ import dev.cukurmantep.transcribe.NativeWhisperEngine
 import dev.cukurmantep.transcribe.Transcriber
 import dev.cukurmantep.transcribe.TranscriptNormalizer
 import dev.cukurmantep.transcribe.TranscriptValidator
+import dev.cukurmantep.transcribe.WhisperNative
 import dev.cukurmantep.transcribe.WhisperModels
 import dev.cukurmantep.transcribe.WhisperPrompts
 import dev.cukurmantep.transcribe.WhisperTranscriber
@@ -136,11 +137,11 @@ class TranscribeService : Service() {
         }
         val afterModel = SystemClock.elapsedRealtime()
 
-        // 3) Transkripsi. Potongan 60 dtk + greedy: progres lebih sering naik dan jauh lebih cepat.
+        // 3) Transkripsi. Greedy + potongan 120 dtk: lebih sedikit jendela 30 dtk yang terbuang di ujung potongan.
         report("Langkah 3 dari 3: menulis ucapan jadi teks... 0%", 0)
         val result = WhisperTranscriber(
             modelId = spec.id,
-            engineFactory = { NativeWhisperEngine(modelFile, beamSize = BEAM_SIZE, glossary = glossary) },
+            engineFactory = { NativeWhisperEngine(modelFile, applicationInfo.nativeLibraryDir, beamSize = BEAM_SIZE, glossary = glossary) },
             language = language,
             chunkSeconds = CHUNK_SECONDS,
         ).transcribe(
@@ -185,6 +186,7 @@ class TranscribeService : Service() {
         sb.append("\nInfo teknis: video ${"%.0f".format(audioSec)} dtk, proses ")
         sb.append("${"%.0f".format((afterTranscribe - timeStart) / 1000.0)} dtk (teks ${"%.0f".format(transcribeSec)} dtk), ")
         sb.append("memori ${mem.totalPss / 1024} MB")
+        sb.append("\nCPU: ").append(WhisperNative.nativeSystemInfo())
         finish(sb.toString(), ready = saved)
     }
 
@@ -259,7 +261,7 @@ class TranscribeService : Service() {
 
         // 1 = greedy (tercepat). Naikkan ke 2..5 bila ingin lebih akurat tapi lebih lambat.
         private const val BEAM_SIZE = 1
-        private const val CHUNK_SECONDS = 60
+        private const val CHUNK_SECONDS = 120
         private const val MAX_SHOWN_SEGMENTS = 8
     }
 }

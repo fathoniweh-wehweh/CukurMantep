@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <string>
 
+#include "ggml-backend.h"
 #include "whisper.h"
 
 namespace {
@@ -24,6 +25,19 @@ bool abort_cb(void *user_data) {
 }  // namespace
 
 extern "C" {
+
+JNIEXPORT void JNICALL
+Java_dev_cukurmantep_transcribe_WhisperNative_nativeLoadBackends(JNIEnv *env, jclass, jstring dir) {
+    const char *path = env->GetStringUTFChars(dir, nullptr);
+    if (path == nullptr) return;
+    ggml_backend_load_all_from_path(path);
+    env->ReleaseStringUTFChars(dir, path);
+}
+
+JNIEXPORT jstring JNICALL
+Java_dev_cukurmantep_transcribe_WhisperNative_nativeSystemInfo(JNIEnv *env, jclass) {
+    return env->NewStringUTF(whisper_print_system_info());
+}
 
 // Mengembalikan 0 jika gagal memuat model.
 JNIEXPORT jlong JNICALL
