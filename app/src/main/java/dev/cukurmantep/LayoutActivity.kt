@@ -53,6 +53,7 @@ class LayoutActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         title = "Tata letak video"
+        Nav.attach(this, Nav.LAYOUT)
         val uri = intent.data ?: return finish()
         clipTitle = CutList.parse(intent.getStringExtra(CutActivity.EXTRA_RANGES).orEmpty())
             ?.firstOrNull()?.title.orEmpty().take(PlanValidator.MAX_CONTEXT_CHARS)
@@ -122,14 +123,8 @@ class LayoutActivity : Activity() {
             showAssets()
         }
 
-        val done = button("Simpan tata letak") {
-            setResult(RESULT_OK)
-            finish()
-        }
-        Ui.style(done, main = true)
-
         videoPane = column(preview, transport)
-        sidePane = column(ScrollView(this).apply { addView(settings) }, done)
+        sidePane = column(ScrollView(this).apply { addView(settings) })
         sidePane.getChildAt(0).layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         body = LinearLayout(this).apply {
             fitsSystemWindows = true
@@ -159,6 +154,7 @@ class LayoutActivity : Activity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (!::body.isInitialized) return
+        Nav.attach(this, Nav.LAYOUT)
         arrange(newConfig)
         body.post { showAssets() }
     }

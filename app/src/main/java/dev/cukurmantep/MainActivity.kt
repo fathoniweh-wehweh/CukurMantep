@@ -39,8 +39,8 @@ import dev.cukurmantep.plan.ProjectFolder
  * Layar utama, urut dari atas:
  *  1) Proyek dan prasyarat: nama, file syarat, video (semua untuk satu folder proyek).
  *  2) Link video.
- *  3) Perintah potong: tanya AI atau potong rata, lalu "Setuju" membuka editor bersekat.
- * Transkrip, glosarium, dan subtitle ada di [TranscribeActivity], setelah layar potong.
+ *  3) Perintah potong: tanya AI atau potong rata, lalu "Setujui potongan".
+ * Perpindahan antar langkah lewat [Nav] di kepala aplikasi.
  */
 class MainActivity : Activity() {
 
@@ -63,11 +63,7 @@ class MainActivity : Activity() {
     private lateinit var partInput: EditText
     private lateinit var preview: TextView
     private lateinit var agreeButton: Button
-    private lateinit var editorButton: Button
-    private lateinit var layoutButton: Button
     private lateinit var newButton: Button
-    private lateinit var progressButton: Button
-    private lateinit var stepView: TextView
 
     private var videoUri: Uri? = null
     private var videoMs = 0L
@@ -90,9 +86,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        title = "CukurMantep v" + (runCatching {
-            packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "?")
+        Nav.attach(this, Nav.PROJECT) { target, go -> leaveTo(target, go) }
         val prefs = prefs()
 
         // 1) Proyek dan prasyarat
@@ -162,37 +156,47 @@ class MainActivity : Activity() {
         manualBox = column(partInput, quick)
 
         preview = TextView(this)
-        agreeButton = button("Setuju, atur tata letak") { approve() }
-        layoutButton = button("Ubah tata letak") { openLayout() }
-        editorButton = button("Buka layar potong") { openCutter() }
+        agreeButton = button("Setujui potongan") {
+            approve { toast("Potongan disetujui. Lanjutkan lewat langkah di atas.") }
+        }
         answerInput.addTextChangedListener(afterChange { showPreview() })
         partInput.addTextChangedListener(afterChange { showPreview() })
         modeGroup.check(if (prefs.getBoolean(KEY_MANUAL, false)) manualOption.id else aiOption.id)
         modeGroup.setOnCheckedChangeListener { _, _ -> showMode() }
 
         newButton = button("Proyek baru") { confirmNewProject() }
-        progressButton = button("Lihat proses transkrip") { openTranscribe() }
 
         prefs.getString(KEY_REQUIREMENT_FILES, "").orEmpty()
             .lines().filter { it.isNotEmpty() }.forEach { requirementFiles.add(Uri.parse(it)) }
 
-        stepView = Ui.steps(this, 1)
+        val projectCard = Ui.card(
+            this, "Proyek dan prasyarat",
+            nameInput, fileButton, fileInfo, clearFilesButton, requirementInput, pickButton, videoInfo, folderInfo,
+        )
+        val linkCard = Ui.card(this, "Link video", linkInput)
+        val cutCard = Ui.card(this, "Perintah potong", modeGroup, aiBox, manualBox, preview, agreeButton)
+        val version = TextView(this).apply {
+            textSize = 12f
+            gravity = Gravity.CENTER
+            text = "CukurMantep v" + (runCatching {
+                packageManager.getPackageInfo(packageName, 0).versionName
+            }.getOrNull() ?: "?")
+        }
+        // Layar lebar (tablet mendatar): dua kolom supaya tidak perlu banyak menggulir.
+        val wide = resources.configuration.screenWidthDp >= 840
+        val left = column(projectCard)
+        val right = column(linkCard, cutCard, newButton, version)
         val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             val pad = Ui.dp(this@MainActivity, 12)
             setPadding(pad, pad, pad, pad)
-            addView(stepView)
-            addView(Ui.card(
-                this@MainActivity, "1. Proyek dan prasyarat",
-                nameInput, fileButton, fileInfo, clearFilesButton, requirementInput, pickButton, videoInfo, folderInfo,
-            ))
-            addView(Ui.card(this@MainActivity, "2. Link video", linkInput))
-            addView(Ui.card(
-                this@MainActivity, "3. Perintah potong",
-                modeGroup, aiBox, manualBox, preview, agreeButton, layoutButton, editorButton,
-            ))
-            addView(progressButton)
-            addView(newButton)
+            if (wide) {
+                addView(left, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(right, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = pad })
+            } else {
+                addView(left, LinearLayout.LayoutParams(-1, -2))
+                addView(right, LinearLayout.LayoutParams(-1, -2))
+            }
         }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
@@ -211,6 +215,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // Layar potong bisa mengubah potongan.
+        rangesText = prefs().getString(KEY_RANGES, "").orEmpty()
         ui.post(tick)
     }
 
@@ -304,7 +310,19 @@ class MainActivity : Activity() {
     private fun badLine(): String =
         answerInput.text.toString().lines().firstOrNull { ClipRanges.parse(it) == null }?.trim()?.take(60).orEmpty()
 
-    private fun approve(confirmed: Boolean = false) {
+    /** Potongan yang sudah diisi tetapi belum disetujui tidak boleh hilang saat pindah langkah. */
+    private fun leaveTo(target: Int, go: () -> Unit) {
+        saveInputs()
+        val pending = rangesText.isEmpty() && videoUri != null && !proposedCuts().isNullOrEmpty()
+        if (!pending || target == Nav.PROJECT || TranscribeState.running) return go()
+        AlertDialog.Builder(this)
+            .setMessage("Potongan di halaman ini belum disetujui.")
+            .setPositiveButton("Setujui") { _, _ -> approve(then = go) }
+            .setNegativeButton("Abaikan") { _, _ -> go() }
+            .show()
+    }
+
+    private fun approve(confirmed: Boolean = false, then: () -> Unit) {
         if (videoUri == null) return toast("Pilih video dulu (bagian 1).")
         if (videoMs <= 0) return toast("Durasi video tidak terbaca.")
         var cuts = proposedCuts() ?: return toast("Perbaiki baris ini: ${badLine()}")
@@ -323,7 +341,7 @@ class MainActivity : Activity() {
         if (!confirmed && rangesText.isNotEmpty() && rangesText != text) {
             AlertDialog.Builder(this)
                 .setMessage("Potongan yang sudah disetujui sebelumnya akan diganti.")
-                .setPositiveButton("Ganti") { _, _ -> approve(confirmed = true) }
+                .setPositiveButton("Ganti") { _, _ -> approve(confirmed = true, then = then) }
                 .setNegativeButton("Batal", null)
                 .show()
             return
@@ -333,7 +351,8 @@ class MainActivity : Activity() {
         prefs().edit().remove("cut_min_sec").remove("cut_max_sec").apply()
         saveInputs()
         archiveFiles()
-        openLayout()
+        render()
+        then()
     }
 
     private fun confirmNewProject() {
@@ -377,18 +396,15 @@ class MainActivity : Activity() {
 
     private fun render() {
         val running = TranscribeState.running
+        // Saat render, video dan folder proyek tidak boleh diganti.
+        val busy = running || ExportState.running
         val approved = rangesText.isNotEmpty() && videoUri != null
         pickButton.text = if (videoUri == null) "Pilih video" else "Ganti video"
-        for (v in listOf(
-            nameInput, requirementInput, fileButton, clearFilesButton, pickButton, linkInput, momentButton,
-            answerInput, partInput, agreeButton, layoutButton, editorButton, newButton,
-        )) v.isEnabled = !running
-        editorButton.visibility = if (approved) View.VISIBLE else View.GONE
-        layoutButton.visibility = editorButton.visibility
-        progressButton.visibility = if (running) View.VISIBLE else View.GONE
+        for (v in listOf(nameInput, fileButton, clearFilesButton, pickButton, newButton)) v.isEnabled = !busy
+        for (v in listOf(requirementInput, linkInput, momentButton, answerInput, partInput, agreeButton)) {
+            v.isEnabled = !running
+        }
         Ui.style(agreeButton, main = !running && !approved)
-        Ui.style(editorButton, main = !running && approved)
-        Ui.showStep(stepView, if (running) 4 else if (approved) 3 else 1)
     }
 
     /** Opsi 1: AI memilih momen dari link sesuai syarat kampanye. */
@@ -497,17 +513,6 @@ class MainActivity : Activity() {
     @Deprecated("Dipakai agar tetap ringan tanpa AndroidX")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_CUT && resultCode == RESULT_OK) {
-            val ranges = data?.getStringExtra(CutActivity.EXTRA_RANGES) ?: return
-            rangesText = ranges
-            if (data.getBooleanExtra(CutActivity.EXTRA_CUT_NOW, false)) openTranscribe()
-            return
-        }
-        // Setelah tata letak disimpan, lanjut ke layar potong.
-        if (requestCode == REQUEST_LAYOUT) {
-            if (resultCode == RESULT_OK) openCutter()
-            return
-        }
         if (requestCode == REQUEST_FILES && resultCode == RESULT_OK) {
             data?.let { addRequirementFiles(it) }
             return
@@ -532,43 +537,6 @@ class MainActivity : Activity() {
         showVideo(uri)
         showPreview()
         render()
-    }
-
-    private fun openLayout() {
-        val uri = videoUri ?: return
-        if (ExportState.running) return toast("Tunggu pemotongan video selesai dulu.")
-        val intent = Intent(this, LayoutActivity::class.java).apply {
-            setData(uri)
-            putExtra(CutActivity.EXTRA_RANGES, rangesText)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        @Suppress("DEPRECATION")
-        startActivityForResult(intent, REQUEST_LAYOUT)
-    }
-
-    private fun openCutter() {
-        val uri = videoUri ?: return
-        // Pemutar dan ekspor sama-sama memakai codec video, jadi bergantian saja.
-        if (ExportState.running) {
-            Toast.makeText(this, "Tunggu pemotongan video selesai dulu.", Toast.LENGTH_LONG).show()
-            return
-        }
-        if (ClipRanges.parse(rangesText) == null) {
-            Toast.makeText(this, "Potongan tidak terbaca.", Toast.LENGTH_LONG).show()
-            return
-        }
-        val intent = Intent(this, CutActivity::class.java).apply {
-            setData(uri)
-            putExtra(CutActivity.EXTRA_RANGES, rangesText)
-            putExtra(CutActivity.EXTRA_DURATION, videoMs)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        @Suppress("DEPRECATION")
-        startActivityForResult(intent, REQUEST_CUT)
-    }
-
-    private fun openTranscribe() {
-        startActivity(Intent(this, TranscribeActivity::class.java))
     }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
@@ -603,9 +571,7 @@ class MainActivity : Activity() {
     companion object {
         const val KEY_PROJECT = "project_name"
         private const val REQUEST_PICK = 1002
-        private const val REQUEST_CUT = 1004
         private const val REQUEST_FILES = 1005
-        private const val REQUEST_LAYOUT = 1006
         private const val PREFS = "cukurmantep"
         private const val KEY_VIDEO = ProjectFiles.KEY_VIDEO
         private const val KEY_RANGES = "cut_ranges"

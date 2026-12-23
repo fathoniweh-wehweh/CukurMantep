@@ -1,0 +1,148 @@
+package dev.cukurmantep
+
+import android.app.ActionBar
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.LayerDrawable
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import dev.cukurmantep.plan.CutList
+
+/** Lima langkah di kepala aplikasi. Setiap langkah bisa diketuk, tanpa tombol kembali atau lanjut. */
+object Nav {
+    const val PROJECT = 1
+    const val LAYOUT = 2
+    const val CUT = 3
+    const val TRANSCRIBE = 4
+    const val RENDER = 5
+
+    private val NAMES = listOf("Proyek", "Tata letak", "Potong", "Transkrip", "Render")
+
+    /**
+     * [subPage]: layar anak (mis. editor subtitle), jadi langkahnya sendiri tetap bisa diketuk.
+     * [leave]: kesempatan layar ini memeriksa atau menyimpan isian sebelum pindah.
+     */
+    fun attach(
+        activity: Activity,
+        current: Int,
+        subPage: Boolean = false,
+        leave: (target: Int, go: () -> Unit) -> Unit = { _, go -> go() },
+    ) {
+        val bar = activity.actionBar ?: return
+        val wide = activity.resources.configuration.screenWidthDp >= 600
+        val row = LinearLayout(activity)
+        val tabs = NAMES.indices.map { i ->
+            val step = i + 1
+            TextView(activity).apply {
+                gravity = Gravity.CENTER
+                maxLines = 2
+                textSize = if (wide) 15f else 11f
+                setTextColor(Color.WHITE)
+                if (step == current) {
+                    typeface = Typeface.DEFAULT_BOLD
+                    background = underline(activity)
+                } else {
+                    alpha = 0.7f
+                }
+                setOnClickListener {
+                    if (step != current || subPage) leave(step) { go(activity, step) }
+                }
+                row.addView(this, LinearLayout.LayoutParams(0, -1, 1f))
+            }
+        }
+
+        // Persentase proses terlihat dari halaman mana pun.
+        val update = object : Runnable {
+            override fun run() {
+                tabs.forEachIndexed { i, tab ->
+                    val percent = when {
+                        i + 1 == TRANSCRIBE && TranscribeState.running -> TranscribeState.percent
+                        i + 1 == RENDER && ExportState.running -> ExportState.percent
+                        else -> null
+                    }
+                    val suffix = when {
+                        percent == null -> ""
+                        percent < 0 -> " \u2026"
+                        else -> " $percent%"
+                    }
+                    val label = "${i + 1}${if (wide) " " else "\n"}${NAMES[i]}$suffix"
+                    if (tab.text.toString() != label) tab.text = label
+                }
+                row.postDelayed(this, 1000)
+            }
+        }
+        row.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = update.run()
+            override fun onViewDetachedFromWindow(v: View) {
+                row.removeCallbacks(update)
+            }
+        })
+
+        bar.setDisplayShowTitleEnabled(false)
+        bar.setDisplayShowHomeEnabled(false)
+        bar.setDisplayShowCustomEnabled(true)
+        bar.setCustomView(row, ActionBar.LayoutParams(-1, -1))
+    }
+
+    private fun underline(activity: Activity) =
+        LayerDrawable(arrayOf(ColorDrawable(Color.WHITE))).apply {
+            setLayerGravity(0, Gravity.BOTTOM)
+            setLayerHeight(0, Ui.dp(activity, 3))
+        }
+
+    fun duration(activity: Activity, uri: Uri): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(activity, uri)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (_: Exception) {
+            0L
+        } finally {
+            retriever.release()
+        }
+    }
+
+    private fun go(activity: Activity, step: Int) {
+        val prefs = ProjectFiles.prefs(activity)
+        val video = prefs.getString(ProjectFiles.KEY_VIDEO, null)?.let { Uri.parse(it) }
+        val ranges = prefs.getString(RenderPlan.KEY_RANGES, "").orEmpty()
+        if (step != PROJECT && video == null) return toast(activity, "Pilih video dulu di 1 Proyek.")
+        if (step >= TRANSCRIBE && CutList.parse(ranges).isNullOrEmpty()) {
+            return toast(activity, "Belum ada potongan. Tandai klip di 3 Potong atau setujui di 1 Proyek.")
+        }
+        // Render membaca tata letak klip demi klip, jadi tidak boleh berubah di tengah jalan.
+        if (step == LAYOUT && ExportState.running) {
+            return toast(activity, "Tata letak dikunci selama render supaya hasil semua klip sama.")
+        }
+        val target = when (step) {
+            PROJECT -> MainActivity::class.java
+            LAYOUT -> LayoutActivity::class.java
+            CUT -> CutActivity::class.java
+            TRANSCRIBE -> TranscribeActivity::class.java
+            else -> RenderActivity::class.java
+        }
+        // Hanya layar utama yang dipakai ulang; layar lain dibuat baru supaya datanya tidak basi.
+        val intent = Intent(activity, target).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        if (step == PROJECT) intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        if (step == LAYOUT || step == CUT) {
+            intent.setData(video)
+                .putExtra(CutActivity.EXTRA_RANGES, ranges)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (step == CUT) intent.putExtra(CutActivity.EXTRA_DURATION, duration(activity, video!!))
+        }
+        activity.startActivity(intent)
+        // Layar utama tetap di dasar; layar lain ditutup supaya pemutar tidak menumpuk di RAM.
+        if (activity !is MainActivity) activity.finish()
+    }
+
+    private fun toast(activity: Activity, message: String) =
+        Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
+}

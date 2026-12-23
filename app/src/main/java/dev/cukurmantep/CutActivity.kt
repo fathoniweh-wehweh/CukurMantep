@@ -85,6 +85,7 @@ class CutActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         title = "Potong klip"
+        Nav.attach(this, Nav.CUT) { _, go -> checkThen(go) }
         val uri = intent.data ?: return finish()
         durationMs = intent.getLongExtra(EXTRA_DURATION, 0L)
         val raw = intent.getStringExtra(EXTRA_RANGES) ?: ""
@@ -167,12 +168,7 @@ class CutActivity : Activity() {
         }
         val apply = button("Terapkan teks") { applyText() }
 
-        val keepRaw = CheckBox(this).apply {
-            text = "Saat render, simpan juga potongan mentah (lebih lama)"
-            isChecked = prefs.getBoolean(KEY_KEEP_RAW, true)
-            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(KEY_KEEP_RAW, on).apply() }
-        }
-        val cutPanel = column(speeds, edges, manage, limits, keepRaw, textInput, apply)
+        val cutPanel = column(speeds, edges, manage, limits, textInput, apply)
         checkList = column()
         val panels = listOf("Potong" to cutPanel, "Persyaratan" to checkList)
         val tabs = ArrayList<Button>()
@@ -186,18 +182,6 @@ class CutActivity : Activity() {
         }
         panels.forEachIndexed { i, p -> tabs.add(button(p.first) { show(i) }) }
 
-        val layoutButton = button("Tata letak") {
-            startActivity(
-                Intent(this, LayoutActivity::class.java).setData(uri)
-                    .putExtra(EXTRA_RANGES, CutList.format(cuts))
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-            )
-        }
-
-        val done = button("Lanjut: transkrip") { finishWithCuts(cutNow = true) }
-        Ui.style(done, main = true)
-        val later = button("Simpan dulu") { finishWithCuts(cutNow = false) }
-
         // Bagian atas tidak ikut digulir, jadi video selalu terlihat.
         val timelines = column(info, overview, detail, transport)
         overview.layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(this, 32))
@@ -205,9 +189,8 @@ class CutActivity : Activity() {
         this.timelines = timelines
         topPane = column(screen, timelines)
         sidePane = column(
-            row(*tabs.toTypedArray(), layoutButton),
+            row(*tabs.toTypedArray()),
             ScrollView(this).apply { addView(column(cutPanel, checkList)) },
-            row(later, done),
         )
         sidePane.getChildAt(1).layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         body = LinearLayout(this).apply {
@@ -258,6 +241,7 @@ class CutActivity : Activity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (!::body.isInitialized) return
+        Nav.attach(this, Nav.CUT) { _, go -> checkThen(go) }
         arrange(newConfig)
     }
 
@@ -561,29 +545,29 @@ class CutActivity : Activity() {
         return true
     }
 
-    private fun finishWithCuts(cutNow: Boolean) {
-        // Teks yang diketik tetapi belum diterapkan tidak boleh hilang.
+    /** Sebelum pindah langkah: teks yang diketik diterapkan dan durasi diperiksa. */
+    private fun checkThen(go: () -> Unit) {
         if (textInput.text.toString() != writtenText && !applyText()) return
+        // Simpan dulu: langkah tujuan membaca potongan dari simpanan.
+        save()
         val bad = cuts.indices.filter { warning((cuts[it].endMs - cuts[it].startMs) / 1000).isNotEmpty() }
-        if (bad.isEmpty()) return save(cutNow)
+        if (bad.isEmpty()) return go()
         AlertDialog.Builder(this)
             .setTitle("Durasi di luar batas")
             .setMessage("Periksa clip ${bad.joinToString { "${it + 1}" }}.")
             .setNegativeButton("Perbaiki", null)
-            .setPositiveButton("Tetap pakai") { _, _ -> save(cutNow) }
+            .setPositiveButton("Tetap pakai") { _, _ -> go() }
             .show()
     }
 
-    private fun save(cutNow: Boolean) {
-        getSharedPreferences("cukurmantep", MODE_PRIVATE).edit()
+    /** Potongan tersimpan otomatis setiap kali layar ditinggalkan. */
+    private fun save() {
+        if (textInput.text.toString() != writtenText) applyText()
+        ProjectFiles.prefs(this).edit()
+            .putString(RenderPlan.KEY_RANGES, CutList.format(cuts))
             .putInt(KEY_MIN, minInput.text.toString().toIntOrNull() ?: 0)
             .putInt(KEY_MAX, maxInput.text.toString().toIntOrNull() ?: 0)
             .apply()
-        setResult(
-            RESULT_OK,
-            Intent().putExtra(EXTRA_RANGES, CutList.format(cuts)).putExtra(EXTRA_CUT_NOW, cutNow),
-        )
-        finish()
     }
 
     override fun onResume() {
@@ -598,6 +582,7 @@ class CutActivity : Activity() {
     override fun onPause() {
         ui.removeCallbacks(tick)
         player.pause()
+        save()
         saveFiles()
         super.onPause()
     }
@@ -648,7 +633,6 @@ class CutActivity : Activity() {
     companion object {
         const val EXTRA_RANGES = "ranges"
         const val EXTRA_DURATION = "duration"
-        const val EXTRA_CUT_NOW = "cut_now"
         const val KEY_KEEP_RAW = "keep_raw"
         const val KEY_CHECKED = "requirement_checked"
         private const val REQUEST_REQUIREMENT = 2001

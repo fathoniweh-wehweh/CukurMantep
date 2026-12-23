@@ -33,7 +33,10 @@ Model suara Whisper (sekitar 60 MB) diunduh terpisah saat pertama dipakai.
 | 1 | **Proyek** | Nama, video, link, file syarat, momen dari AI atau potong rata | ringan |
 | 2 | **Tata letak** | Bingkai, logo, teks wajib, posisi subtitle (pratinjau saja) | ringan |
 | 3 | **Potong** | Geser atau ketik waktu, tambah/hapus klip | sedang |
-| 4 | **Transkrip** | Paling akhir, satu klip setiap kali (maks 3 menit), periksa teks, lalu render | **berat** |
+| 4 | **Transkrip** | Satu klip setiap kali (maks 3 menit), periksa teks | **berat** |
+| 5 | **Render** | Render klip satu per satu sambil menonton video sumber | **berat** |
+
+Kelima langkah ada di kepala aplikasi dan bisa diketuk langsung. Menjalankan transkripsi dan render bersamaan boleh, tetapi muncul peringatan dulu.
 
 Catatan:
 

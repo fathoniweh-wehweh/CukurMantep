@@ -30,6 +30,7 @@ class SubtitleEditorActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         title = "Edit subtitle"
+        Nav.attach(this, Nav.TRANSCRIBE, subPage = true) { _, go -> discardThen(go) }
 
         val session = PlannerInputStore.loadInput(File(filesDir, PlannerInputStore.INPUT_FILE))
         val file = File(filesDir, PlannerInputStore.PLAN_FILE)
@@ -71,7 +72,6 @@ class SubtitleEditorActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             val pad = Ui.dp(this@SubtitleEditorActivity, 12)
             setPadding(pad, pad, pad, pad)
-            addView(Ui.steps(this@SubtitleEditorActivity, 3))
             addView(tools)
             addView(panel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
             addView(button("Simpan") { save() }.also { Ui.style(it, main = true) })
@@ -98,7 +98,7 @@ class SubtitleEditorActivity : Activity() {
                     PlanJson.encode(r.plan),
                 )
                 if (!ok) return toast("Gagal menyimpan. Cek ruang penyimpanan.")
-                toast("Tersimpan. Tekan \"Potong video\".")
+                toast("Tersimpan. Buka 5 Render di atas.")
                 finish()
             }
         }
@@ -135,11 +135,13 @@ class SubtitleEditorActivity : Activity() {
     }
 
     @Deprecated("Dipakai agar tetap ringan tanpa AndroidX")
-    override fun onBackPressed() {
-        if (editor.text.toString() == original) return finish()
+    override fun onBackPressed() = discardThen { finish() }
+
+    private fun discardThen(go: () -> Unit) {
+        if (!::editor.isInitialized || editor.text.toString() == original) return go()
         AlertDialog.Builder(this)
             .setMessage("Perubahan belum disimpan. Buang?")
-            .setPositiveButton("Buang") { _, _ -> finish() }
+            .setPositiveButton("Buang") { _, _ -> go() }
             .setNegativeButton("Lanjut edit", null)
             .show()
     }

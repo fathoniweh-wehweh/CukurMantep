@@ -23,7 +23,6 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -51,7 +50,7 @@ import java.io.File
  *  2) Salin jawaban AI, kembali ke sini: kolom jawaban terisi otomatis (atau tempel manual).
  *  3) "Periksa jawaban": diterima lalu halaman edit subtitle terbuka, atau ditolak dan
  *     muncul dialog "Kirim koreksi ke AI" (maks 3 kali).
- *  4) Simpan di halaman edit, lalu "Potong video".
+ *  4) Simpan di halaman edit, lalu render di langkah 5.
  *
  * Tombol lain hanya muncul saat dibutuhkan.
  */
@@ -69,21 +68,17 @@ class PlannerActivity : Activity() {
     private lateinit var correctionButton: Button
     private lateinit var resetButton: Button
     private lateinit var resultView: TextView
-    private lateinit var exportButton: Button
-    private lateinit var exportView: TextView
 
     private var hasPlan = false
     private var hasCampaign = false
     private var options = ClipOptions()
     private lateinit var lengthSpinner: Spinner
     private lateinit var countInfo: TextView
-    private lateinit var stepView: TextView
     private lateinit var translateSpinner: Spinner
     private lateinit var videoInfo: TextView
     private lateinit var editButton: Button
     private lateinit var scroll: ScrollView
     private lateinit var subtitleCard: LinearLayout
-    private lateinit var progress: ProgressBar
     private lateinit var customRow: LinearLayout
     private lateinit var urlInput: EditText
     private lateinit var styleBox: LinearLayout
@@ -94,16 +89,15 @@ class PlannerActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
-            renderExport()
+            showState()
             ui.postDelayed(this, 500)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        title = "CukurMantep v" + (runCatching {
-            packageManager.getPackageInfo(packageName, 0).versionName
-        }.getOrNull() ?: "?")
+        title = "Rapikan dengan AI"
+        Nav.attach(this, Nav.TRANSCRIBE, subPage = true)
 
         saved = PlannerInputStore.loadInput(File(filesDir, PlannerInputStore.INPUT_FILE))
         val data = saved
@@ -208,14 +202,6 @@ class PlannerActivity : Activity() {
             setTextIsSelectable(true)
         }
 
-        exportButton = Button(this).apply {
-            setOnClickListener { toggleExport() }
-        }
-        exportView = TextView(this).apply {
-            textSize = 15f
-            setTextIsSelectable(true)
-        }
-
         editButton = Button(this).apply {
             text = "Edit subtitle"
             setOnClickListener { openEditor() }
@@ -226,6 +212,7 @@ class PlannerActivity : Activity() {
         val styleButton = Button(this).apply {
             text = "Gaya subtitle & teks atas"
             setOnClickListener {
+                if (ExportState.running) return@setOnClickListener toast("Gaya dikunci selama render.")
                 styleBox.visibility = if (styleBox.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             }
         }
@@ -262,14 +249,11 @@ class PlannerActivity : Activity() {
             }
         }
 
-        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { visibility = View.GONE }
-        subtitleCard = Ui.card(this, "Hasil", styleButton, styleBox, captionButton, editButton, exportButton, progress, exportView)
+        subtitleCard = Ui.card(this, "Hasil", styleButton, styleBox, captionButton, editButton)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val pad = Ui.dp(this@PlannerActivity, 12)
             setPadding(pad, pad, pad, pad)
-            stepView = Ui.steps(this@PlannerActivity, 3)
-            addView(stepView)
             addView(subtitleCard)
             // Klip manual tanpa transkrip: tidak ada yang bisa dikirim ke AI, jadi kartunya tidak ditampilkan.
             if (data != null && data.transcript.segments.isEmpty()) {
@@ -280,7 +264,7 @@ class PlannerActivity : Activity() {
                 addView(Ui.card(this@PlannerActivity, "Jawaban AI", answerInput, checkButton, correctionButton, resetButton, resultView))
             }
         }
-        for (b in listOf(sendButton, copyButton, checkButton, correctionButton, resetButton, editButton, exportButton, advancedButton, styleButton, captionButton)) {
+        for (b in listOf(sendButton, copyButton, checkButton, correctionButton, resetButton, editButton, advancedButton, styleButton, captionButton)) {
             Ui.style(b, main = false)
         }
         scroll = ScrollView(this).apply {
@@ -307,10 +291,6 @@ class PlannerActivity : Activity() {
             hasPlan = true
             resetButton.visibility = View.VISIBLE
             showPlan(stored)
-            // Datang dari tombol "Potong video" di editor: langsung mulai, sekali saja.
-            if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_CUT_NOW, false) && !ExportState.running) {
-                toggleExport()
-            }
         }
     }
 
@@ -404,25 +384,15 @@ class PlannerActivity : Activity() {
         toast("Caption tersalin.")
     }
 
-    /** Langsung potong. Bila syarat melarang editing AI, pengguna ditanya dulu. */
+    /** Jawaban diterima: isi teks wajib dan tampilkan hal yang harus dikerjakan sendiri. */
     private fun startAfterAccept(plan: Plan) {
         applyCampaignText(plan)
-        val campaign = plan.campaign
-        val notes = campaign?.todo.orEmpty().joinToString("\n") { "- $it" }
-        if (campaign != null && campaign.aiBan.isNotBlank()) {
-            AlertDialog.Builder(this)
-                .setTitle("Syarat melarang editing AI")
-                .setMessage("\"${campaign.aiBan}\"\n\nKlip ini dipilih oleh AI. Pastikan dulu ke penyelenggara.")
-                .setPositiveButton("Tetap potong") { _, _ -> if (!ExportState.running) toggleExport() }
-                .setNegativeButton("Jangan dulu", null)
-                .show()
-            return
-        }
-        if (!ExportState.running) toggleExport()
+        val notes = plan.campaign?.todo.orEmpty().joinToString("\n") { "- $it" }
         if (notes.isNotEmpty()) {
             AlertDialog.Builder(this).setTitle("Perlu kamu lakukan").setMessage(notes)
                 .setPositiveButton("Tutup", null).show()
         }
+        toast("Rencana tersimpan. Buka 5 Render di atas.")
     }
 
     private fun showEstimate() {
@@ -501,31 +471,21 @@ class PlannerActivity : Activity() {
         return plan.takeIf { PlanValidator.validate(it, durationMs) == ValidationResult.Ok }
     }
 
-    private fun renderExport() {
-        val running = ExportState.running
-        editButton.visibility = if (!running && hasPlan) View.VISIBLE else View.GONE
+    private fun showState() {
+        editButton.visibility = if (!ExportState.running && hasPlan) View.VISIBLE else View.GONE
         captionButton.visibility = if (hasPlan && hasCampaign) View.VISIBLE else View.GONE
-        exportButton.visibility = if (running || hasPlan) View.VISIBLE else View.GONE
-        exportButton.text = if (running) "Batal potong" else "Potong video"
-        if (exportView.text.toString() != ExportState.text) exportView.text = ExportState.text
-        progress.visibility = if (running) View.VISIBLE else View.GONE
-        val percent = ExportState.percent
-        progress.isIndeterminate = percent < 0
-        if (percent >= 0) progress.progress = percent
         highlightNextStep()
-        Ui.showStep(stepView, if (running || hasPlan) 4 else 3)
     }
 
     /** Hanya satu tombol berwarna penuh: langkah yang sebaiknya ditekan sekarang. */
     private fun highlightNextStep() {
         val next = when {
-            ExportState.running -> null
-            hasPlan -> exportButton
+            hasPlan -> null
             answerInput.text.isNotBlank() -> checkButton
             lastCorrection.isNotEmpty() -> correctionButton
             else -> sendButton
         }
-        for (b in listOf(sendButton, checkButton, correctionButton, exportButton)) Ui.style(b, b === next)
+        for (b in listOf(sendButton, checkButton, correctionButton)) Ui.style(b, b === next)
     }
 
     /** Pilihan font, warna, dan efek subtitle, dengan contoh di atas latar abu-abu. */
@@ -568,20 +528,6 @@ class PlannerActivity : Activity() {
         }
     }
 
-    private fun toggleExport() {
-        if (ExportState.running) {
-            ExportState.cancelRequested = true
-            return
-        }
-        if (TranscribeState.running) return toast("Tunggu transkripsi selesai dulu.")
-        if (saved?.videoUri.isNullOrEmpty()) {
-            return toast("Video sumber belum tercatat. Pilih videonya lagi di layar utama.")
-        }
-        ExportState.begin()
-        startForegroundService(Intent(this, ExportService::class.java))
-        renderExport()
-    }
-
     /** Saat pengguna kembali dari aplikasi AI, isi kolom jawaban dari clipboard (bila terlihat seperti JSON). */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -610,8 +556,9 @@ class PlannerActivity : Activity() {
                     PlanJson.encode(o.plan),
                 )
                 hasPlan = ok
+                if (ok) RenderPlan.remember(this)
                 if (!ExportState.running) ExportState.text = ""
-                renderExport()
+                showState()
                 showPlan(
                     o.plan,
                     (if (ok) "Rencana siap dan tersimpan." else "Rencana siap, tetapi gagal disimpan.") +
@@ -660,7 +607,7 @@ class PlannerActivity : Activity() {
         val data = saved ?: return
         hasPlan = false
         if (!ExportState.running) ExportState.text = ""
-        renderExport()
+        showState()
         session = newSession(data)
         answerInput.setText("")
         resultView.text = ""
@@ -696,7 +643,6 @@ class PlannerActivity : Activity() {
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
     companion object {
-        const val EXTRA_CUT_NOW = "cut_now"
         const val KEY_TEXT_FROM_CAMPAIGN = "text_from_campaign"
         private const val PREFS = "cukurmantep"
         private const val KEY_LENGTH = "clip_preset"

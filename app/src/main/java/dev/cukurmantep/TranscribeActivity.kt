@@ -5,7 +5,6 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -25,15 +24,9 @@ import android.widget.TextView
 import android.widget.Toast
 import dev.cukurmantep.plan.Cut
 import dev.cukurmantep.plan.CutList
-import dev.cukurmantep.plan.ManualPlan
-import dev.cukurmantep.plan.PlanJson
-import dev.cukurmantep.plan.PlannerInputStore
-import dev.cukurmantep.plan.SavedSession
 import dev.cukurmantep.plan.TranscriptMerge
-import dev.cukurmantep.transcribe.Transcript
-import java.io.File
 
-/** Tahap terakhir: transkrip per klip (opsional), periksa teks, lalu render. */
+/** Langkah 4: transkrip per klip (opsional) dan periksa teks. */
 class TranscribeActivity : Activity() {
 
     private lateinit var languageSpinner: Spinner
@@ -44,7 +37,7 @@ class TranscribeActivity : Activity() {
     private lateinit var elapsed: TextView
     private lateinit var status: TextView
     private lateinit var reviewButton: Button
-    private lateinit var renderButton: Button
+    private lateinit var aiButton: Button
 
     private lateinit var videoUri: Uri
     private var videoMs = 0L
@@ -62,12 +55,13 @@ class TranscribeActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         title = "Transkrip dan subtitle"
+        Nav.attach(this, Nav.TRANSCRIBE)
         // Dibaca dari simpanan, karena layar ini juga dibuka dari notifikasi.
         val prefs = ProjectFiles.prefs(this)
         val saved = prefs.getString(ProjectFiles.KEY_VIDEO, null) ?: return finish()
         videoUri = Uri.parse(saved)
         cuts = CutList.parse(prefs.getString(KEY_RANGES, "").orEmpty()).orEmpty()
-        videoMs = duration(videoUri)
+        videoMs = Nav.duration(this, videoUri)
         if (cuts.isEmpty() || videoMs <= 0) return finish()
 
         val savedLanguage = prefs.getString(KEY_LANGUAGE, "id")
@@ -90,19 +84,18 @@ class TranscribeActivity : Activity() {
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
         elapsed = TextView(this)
         status = TextView(this).apply { setTextIsSelectable(true) }
-        reviewButton = button("Periksa teks, lalu render") { createPlan(cutNow = false) }
-        renderButton = button("Render langsung") { createPlan(cutNow = true) }
+        reviewButton = button("Periksa teks subtitle") { openWithPlan(SubtitleEditorActivity::class.java) }
+        aiButton = button("Rapikan dengan AI (opsional)") { openWithPlan(PlannerActivity::class.java) }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val pad = Ui.dp(this@TranscribeActivity, 12)
             setPadding(pad, pad, pad, pad)
-            addView(Ui.steps(this@TranscribeActivity, 4))
             addView(Ui.card(
                 this@TranscribeActivity, "Subtitle (opsional), satu klip setiap kali",
                 languageSpinner, glossaryInput, clipList, progress, elapsed, cancelButton, status,
             ))
-            addView(Ui.card(this@TranscribeActivity, "Hasil", reviewButton, renderButton))
+            addView(Ui.card(this@TranscribeActivity, "Teks", reviewButton, aiButton))
         }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
@@ -133,19 +126,12 @@ class TranscribeActivity : Activity() {
             .apply()
     }
 
-    private fun session() = PlannerInputStore.loadInput(File(filesDir, PlannerInputStore.INPUT_FILE))
-        ?.takeIf { it.videoUri == videoUri.toString() }
-
-    /** true bila klip sudah punya teks (ranges kosong + ada teks = transkripsi penuh versi lama). */
-    private fun done(session: SavedSession?, cut: Cut) = session != null && session.transcript.segments.isNotEmpty() &&
-        (session.ranges.isEmpty() || TranscriptMerge.covered(session.ranges, cut.startMs, cut.endMs))
-
     private fun showClips() {
-        val session = session()
+        val session = RenderPlan.session(this, videoUri.toString())
         clipList.removeAllViews()
         cuts.forEachIndexed { i, cut ->
             val seconds = (cut.endMs - cut.startMs) / 1000
-            val mark = if (done(session, cut)) "Ulangi" else "Transkrip"
+            val mark = if (RenderPlan.transcribed(session, cut)) "Ulangi" else "Transkrip"
             val tooLong = cut.endMs - cut.startMs > TranscriptMerge.MAX_CLIP_MS
             val text = "$mark klip ${i + 1}: ${CutList.time(cut.startMs)}-${CutList.time(cut.endMs)} ($seconds dtk)" +
                 if (tooLong) ", terlalu panjang (maks 3 menit)" else ""
@@ -171,14 +157,26 @@ class TranscribeActivity : Activity() {
         elapsed.text = "Sudah berjalan %d:%02d".format(seconds / 60, seconds % 60)
         status.text = TranscribeState.text
         status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
-        for (v in listOf(languageSpinner, glossaryInput, reviewButton, renderButton)) v.isEnabled = !running
+        for (v in listOf(languageSpinner, glossaryInput, reviewButton, aiButton)) v.isEnabled = !running
         Ui.style(reviewButton, main = !running)
     }
 
-    private fun start(cut: Cut) {
+    private fun start(cut: Cut, confirmed: Boolean = false) {
         if (TranscribeState.running) return
-        // Satu pekerjaan berat saja, supaya muat di RAM 4 GB.
-        if (ExportState.running) return toast("Tunggu pemotongan video selesai dulu.")
+        // Di RAM 4 GB sebaiknya satu pekerjaan berat saja; pengguna boleh memaksa setelah diperingatkan.
+        if (ExportState.running && !confirmed) {
+            AlertDialog.Builder(this)
+                .setTitle("Render masih berjalan")
+                .setMessage(
+                    "Transkripsi bersamaan dengan render bisa membuat HP panas, sangat lambat, macet, " +
+                        "atau aplikasi ditutup Android karena RAM penuh. Kedua proses bisa gagal.\n\n" +
+                        "Lebih aman menunggu render selesai.",
+                )
+                .setPositiveButton("Saya yakin, transkrip") { _, _ -> start(cut, confirmed = true) }
+                .setNegativeButton("Tunggu dulu", null)
+                .show()
+            return
+        }
         // Android 13+ butuh izin notifikasi agar progres terlihat saat aplikasi ditinggal.
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -198,69 +196,10 @@ class TranscribeActivity : Activity() {
         render()
     }
 
-    /** Potongan menjadi rencana klip tanpa AI; teks yang sudah ditranskrip ikut jadi subtitle. */
-    private fun createPlan(cutNow: Boolean, confirmed: Boolean = false) {
-        if (ExportState.running) return toast("Tunggu pemotongan video selesai dulu.")
-        val inputFile = File(filesDir, PlannerInputStore.INPUT_FILE)
-        val planFile = File(filesDir, PlannerInputStore.PLAN_FILE)
-        val old = session()
-        val plan = when (val r = ManualPlan.build(cuts, videoMs, old?.transcript?.segments.orEmpty())) {
-            is ManualPlan.Result.Ok -> r.plan
-            is ManualPlan.Result.Error -> {
-                AlertDialog.Builder(this)
-                    .setTitle("Potongan belum pas")
-                    .setMessage(r.errors.take(8).joinToString("\n") { "- $it" })
-                    .setPositiveButton("Perbaiki", null)
-                    .show()
-                return
-            }
-        }
-
-        // Jangan diam-diam membuang hasil edit, atau membuat subtitle bolong.
-        val warnings = ArrayList<String>()
-        if (planFile.isFile) warnings += "Rencana dan hasil edit subtitle yang tersimpan akan diganti."
-        val missing = cuts.indices.filterNot { done(old, cuts[it]) }
-        if (missing.isNotEmpty() && missing.size < cuts.size) {
-            warnings += "Klip ${missing.joinToString { "${it + 1}" }} belum ditranskrip, jadi subtitlenya tidak lengkap."
-        }
-        if (!confirmed && warnings.isNotEmpty()) {
-            AlertDialog.Builder(this)
-                .setMessage(warnings.joinToString("\n\n"))
-                .setPositiveButton("Lanjutkan") { _, _ -> createPlan(cutNow, confirmed = true) }
-                .setNegativeButton("Batal", null)
-                .show()
-            return
-        }
-
-        val session = old ?: SavedSession(
-            videoDurationMs = videoMs,
-            glossary = emptyList(),
-            transcript = Transcript(LANGUAGES[languageSpinner.selectedItemPosition].second, "manual", emptyList()),
-            videoUri = videoUri.toString(),
-        )
-        val saved = PlannerInputStore.saveInput(inputFile, session) &&
-            PlannerInputStore.writeAtomic(planFile, PlanJson.encode(plan))
-        if (!saved) return toast("Gagal menyimpan. Cek ruang penyimpanan.")
-        ExportState.text = ""
-
-        // Teks wajib dari kampanye sebelumnya tidak boleh ikut tertempel tanpa sengaja.
-        val prefs = ProjectFiles.prefs(this)
-        if (prefs.getBoolean(PlannerActivity.KEY_TEXT_FROM_CAMPAIGN, false)) {
-            HeaderText.save(this, "")
-            prefs.edit().putBoolean(PlannerActivity.KEY_TEXT_FROM_CAMPAIGN, false).apply()
-        }
-        startActivity(Intent(this, PlannerActivity::class.java).putExtra(PlannerActivity.EXTRA_CUT_NOW, cutNow))
-    }
-
-    private fun duration(uri: Uri): Long {
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(this, uri)
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-        } catch (_: Exception) {
-            0L
-        } finally {
-            retriever.release()
+    private fun openWithPlan(target: Class<*>) {
+        saveInputs()
+        RenderPlan.ensure(this, videoMs, LANGUAGES[languageSpinner.selectedItemPosition].second) {
+            startActivity(Intent(this, target))
         }
     }
 
