@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
 import android.os.IBinder
@@ -15,7 +16,10 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.MediaStore
+import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
+import androidx.media3.effect.Crop
+import androidx.media3.effect.Presentation
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
@@ -28,6 +32,7 @@ import androidx.media3.transformer.Transformer
 import dev.cukurmantep.plan.CaptionText
 import dev.cukurmantep.plan.Clip
 import dev.cukurmantep.plan.DecodeResult
+import dev.cukurmantep.plan.Framing
 import dev.cukurmantep.plan.HeaderLayout
 import dev.cukurmantep.plan.PlanJson
 import dev.cukurmantep.plan.PlanValidator
@@ -188,13 +193,44 @@ class ExportService : Service() {
                 overlays += SubtitleOverlay(this, clip, style.copy(position = position))
             }
             if (header.isNotEmpty()) overlays += HeaderOverlay(this, header)
-            if (!raw && overlays.isNotEmpty()) {
-                edited.setEffects(Effects(emptyList(), listOf(OverlayEffect(overlays))))
+            if (!raw) {
+                // Bingkai dulu, baru tempelan, supaya letak tempelan dihitung dari video hasil.
+                val effects = ArrayList<Effect>(frameEffects())
+                if (overlays.isNotEmpty()) effects += OverlayEffect(overlays)
+                if (effects.isNotEmpty()) edited.setEffects(Effects(emptyList(), effects))
             }
             t.start(edited.build(), temp.absolutePath)
         } catch (e: Exception) {
             transformer = null
             finish("Gagal pada klip ${clip.id}: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    private fun frameEffects(): List<Effect> {
+        val mode = FrameSettings.mode(this)
+        if (mode == Framing.ORIGINAL) return emptyList()
+        val fit = Presentation.createForWidthAndHeight(Framing.WIDTH, Framing.HEIGHT, Presentation.LAYOUT_SCALE_TO_FIT)
+        if (mode == Framing.FIT) return listOf(fit)
+        val ratio = videoRatio()
+        if (ratio <= 0f) return listOf(fit)
+        val area = Framing.cropArea(ratio, FrameSettings.position(this) / 100f)
+        return listOf(Crop(area.left, area.right, area.bottom, area.top), fit)
+    }
+
+    /** Lebar/tinggi video sumber setelah rotasi; 0 bila tidak terbaca. */
+    private fun videoRatio(): Float {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(this, source)
+            fun read(key: Int) = retriever.extractMetadata(key)?.toIntOrNull() ?: 0
+            val w = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+            val h = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+            val turned = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 != 0
+            if (w <= 0 || h <= 0) 0f else if (turned) h.toFloat() / w else w.toFloat() / h
+        } catch (_: Exception) {
+            0f
+        } finally {
+            retriever.release()
         }
     }
 

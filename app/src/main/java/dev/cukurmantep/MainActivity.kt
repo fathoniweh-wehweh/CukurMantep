@@ -75,6 +75,7 @@ class MainActivity : Activity() {
     private lateinit var preview: TextView
     private lateinit var agreeButton: Button
     private lateinit var editorButton: Button
+    private lateinit var layoutButton: Button
     private lateinit var subtitleCard: LinearLayout
     private lateinit var languageSpinner: Spinner
     private lateinit var glossaryInput: EditText
@@ -181,8 +182,9 @@ class MainActivity : Activity() {
         manualBox = column(partInput, quick)
 
         preview = TextView(this)
-        agreeButton = button("Setuju, buka editor") { approve() }
-        editorButton = button("Buka editor lagi") { openCutter() }
+        agreeButton = button("Setuju, atur tata letak") { approve() }
+        layoutButton = button("Ubah tata letak") { openLayout() }
+        editorButton = button("Buka layar potong") { openCutter() }
         answerInput.addTextChangedListener(afterChange { showPreview() })
         partInput.addTextChangedListener(afterChange { showPreview() })
         modeGroup.check(if (prefs.getBoolean(KEY_MANUAL, false)) manualOption.id else aiOption.id)
@@ -234,7 +236,7 @@ class MainActivity : Activity() {
             addView(Ui.card(this@MainActivity, "2. Link video", linkInput))
             addView(Ui.card(
                 this@MainActivity, "3. Perintah potong",
-                modeGroup, aiBox, manualBox, preview, agreeButton, editorButton,
+                modeGroup, aiBox, manualBox, preview, agreeButton, layoutButton, editorButton,
             ))
             addView(subtitleCard)
             addView(newButton)
@@ -380,7 +382,7 @@ class MainActivity : Activity() {
         prefs().edit().remove("cut_min_sec").remove("cut_max_sec").apply()
         saveInputs()
         archiveFiles()
-        openCutter()
+        openLayout()
     }
 
     private fun confirmNewProject() {
@@ -402,6 +404,7 @@ class MainActivity : Activity() {
                 prefs().edit().remove(KEY_VIDEO).apply()
                 HeaderText.save(this, "")
                 Ornaments.clear(this)
+                FrameSettings.clear(this)
                 prefs().edit().remove(ProjectFiles.KEY_AS_REQUIREMENT).remove(ProjectFiles.KEY_AS_ASSET)
                     .remove(ProjectFiles.KEY_ASSETS).remove(CutActivity.KEY_CHECKED).apply()
                 saveInputs()
@@ -428,9 +431,10 @@ class MainActivity : Activity() {
         pickButton.text = if (videoUri == null) "Pilih video" else "Ganti video"
         for (v in listOf(
             nameInput, requirementInput, fileButton, clearFilesButton, pickButton, linkInput, momentButton,
-            answerInput, partInput, agreeButton, editorButton, glossaryInput, languageSpinner, newButton, attachButton,
+            answerInput, partInput, agreeButton, layoutButton, editorButton, glossaryInput, languageSpinner, newButton, attachButton,
         )) v.isEnabled = !running
         editorButton.visibility = if (approved) View.VISIBLE else View.GONE
+        layoutButton.visibility = editorButton.visibility
         subtitleCard.visibility = if (running || approved) View.VISIBLE else View.GONE
         val ready = !running && TranscribeState.ready
         attachButton.visibility = if (ready) View.VISIBLE else View.GONE
@@ -446,7 +450,7 @@ class MainActivity : Activity() {
         Ui.style(agreeButton, main = !running && !approved)
         Ui.style(editorButton, main = !running && approved && !ready)
         Ui.style(attachButton, main = ready)
-        Ui.showStep(stepView, if (approved) 3 else if (videoUri != null) 2 else 1)
+        Ui.showStep(stepView, if (running || ready) 4 else if (approved) 3 else 1)
         val t = TranscribeState.text
         if (t != shownText) {
             shownText = t
@@ -567,6 +571,11 @@ class MainActivity : Activity() {
             if (data.getBooleanExtra(CutActivity.EXTRA_CUT_NOW, false)) createManualPlan(cutNow = true)
             return
         }
+        // Setelah tata letak disimpan, lanjut ke layar potong.
+        if (requestCode == REQUEST_LAYOUT) {
+            if (resultCode == RESULT_OK) openCutter()
+            return
+        }
         if (requestCode == REQUEST_FILES && resultCode == RESULT_OK) {
             data?.let { addRequirementFiles(it) }
             return
@@ -591,6 +600,18 @@ class MainActivity : Activity() {
         showVideo(uri)
         showPreview()
         render()
+    }
+
+    private fun openLayout() {
+        val uri = videoUri ?: return
+        if (ExportState.running) return toast("Tunggu pemotongan video selesai dulu.")
+        val intent = Intent(this, LayoutActivity::class.java).apply {
+            setData(uri)
+            putExtra(CutActivity.EXTRA_RANGES, rangesText)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, REQUEST_LAYOUT)
     }
 
     private fun openCutter() {
@@ -766,6 +787,7 @@ class MainActivity : Activity() {
         private const val REQUEST_PICK = 1002
         private const val REQUEST_CUT = 1004
         private const val REQUEST_FILES = 1005
+        private const val REQUEST_LAYOUT = 1006
         private const val REQUEST_NOTIF = 1003
         private const val PREFS = "cukurmantep"
         private const val KEY_GLOSSARY = "glossary"

@@ -30,18 +30,14 @@ Model suara Whisper (sekitar 60 MB) diunduh terpisah saat pertama dipakai.
 
 | # | Layar | Isi | Berat di HP |
 |---|---|---|---|
-| 1 | **Proyek** | Nama proyek, video mentah, link video, file syarat (PDF/gambar/teks/halaman web), aset (logo dll) | ringan |
-| 2 | **Minta rencana** | Perintah + link + file syarat dibagikan ke AI yang bisa menonton video. Jawabannya berisi **momen dan ringkasan syarat** | ringan (AI di server) |
-| 3 | **Potong** | Momen tampil sebagai blok di garis waktu. Putar 1x-5x, geser atau ketik waktu, tambah/hapus | sedang |
-| 4 | **Subtitle** | Hanya untuk momen yang disetujui | **berat** bila di HP |
-| 5 | **Cek teks** | Perbaiki subtitle | ringan |
-| 6 | **Tata letak** (bila diminta) | Satu gambar diam: rasio, logo, teks, posisi subtitle | ringan |
-| 7 | **Cek kelengkapan** | Daftar centang syarat | ringan |
-| 8 | **Render** | Klip jadi + caption.txt | berat |
+| 1 | **Proyek** | Nama, video, link, file syarat, momen dari AI atau potong rata | ringan |
+| 2 | **Tata letak** | Bingkai, logo, teks wajib, posisi subtitle (pratinjau saja) | ringan |
+| 3 | **Potong** | Geser atau ketik waktu, tambah/hapus klip | sedang |
+| 4 | **Transkrip** | Hanya klip terpilih, periksa teks, lalu render | **berat** |
 
 Catatan:
 
-- Bila syarat **melarang editing dengan AI**, peringatan harus muncul di langkah 1, sebelum AI dipakai.
+- Bila syarat **melarang editing dengan AI**, peringatan harus muncul di layar Proyek, sebelum AI dipakai.
 - Kecepatan 1x-5x hanya untuk **memeriksa**. Video hasil tetap kecepatan normal.
 - Momen yang sudah disetujui di langkah 3 **tidak boleh diubah diam-diam** oleh AI di langkah berikutnya.
 - File di HP harus versi yang sama dengan link. Cocokkan durasinya.
@@ -123,51 +119,7 @@ Download/CukurMantep/<nama proyek>/
 
 ## Status
 
-### Sudah ada di kode (perlu diuji di HP)
-
-- [x] Pilih video tanpa langsung transkripsi
-- [x] Tombol "Minta momen ke AI" (versi awal, hanya momen)
-- [x] Layar potong: putar 1x-5x, blok "Clip 1, Clip 2", geser tepi atau ketik waktu
-- [x] Transkripsi whisper.cpp hanya pada rentang terpilih
-- [x] Rencana klip lewat salin-tempel, dengan validasi dan pesan koreksi
-- [x] Pembacaan syarat kampanye: teks wajib, caption, hashtag, tag, durasi, larangan AI, daftar tugas
-- [x] Editor dan gaya subtitle, pilihan terjemahan ke Indonesia
-- [x] Teks wajib, teks konteks, caption.txt
-- [x] Render klip
-- [x] Jalur manual tanpa AI sampai render, subtitle dari Whisper bila sudah ditranskrip
-
-### Berikutnya: M7a, merapikan alur "potong dulu"
-
-- [ ] Permintaan AI pertama mengembalikan momen **dan** syarat (pakai ulang skema `campaign` yang sudah ada)
-- [ ] Simpan syarat per proyek; durasi min/maks mengisi layar potong
-- [ ] Peringatan larangan AI sebelum AI dipakai
-- [ ] AI kedua hanya merapikan teks; rentang dari layar potong dikunci
-- [ ] Nama proyek, folder per proyek, file syarat ikut dibagikan
-- [x] Ambil audio hanya pada rentang terpilih (perlu diuji di HP)
-- [ ] Simpan transkrip per klip supaya bisa dilanjutkan
-
-### M7b: format minimum siap upload
-
-- [ ] 9:16: latar blur atau potong tengah
-- [ ] Impor logo PNG, atur posisi
-- [ ] Posisi subtitle di pratinjau satu gambar
-- [ ] Daftar centang kelengkapan
-
-### M8: subtitle tanpa membebani HP
-
-- [ ] Ekspor audio per klip, impor SRT/VTT
-- [ ] Model tiny dan mode hemat panas
-- [ ] Ukur ukuran APK, memori, waktu, dan panas di HP 4 GB
-
-### M9: tata letak lanjutan
-
-- [ ] Dua pembicara atas-bawah
-- [ ] Gambar/video penutup
-- [ ] Templat tata letak per kampanye
-
-### Nanti
-
-Kampanye musik, video musik, dan film.
+Lihat [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Build
 

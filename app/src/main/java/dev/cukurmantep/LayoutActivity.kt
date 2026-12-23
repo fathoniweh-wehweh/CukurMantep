@@ -1,0 +1,461 @@
+package dev.cukurmantep
+
+import android.app.Activity
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Bundle
+import android.text.Editable
+import android.text.Html
+import android.text.InputFilter
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.exoplayer.ExoPlayer
+import dev.cukurmantep.plan.AssetKind
+import dev.cukurmantep.plan.AssetLayout
+import dev.cukurmantep.plan.CutList
+import dev.cukurmantep.plan.DocText
+import dev.cukurmantep.plan.Framing
+import dev.cukurmantep.plan.HeaderLayout
+import dev.cukurmantep.plan.PlanValidator
+import java.io.Reader
+import java.util.zip.ZipInputStream
+
+/** Layar tata letak: bingkai, logo, teks, posisi subtitle. Hanya pratinjau, tidak merender. */
+class LayoutActivity : Activity() {
+
+    private lateinit var player: ExoPlayer
+    private lateinit var preview: VideoPreview
+    private lateinit var assetList: LinearLayout
+    private lateinit var headerInput: EditText
+    private lateinit var body: LinearLayout
+    private lateinit var videoPane: LinearLayout
+    private lateinit var sidePane: LinearLayout
+    private var opened: String? = null
+    private var clipTitle = ""
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        title = "Tata letak video"
+        val uri = intent.data ?: return finish()
+        clipTitle = CutList.parse(intent.getStringExtra(CutActivity.EXTRA_RANGES).orEmpty())
+            ?.firstOrNull()?.title.orEmpty().take(PlanValidator.MAX_CONTEXT_CHARS)
+
+        preview = VideoPreview(this)
+        player = ExoPlayer.Builder(this).build()
+        player.setVideoTextureView(preview.texture)
+        player.addListener(object : Player.Listener {
+            override fun onVideoSizeChanged(size: VideoSize) {
+                if (size.width == 0 || size.height == 0) return
+                preview.videoRatio = size.width * size.pixelWidthHeightRatio / size.height
+                redraw()
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                toast("Video tidak bisa diputar: ${error.errorCodeName}")
+            }
+        })
+        player.setMediaItem(MediaItem.fromUri(uri))
+        player.prepare()
+
+        // Untuk memeriksa bingkai di beberapa bagian video.
+        val transport = row(
+            button("-30 dtk") { player.seekTo(maxOf(0L, player.currentPosition - 30_000)) },
+            button("Putar / jeda") { if (player.playWhenReady) player.pause() else player.play() },
+            button("+30 dtk") { player.seekTo(player.currentPosition + 30_000) },
+        )
+
+        val position = SeekBar(this).apply {
+            max = 100
+            progress = FrameSettings.position(this@LayoutActivity)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    FrameSettings.save(this@LayoutActivity, FrameSettings.mode(this@LayoutActivity), value)
+                    preview.reload()
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+            })
+        }
+        val positionBox = column(label("Geser area potong (kiri - kanan)"), position)
+
+        val modes = ArrayList<Button>()
+        fun showMode() {
+            val mode = FrameSettings.mode(this)
+            modes.forEachIndexed { i, b -> Ui.style(b, main = i == mode); b.textSize = 13f }
+            positionBox.visibility = if (mode == Framing.CROP) View.VISIBLE else View.GONE
+        }
+        Framing.NAMES.forEachIndexed { i, name ->
+            modes.add(button(name) {
+                FrameSettings.save(this, i, FrameSettings.position(this))
+                showMode()
+                preview.reload()
+            })
+        }
+        showMode()
+
+        val places = ArrayList<Button>()
+        fun showPlace() {
+            val chosen = SubtitleStyle.load(this).position
+            places.forEachIndexed { i, b -> Ui.style(b, main = i == chosen); b.textSize = 13f }
+        }
+        SubtitleStyle.POSITIONS.forEachIndexed { i, name ->
+            places.add(button(name) {
+                SubtitleStyle.load(this).copy(position = i).save(this)
+                showPlace()
+                redraw()
+            })
+        }
+        showPlace()
+
+        val settings = column(
+            heading("Bingkai"), row(*modes.toTypedArray()), positionBox,
+            heading("Posisi subtitle"), row(*places.toTypedArray()),
+            buildAssetPanel(),
+        )
+
+        val done = button("Simpan tata letak") {
+            setResult(RESULT_OK)
+            finish()
+        }
+        Ui.style(done, main = true)
+
+        videoPane = column(preview, transport)
+        sidePane = column(ScrollView(this).apply { addView(settings) }, done)
+        sidePane.getChildAt(0).layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        body = LinearLayout(this).apply {
+            fitsSystemWindows = true
+            val pad = Ui.dp(this@LayoutActivity, 10)
+            setPadding(pad, pad, pad, pad)
+            addView(videoPane)
+            addView(sidePane)
+        }
+        arrange(resources.configuration)
+        setContentView(body)
+        showAssets()
+    }
+
+    private fun arrange(config: Configuration) {
+        val wide = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+        body.orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        if (wide) {
+            videoPane.layoutParams = LinearLayout.LayoutParams(0, -1, 1.2f)
+            sidePane.layoutParams = LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = Ui.dp(this@LayoutActivity, 10) }
+        } else {
+            videoPane.layoutParams = LinearLayout.LayoutParams(-1, 0, 1.2f)
+            sidePane.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        }
+        preview.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!::body.isInitialized) return
+        arrange(newConfig)
+        body.post { showAssets() }
+    }
+
+    private fun redraw() = preview.show(clipTitle, "Contoh subtitle")
+
+    private fun buildAssetPanel(): LinearLayout {
+        val prefs = ProjectFiles.prefs(this)
+        headerInput = EditText(this).apply {
+            hint = "Teks wajib di atas video (boleh kosong)"
+            filters = arrayOf(InputFilter.LengthFilter(HeaderLayout.MAX_PERSISTENT_CHARS))
+            setText(HeaderText.load(this@LayoutActivity))
+            addTextChangedListener(object : TextWatcher {
+                override fun afterTextChanged(s: Editable?) {
+                    HeaderText.save(this@LayoutActivity, s.toString())
+                    // Diisi sendiri, jadi tidak boleh terhapus sebagai teks kampanye lama.
+                    prefs.edit().putBoolean(PlannerActivity.KEY_TEXT_FROM_CAMPAIGN, false).apply()
+                    redraw()
+                }
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            })
+        }
+        assetList = column()
+        return column(
+            heading("Teks wajib di video"),
+            headerInput,
+            assetList,
+        )
+    }
+
+    private fun pick(request: Int) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, request)
+    }
+
+    @Deprecated("Dipakai agar tetap ringan tanpa AndroidX")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data == null) return
+        val many = data.clipData
+        val picked = if (many != null) (0 until many.itemCount).map { many.getItemAt(it).uri }
+        else listOfNotNull(data.data)
+        for (uri in picked) {
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            ProjectFiles.move(this, uri, false)
+        }
+        val all = (ProjectFiles.uris(this, ProjectFiles.KEY_ASSETS) + picked).distinct()
+        ProjectFiles.prefs(this).edit().putString(ProjectFiles.KEY_ASSETS, all.joinToString("\n")).apply()
+        showAssets()
+        saveFiles()
+    }
+
+    private fun saveFiles() = ProjectFiles.sync(this) { n ->
+        runOnUiThread { toast("$n bahan gagal disimpan ke folder proyek.") }
+    }
+
+    private fun nameOf(uri: Uri) = ProjectFiles.displayName(this, uri) ?: "(file tidak bisa dibuka)"
+
+    private fun kindOf(uri: Uri) =
+        AssetKind.kind(nameOf(uri), runCatching { contentResolver.getType(uri) }.getOrNull())
+
+    private class Item(val id: String, val uri: Uri?, val name: String, val kind: AssetKind.Kind)
+
+    /** Galeri aset: ketuk satu kotak, pengaturannya muncul di bawah barisnya. */
+    private fun showAssets() {
+        // Lebar baru diketahui setelah panel tampil.
+        if (assetList.width == 0) {
+            assetList.post { if (assetList.width > 0) showAssets() }
+            return
+        }
+        assetList.removeAllViews()
+        val items = ArrayList<Item>()
+        if (Ornaments.list(this).any { it.uri == Ornaments.LEGACY }) {
+            items.add(Item(Ornaments.LEGACY, null, "Logo lama", AssetKind.Kind.IMAGE))
+        }
+        for (uri in ProjectFiles.files(this, requirement = false)) {
+            items.add(Item(uri.toString(), uri, nameOf(uri), kindOf(uri)))
+        }
+        val used = Ornaments.list(this).map { it.uri }.toSet()
+        val columns = (assetList.width / Ui.dp(this, 112)).coerceIn(2, 5)
+
+        // Kotak pertama selalu tombol tambah.
+        val tiles = ArrayList<Pair<Item?, View>>()
+        tiles.add(null to AssetViews.tile(this, "Tambah aset", "+", null, null, null, false) { pick(REQUEST_ASSET) })
+        for (item in items.sortedBy { it.kind }) {
+            val bitmap = if (item.uri == null) Ornaments.load(this).firstOrNull()?.bitmap else null
+            val badge = if (item.id in used) "Dipakai" else null
+            tiles.add(item to AssetViews.tile(
+                this, item.name, mark(item.kind), item.uri, bitmap, badge, item.id == opened,
+            ) {
+                opened = if (opened == item.id) null else item.id
+                showAssets()
+            })
+        }
+        val gap = Ui.dp(this, 3)
+        for (line in tiles.chunked(columns)) {
+            val row = LinearLayout(this)
+            for (i in 0 until columns) {
+                val view = line.getOrNull(i)?.second ?: View(this)
+                row.addView(view, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(gap, gap, gap, gap) })
+            }
+            assetList.addView(row)
+            line.mapNotNull { it.first }.firstOrNull { it.id == opened }?.let { addDetail(it) }
+        }
+        if (items.isEmpty()) assetList.addView(label("Tambahkan logo, ornamen, musik, atau teks dari pemilik kampanye."))
+    }
+
+    private fun mark(kind: AssetKind.Kind) = when (kind) {
+        AssetKind.Kind.IMAGE -> "IMG"
+        AssetKind.Kind.AUDIO -> "\u266B"
+        AssetKind.Kind.VIDEO -> "\u25B6"
+        AssetKind.Kind.TEXT -> "Aa"
+        AssetKind.Kind.FONT -> "Ff"
+        AssetKind.Kind.DOCUMENT -> "DOC"
+        AssetKind.Kind.OTHER -> "?"
+    }
+
+    private fun addDetail(item: Item) {
+        val panel = Ui.panel(this)
+        val entry = Ornaments.list(this).firstOrNull { it.uri == item.id }
+        panel.addView(label(item.name))
+        if (entry != null) {
+            panel.addView(label("Posisi"))
+            for (line in AssetLayout.CORNERS.indices.chunked(3)) {
+                panel.addView(row(*line.map { i ->
+                    chip(AssetLayout.CORNERS[i], i == entry.corner) { change(item.id, i, entry.size) }
+                }.toTypedArray()))
+            }
+            // Bingkai penuh tidak memakai ukuran.
+            if (AssetLayout.CORNERS[entry.corner] != "Bingkai penuh") {
+                panel.addView(label("Ukuran"))
+                panel.addView(row(*AssetLayout.SIZES.indices.map { i ->
+                    chip(AssetLayout.SIZES[i].first, i == entry.size) { change(item.id, entry.corner, i) }
+                }.toTypedArray()))
+            }
+        }
+        val actions = ArrayList<View>()
+        val uri = item.uri
+        if (entry != null) {
+            actions.add(button("Lepas") {
+                Ornaments.remove(this, item.id)
+                redrawImages()
+                showAssets()
+            })
+        } else if (uri != null && item.kind == AssetKind.Kind.IMAGE) {
+            actions.add(chip("Pasang ke video", true) { place(uri) })
+        }
+        if (uri != null) {
+            if (item.kind == AssetKind.Kind.TEXT) actions.add(button("Jadi teks wajib") { useAsHeader(uri) })
+            actions.add(button("Buka") { open(uri) })
+            actions.add(button("Pindahkan") {
+                Ornaments.remove(this, item.id)
+                redrawImages()
+                ProjectFiles.move(this, uri, true)
+                opened = null
+                showAssets()
+                toast("Dipindahkan ke Persyaratan.")
+            })
+        }
+        panel.addView(row(*actions.toTypedArray()))
+        if (item.kind == AssetKind.Kind.AUDIO || item.kind == AssetKind.Kind.VIDEO || item.kind == AssetKind.Kind.FONT) {
+            panel.addView(label("Disimpan di proyek, belum ikut dirender."))
+        }
+        assetList.addView(panel, LinearLayout.LayoutParams(-1, -2))
+    }
+
+    private fun chip(text: String, on: Boolean, action: () -> Unit) = button(text, action).also {
+        Ui.style(it, main = on)
+        it.textSize = 13f
+    }
+
+    private fun change(id: String, corner: Int, size: Int) {
+        Ornaments.update(this, id, corner, size)
+        redrawImages()
+        showAssets()
+    }
+
+    private fun place(uri: Uri) {
+        if (Ornaments.list(this).size >= Ornaments.MAX) return toast("Maksimal ${Ornaments.MAX} gambar di video.")
+        if (!Ornaments.add(this, uri)) return toast("File itu bukan gambar yang bisa dibaca.")
+        redrawImages()
+        showAssets()
+    }
+
+    private fun redrawImages() {
+        preview.reload()
+        redraw()
+    }
+
+    private fun useAsHeader(uri: Uri) {
+        val text = readText(uri)?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }?.joinToString(" ")
+        if (text.isNullOrEmpty()) return toast("Teks tidak terbaca.")
+        headerInput.setText(text.take(HeaderLayout.MAX_PERSISTENT_CHARS))
+        if (text.length > HeaderLayout.MAX_PERSISTENT_CHARS) {
+            toast("Teks dipotong menjadi ${HeaderLayout.MAX_PERSISTENT_CHARS} huruf. Periksa lagi.")
+        }
+    }
+
+    private fun open(uri: Uri) {
+        val view = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, contentResolver.getType(uri))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { startActivity(view) }.onFailure { toast("Tidak ada aplikasi untuk membuka file ini.") }
+    }
+
+    /** Teks dari file .txt, .html, atau .docx; null bila jenisnya tidak didukung. */
+    private fun readText(uri: Uri): String? = runCatching {
+        val name = nameOf(uri).lowercase()
+        val kind = kindOf(uri)
+        contentResolver.openInputStream(uri)!!.use { input ->
+            when {
+                name.endsWith(".docx") -> {
+                    val zip = ZipInputStream(input)
+                    generateSequence { zip.nextEntry }.firstOrNull { it.name == "word/document.xml" }
+                        ?.let { DocText.fromXml(zip.reader().readLimited()) }
+                }
+                name.endsWith(".html") || name.endsWith(".htm") ->
+                    Html.fromHtml(input.reader().readLimited(), Html.FROM_HTML_MODE_LEGACY).toString()
+                kind == AssetKind.Kind.TEXT -> input.reader().readLimited()
+                else -> null
+            }
+        }
+    }.getOrNull()
+
+    private fun Reader.readLimited(): String {
+        val buffer = CharArray(MAX_CHARS)
+        var total = 0
+        while (total < buffer.size) {
+            val n = read(buffer, total, buffer.size - total)
+            if (n < 0) break
+            total += n
+        }
+        return String(buffer, 0, total)
+    }
+
+    private fun heading(value: String) = TextView(this).apply {
+        text = value
+        textSize = 16f
+        typeface = Typeface.DEFAULT_BOLD
+        setPadding(0, Ui.dp(this@LayoutActivity, 10), 0, 0)
+    }
+
+    private fun column(vararg views: View) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        for (v in views) addView(v)
+    }
+
+    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+
+    private fun button(label: String, action: () -> Unit) = Button(this).apply {
+        text = label
+        setOnClickListener { action() }
+        Ui.style(this, main = false)
+        textSize = 14f
+        minWidth = 0
+        minimumWidth = 0
+    }
+
+    private fun label(value: String) = TextView(this).apply { text = value }
+
+    private fun row(vararg views: View) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, Ui.dp(this@LayoutActivity, 6), 0, 0)
+        for (v in views) {
+            val weight = if (v is TextView && v !is Button && v !is EditText) 0f else 1f
+            addView(v, LinearLayout.LayoutParams(if (weight > 0) 0 else -2, -2, weight))
+        }
+    }
+
+    override fun onPause() {
+        if (::player.isInitialized) {
+            player.pause()
+            saveFiles()
+        }
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        if (::player.isInitialized) player.release()
+        super.onDestroy()
+    }
+
+    private companion object {
+        const val REQUEST_ASSET = 2002
+        const val MAX_CHARS = 60_000
+    }
+}

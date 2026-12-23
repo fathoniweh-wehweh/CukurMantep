@@ -45,7 +45,7 @@ object Ui {
         button.setPadding(dp(context, 12), dp(context, 8), dp(context, 12), dp(context, 8))
     }
 
-    private val STEPS = listOf("1 Proyek", "2 Perintah", "3 Editor", "4 Potong")
+    private val STEPS = listOf("1 Proyek", "2 Tata letak", "3 Potong", "4 Transkrip")
 
     /** Penanda langkah di atas layar. Isi lewat [showStep]. */
     fun steps(context: Context, current: Int): TextView = TextView(context).apply {

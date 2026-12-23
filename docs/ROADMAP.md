@@ -1,62 +1,44 @@
-# Roadmap CukurMantep: video panjang (di atas 10 menit)
+# Roadmap CukurMantep
 
-Target: Android 11, RAM 4 GB. Ukuran aplikasi di bawah 100 MB (batas 200 MB).
+Satu fokus: **video panjang dan podcast** di Android 11, RAM 4 GB.
+Ukuran aplikasi di bawah 100 MB (batas 200 MB).
 
-## Alur kerja
+## Aturan
 
-```
-1. Proyek          video asli + link, aset, syarat
-2. Tata letak      diatur di video asli, hanya pratinjau (belum render)
-3. Potong          tandai klip, simpan potongan sementara ke potongan/
-4. Transkrip       satu potongan demi satu, lalu periksa teks
-5. Render          sekali: potongan + tata letak + subtitle -> hasil/
-```
+- Offline dan semi-otomatis. Semua tahap harus bisa selesai tanpa AI.
+- Satu pekerjaan berat dalam satu waktu. Klip diproses satu per satu.
+- Video panjang tidak pernah di-render utuh.
 
-Aturan supaya ringan:
+Tanda: [x] kode ada dan terbukti di HP, [~] kode ada tapi belum diuji, [ ] belum dibuat.
 
-- Video panjang tidak pernah di-render utuh. Tata letak disimpan sebagai pengaturan.
-- Hanya satu pekerjaan berat dalam satu waktu.
-- Render akhir mengambil dari video asli, supaya kualitas tidak turun dua kali.
+## 1. Tampilan awal (proyek dan aset)
 
-## Tahapan
+- [~] Nama proyek, video, link, file syarat
+- [~] Folder per proyek
 
-Tanda: [x] kode sudah ada, [ ] belum. Kode yang baru ditulis tetap perlu dibuktikan di HP.
+## 2. Tata letak video
 
-### Tahap 0: buktikan yang sekarang
+- [~] Layar tersendiri sebelum memotong
+- [~] Bingkai: asli, 9:16 potong (bisa digeser), 9:16 utuh
+- [~] Logo/ornamen (maks 4), teks wajib, posisi subtitle
+- [ ] Latar blur untuk 9:16 utuh
 
-- [ ] Build update terbaru lolos di GitHub Actions
-- [ ] Podcast di atas 20 menit, 2 klip: waktu subtitle pas
-- [ ] Catat lama proses, memori, dan panas HP
+## 3. Potong dan seleksi
 
-### Tahap 1: tata letak
+- [~] Garis waktu, putar 1x-5x, geser atau ketik waktu
+- [~] Pratinjau sama dengan bingkai tahap 2
+- [ ] Potongan dibuat di tahap ini, sebelum transkrip
 
-- [x] Logo/ornamen (maks 4) dan teks wajib dengan pratinjau
-- [ ] Rasio 9:16: latar blur atau potong tengah, bisa digeser
-- [ ] Posisi subtitle terlihat di pratinjau tata letak
-- [ ] Tata letak jadi layar/tab tersendiri sebelum memotong
-- [ ] Musik latar dengan pengatur volume (bila diminta kampanye)
+## 4. Transkrip, lalu hasil
 
-### Tahap 2: potong dulu
+- [~] Whisper di HP, hanya pada rentang klip
+- [~] Periksa teks, lalu render klip satu per satu
+- [ ] Simpan teks tiap klip supaya bisa dilanjutkan
+- [ ] Jeda bila HP terlalu panas
 
-- [x] Tandai klip di garis waktu
-- [x] Potongan mentah ke potongan/ (sekarang baru dibuat saat render akhir)
-- [ ] Pindahkan pembuatan potongan ke tahap ini, sebelum transkrip
+## Syarat selesai
 
-### Tahap 3: transkrip per potongan
+- [ ] Satu proyek dari awal sampai `hasil/` tanpa crash
+- [ ] Ukuran APK, lama proses, memori, dan panas sudah diukur di HP
 
-- [x] Hanya suara di rentang klip yang diproses
-- [ ] Transkrip dari file di potongan/, satu per satu
-- [ ] Simpan teks tiap potongan, bisa dilanjutkan bila terhenti
-- [ ] Jeda otomatis bila HP terlalu panas
-
-### Tahap 4: render
-
-- [x] Render klip satu per satu
-- [ ] Lewati klip yang sudah jadi bila render diulang
-- [ ] Cek kelengkapan syarat sebelum render
-
-### Tahap 5: selesai untuk video panjang
-
-- [ ] Satu proyek penuh dari awal sampai hasil/ tanpa crash
-- [ ] Ukuran APK diukur
-- [ ] Baru lanjut ke jenis kliping lain
+Setelah itu baru jenis kliping lain.
