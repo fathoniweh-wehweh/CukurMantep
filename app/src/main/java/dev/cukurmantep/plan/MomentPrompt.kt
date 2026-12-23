@@ -8,7 +8,12 @@ object MomentPrompt {
     /**
      * [requirements] link atau teks syarat yang diketik pengguna; [fileNames] file yang dilampirkan.
      */
-    fun build(videoUrl: String, requirements: String = "", fileNames: List<String> = emptyList()): String {
+    fun build(
+        videoUrl: String,
+        requirements: String = "",
+        fileNames: List<String> = emptyList(),
+        partSeconds: Int = 0,
+    ): String {
         val sb = StringBuilder()
         sb.append("Tonton video ini: ").append(videoUrl.trim()).append("\n")
         sb.append("Pilih momen untuk dijadikan klip pendek SESUAI SYARAT KAMPANYE.\n\n")
@@ -18,7 +23,12 @@ object MomentPrompt {
             sb.append("File syarat (dilampirkan di chat ini): ").append(fileNames.joinToString(", ")).append("\n")
         }
         if (requirements.isBlank() && fileNames.isEmpty()) {
-            sb.append("Tidak ada syarat khusus. Buat klip 30-90 detik.\n")
+            sb.append("Tidak ada syarat khusus.")
+            sb.append(if (partSeconds > 0) "\n" else " Buat klip 30-90 detik.\n")
+        }
+        if (partSeconds > 0) {
+            sb.append("\nDurasi tiap klip: sekitar ").append(partSeconds)
+            sb.append(" detik. Bila syarat kampanye menentukan durasi lain, ikuti syarat.\n")
         }
         sb.append(
             """

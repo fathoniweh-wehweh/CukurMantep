@@ -12,7 +12,10 @@ sealed interface ValidationResult {
  */
 object PlanValidator {
     const val SUPPORTED_VERSION = 2
-    const val MAX_CLIPS = 20
+    /** Batas untuk jawaban AI (sama dengan skema). */
+    const val MAX_AI_CLIPS = 20
+    /** Batas keras; potong rata podcast panjang bisa puluhan bagian. */
+    const val MAX_CLIPS = 300
     const val MAX_SUBTITLE_CHARS = 84
     const val MAX_SUBTITLES_PER_CLIP = 500
     const val MAX_CONTEXT_CHARS = 80

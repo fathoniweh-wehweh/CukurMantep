@@ -268,7 +268,7 @@ class PlannerActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             val pad = Ui.dp(this@PlannerActivity, 12)
             setPadding(pad, pad, pad, pad)
-            stepView = Ui.steps(this@PlannerActivity, 2)
+            stepView = Ui.steps(this@PlannerActivity, 3)
             addView(stepView)
             addView(subtitleCard)
             // Klip manual tanpa transkrip: tidak ada yang bisa dikirim ke AI, jadi kartunya tidak ditampilkan.
@@ -307,6 +307,10 @@ class PlannerActivity : Activity() {
             hasPlan = true
             resetButton.visibility = View.VISIBLE
             showPlan(stored)
+            // Datang dari tombol "Potong video" di editor: langsung mulai, sekali saja.
+            if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_CUT_NOW, false) && !ExportState.running) {
+                toggleExport()
+            }
         }
     }
 
@@ -509,7 +513,7 @@ class PlannerActivity : Activity() {
         progress.isIndeterminate = percent < 0
         if (percent >= 0) progress.progress = percent
         highlightNextStep()
-        Ui.showStep(stepView, if (running || hasPlan) 4 else 2)
+        Ui.showStep(stepView, if (running || hasPlan) 4 else 3)
     }
 
     /** Hanya satu tombol berwarna penuh: langkah yang sebaiknya ditekan sekarang. */
@@ -692,6 +696,7 @@ class PlannerActivity : Activity() {
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
     companion object {
+        const val EXTRA_CUT_NOW = "cut_now"
         const val KEY_TEXT_FROM_CAMPAIGN = "text_from_campaign"
         private const val PREFS = "cukurmantep"
         private const val KEY_LENGTH = "clip_preset"

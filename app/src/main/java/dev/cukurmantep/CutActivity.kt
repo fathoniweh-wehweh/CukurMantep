@@ -140,9 +140,9 @@ class CutActivity : Activity() {
         )
 
         val prefs = getSharedPreferences("cukurmantep", MODE_PRIVATE)
-        minInput = number(prefs.getInt(KEY_MIN, 15))
+        minInput = number(prefs.getInt(KEY_MIN, 0))
         maxInput = number(prefs.getInt(KEY_MAX, 0))
-        val limits = row(label("Min dtk"), minInput, label("Maks dtk (0 = bebas)"), maxInput)
+        val limits = row(label("Min dtk (0 = bebas)"), minInput, label("Maks dtk (0 = bebas)"), maxInput)
 
         textInput = EditText(this).apply {
             hint = "Tempel momen dari AI atau ketik: Clip 1 02:10-03:05 | judul"
@@ -150,20 +150,22 @@ class CutActivity : Activity() {
             minLines = 3
         }
         val apply = button("Terapkan teks") { applyText() }
-        val done = button("Pakai potongan ini") { finishWithCuts() }
+        val done = button("Potong video") { finishWithCuts(cutNow = true) }
         Ui.style(done, main = true)
+        val later = button("Simpan dulu (tambah subtitle nanti)") { finishWithCuts(cutNow = false) }
 
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val pad = Ui.dp(this@CutActivity, 10)
             setPadding(pad, pad, pad, pad)
+            addView(Ui.steps(this@CutActivity, 3))
             addView(screen, LinearLayout.LayoutParams(-1, Ui.dp(this@CutActivity, 200)))
             addView(info)
             addView(overview, LinearLayout.LayoutParams(-1, Ui.dp(this@CutActivity, 40)))
             addView(detail, LinearLayout.LayoutParams(-1, Ui.dp(this@CutActivity, 56)).apply {
                 topMargin = Ui.dp(this@CutActivity, 8)
             })
-            for (v in listOf<View>(transport, speeds, edges, manage, limits, textInput, apply, done)) addView(v)
+            for (v in listOf<View>(transport, speeds, edges, manage, limits, textInput, apply, done, later)) addView(v)
         }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
@@ -177,13 +179,10 @@ class CutActivity : Activity() {
     }
 
     private fun moveEdge(start: Boolean, ms: Long) {
-        val c = cuts.getOrNull(selected) ?: return
-        val at = ms / 1000 * 1000 // teks hanya sampai detik
-        cuts[selected] = if (start) {
-            c.copy(startMs = at.coerceIn(0L, maxOf(0L, c.endMs - 1000)))
-        } else {
-            c.copy(endMs = at.coerceIn(c.startMs + 1000, maxOf(c.startMs + 1000, durationMs)))
-        }
+        if (selected !in cuts.indices) return
+        val moved = CutList.moveEdge(cuts, selected, start, ms, durationMs)
+        cuts.clear()
+        cuts.addAll(moved)
         player.seekTo(if (start) cuts[selected].startMs else cuts[selected].endMs)
         refresh(keepWindow = true)
     }
@@ -270,25 +269,28 @@ class CutActivity : Activity() {
         return true
     }
 
-    private fun finishWithCuts() {
+    private fun finishWithCuts(cutNow: Boolean) {
         // Teks yang diketik tetapi belum diterapkan tidak boleh hilang.
         if (textInput.text.toString() != writtenText && !applyText()) return
         val bad = cuts.indices.filter { warning((cuts[it].endMs - cuts[it].startMs) / 1000).isNotEmpty() }
-        if (bad.isEmpty()) return save()
+        if (bad.isEmpty()) return save(cutNow)
         AlertDialog.Builder(this)
             .setTitle("Durasi di luar batas")
             .setMessage("Periksa clip ${bad.joinToString { "${it + 1}" }}.")
             .setNegativeButton("Perbaiki", null)
-            .setPositiveButton("Tetap pakai") { _, _ -> save() }
+            .setPositiveButton("Tetap pakai") { _, _ -> save(cutNow) }
             .show()
     }
 
-    private fun save() {
+    private fun save(cutNow: Boolean) {
         getSharedPreferences("cukurmantep", MODE_PRIVATE).edit()
             .putInt(KEY_MIN, minInput.text.toString().toIntOrNull() ?: 0)
             .putInt(KEY_MAX, maxInput.text.toString().toIntOrNull() ?: 0)
             .apply()
-        setResult(RESULT_OK, Intent().putExtra(EXTRA_RANGES, CutList.format(cuts)))
+        setResult(
+            RESULT_OK,
+            Intent().putExtra(EXTRA_RANGES, CutList.format(cuts)).putExtra(EXTRA_CUT_NOW, cutNow),
+        )
         finish()
     }
 
@@ -338,6 +340,7 @@ class CutActivity : Activity() {
     companion object {
         const val EXTRA_RANGES = "ranges"
         const val EXTRA_DURATION = "duration"
+        const val EXTRA_CUT_NOW = "cut_now"
         private const val KEY_MIN = "cut_min_sec"
         private const val KEY_MAX = "cut_max_sec"
     }

@@ -32,6 +32,7 @@ import dev.cukurmantep.plan.HeaderLayout
 import dev.cukurmantep.plan.PlanJson
 import dev.cukurmantep.plan.PlanValidator
 import dev.cukurmantep.plan.PlannerInputStore
+import dev.cukurmantep.plan.ProjectFolder
 import dev.cukurmantep.plan.ValidationResult
 import java.io.File
 import java.text.SimpleDateFormat
@@ -51,6 +52,7 @@ class ExportService : Service() {
     private var transformer: Transformer? = null
     private var clips: List<Clip> = emptyList()
     private var captionText = ""
+    private var folder = ProjectFolder.ROOT
     private var index = 0
     private var done = 0
     private var active = false
@@ -105,6 +107,9 @@ class ExportService : Service() {
         source = Uri.parse(session.videoUri)
         clips = plan.clips.sortedBy { it.startMs }
         captionText = CaptionText.file(plan)
+        folder = ProjectFolder.path(
+            getSharedPreferences("cukurmantep", MODE_PRIVATE).getString(MainActivity.KEY_PROJECT, "").orEmpty(),
+        )
         stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         startedAt = SystemClock.elapsedRealtime()
         wakeLock = getSystemService(PowerManager::class.java)
@@ -205,7 +210,7 @@ class ExportService : Service() {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, FOLDER)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         var target: Uri? = null
@@ -228,7 +233,7 @@ class ExportService : Service() {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "caption_$stamp.txt")
             put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, FOLDER)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
         }
         val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val uri = contentResolver.insert(collection, values) ?: error("tidak bisa membuat berkas")
@@ -254,7 +259,7 @@ class ExportService : Service() {
         ui.removeCallbacks(tick)
         transformer = null
         tempFile().delete()
-        val text = if (done > 0) "$message $done klip tersimpan di $FOLDER." else message
+        val text = if (done > 0) "$message $done klip tersimpan di $folder." else message
         ExportState.text = text
         ExportState.running = false
         releaseWakeLock()
@@ -303,7 +308,6 @@ class ExportService : Service() {
         const val CHANNEL_ID = "proses"
         const val NOTIF_ID = 3
         const val DONE_ID = 4
-        const val FOLDER = "Download/CukurMantep"
         const val MAX_WAKE_MS = 2L * 60 * 60 * 1000
     }
 }

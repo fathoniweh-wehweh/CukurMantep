@@ -11,11 +11,17 @@ object ClipRanges {
 
     private val TIME = Regex("(?<![\\d:])(?:(\\d{1,2}):)?(\\d{1,3}):([0-5]\\d)(?![\\d:])")
 
+    /** Titik hanya dianggap pemisah menit bila berpasangan, mis. `00.00 sampai 01.00`. */
+    private val DOTTED = Regex(
+        "(?<![\\d.:])(\\d{1,3})\\.([0-5]\\d)(\\s*(?:-|\u2013|\u2014|sampai|s/d|hingga)\\s*)(\\d{1,3})\\.([0-5]\\d)(?![\\d:])",
+        RegexOption.IGNORE_CASE,
+    )
+
     /** null jika ada baris berisi waktu yang tidak lengkap atau terbalik. */
     fun parse(raw: String): List<LongRange>? {
         val out = ArrayList<LongRange>()
         for (line in raw.lines()) {
-            val times = TIME.findAll(line).map { toMs(it) }.toList()
+            val times = TIME.findAll(DOTTED.replace(line, "$1:$2$3$4:$5")).map { toMs(it) }.toList()
             if (times.isEmpty()) continue
             if (times.size < 2 || times[1] <= times[0]) return null
             out += times[0]..times[1]

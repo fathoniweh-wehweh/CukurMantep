@@ -39,9 +39,15 @@ class TimelineView(context: Context, private val draggable: Boolean) : View(cont
         cuts.forEachIndexed { i, c ->
             val left = x(c.startMs)
             val right = x(c.endMs)
-            paint.color = Color.parseColor(if (i == selected) "#00695C" else "#80A8A0")
+            paint.color = Color.parseColor(when {
+                i == selected -> "#00695C"
+                i % 2 == 0 -> "#80A8A0"
+                else -> "#5F8F86"
+            })
             canvas.drawRect(left, h * 0.2f, maxOf(right, left + 2 * density), h * 0.8f, paint)
+            // Sekat antar potongan.
             paint.color = Color.WHITE
+            canvas.drawRect(left, h * 0.2f, left + density, h * 0.8f, paint)
             val label = if (draggable) "Clip ${i + 1}" else "${i + 1}"
             if (right - left > paint.measureText(label)) {
                 canvas.drawText(label, (left + right) / 2, h / 2 + 4 * density, paint)

@@ -31,7 +31,7 @@ data class ClipOptions(val length: ClipLength = ClipLength.MEDIUM) {
     /** Perkiraan jumlah klip. Batas atasnya wajib, batas bawahnya hanya anjuran untuk AI. */
     fun countRange(videoDurationMs: Long): IntRange {
         // Jumlah klip terbanyak yang muat di video.
-        val most = (videoDurationMs / length.minMs).coerceIn(1L, PlanValidator.MAX_CLIPS.toLong()).toInt()
+        val most = (videoDurationMs / length.minMs).coerceIn(1L, PlanValidator.MAX_AI_CLIPS.toLong()).toInt()
         // Durasi pas: sisakan ruang supaya AI tidak dipaksa mengambil seluruh video.
         val usable = if (length.minMs == length.maxMs) videoDurationMs * 4 / 5 else videoDurationMs
         val least = (usable / length.maxMs).coerceIn(1L, 5L).toInt()
