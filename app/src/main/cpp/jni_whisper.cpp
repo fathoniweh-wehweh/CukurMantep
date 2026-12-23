@@ -22,6 +22,24 @@ bool abort_cb(void *user_data) {
     return static_cast<Handle *>(user_data)->abort.load(std::memory_order_relaxed);
 }
 
+// Satuan 10 ms. Waktu mulai hanya boleh mundur ke belakang (lebih lambat), tidak pernah lebih awal,
+// dan subtitle tetap tampil minimal 0,5 detik.
+int64_t first_word_t0(whisper_context *ctx, int64_t t0, int64_t t1) {
+    constexpr int64_t LEAD = 30;       // muncul 0,3 detik sebelum kata pertama
+    constexpr int64_t MIN_SHIFT = 20;  // geseran kecil diabaikan
+    constexpr int64_t MIN_SHOW = 50;
+    const whisper_token eot = whisper_token_eot(ctx);
+    const int n = whisper_full_n_tokens(ctx, 0);
+    for (int j = 0; j < n; ++j) {
+        const whisper_token_data token = whisper_full_get_token_data(ctx, 0, j);
+        if (token.id >= eot || token.t_dtw < 0) continue;  // token khusus / tanpa waktu DTW
+        int64_t start = token.t_dtw - LEAD;
+        if (start > t1 - MIN_SHOW) start = t1 - MIN_SHOW;
+        return start - t0 >= MIN_SHIFT ? start : t0;
+    }
+    return t0;
+}
+
 }  // namespace
 
 extern "C" {
@@ -47,7 +65,11 @@ Java_dev_cukurmantep_transcribe_WhisperNative_nativeInit(JNIEnv *env, jclass, js
 
     whisper_context_params cparams = whisper_context_default_params();
     cparams.use_gpu = false;
-    cparams.flash_attn = false;
+    cparams.flash_attn = false;  // wajib mati supaya DTW bisa jalan
+    // DTW: waktu tiap kata dicocokkan dengan suaranya, dipakai untuk awal subtitle pertama.
+    cparams.dtw_token_timestamps = true;
+    cparams.dtw_aheads_preset = std::string(path).find("tiny") != std::string::npos
+        ? WHISPER_AHEADS_TINY : WHISPER_AHEADS_BASE;
     whisper_context *ctx = whisper_init_from_file_with_params(path, cparams);
     env->ReleaseStringUTFChars(model_path, path);
     if (ctx == nullptr) return 0;
@@ -146,7 +168,10 @@ Java_dev_cukurmantep_transcribe_WhisperNative_nativeTranscribe(
 JNIEXPORT jlong JNICALL
 Java_dev_cukurmantep_transcribe_WhisperNative_nativeSegmentStartMs(JNIEnv *, jclass, jlong handle, jint i) {
     Handle *h = reinterpret_cast<Handle *>(handle);
-    return static_cast<jlong>(whisper_full_get_segment_t0(h->ctx, i)) * 10;
+    int64_t t0 = whisper_full_get_segment_t0(h->ctx, i);
+    // Segmen pertama hampir selalu diberi waktu 0 walau ucapannya belum mulai.
+    if (i == 0) t0 = first_word_t0(h->ctx, t0, whisper_full_get_segment_t1(h->ctx, i));
+    return static_cast<jlong>(t0) * 10;
 }
 
 JNIEXPORT jlong JNICALL
