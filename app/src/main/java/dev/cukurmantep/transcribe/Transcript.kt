@@ -2,6 +2,7 @@ package dev.cukurmantep.transcribe
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /**
  * Hasil transkripsi. Ini bahan yang dikirim ke perencana (M4), jadi bentuknya dibuat kaku:
@@ -19,4 +20,6 @@ data class Segment(
     @SerialName("start_ms") val startMs: Long,
     @SerialName("end_ms") val endMs: Long,
     val text: String,
+    /** True bila waktu mulainya berasal dari waktu kata pertama (DTW). Tidak ikut disimpan. */
+    @Transient val wordTimed: Boolean = false,
 )

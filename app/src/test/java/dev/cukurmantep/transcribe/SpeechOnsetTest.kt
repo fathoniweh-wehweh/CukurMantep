@@ -25,6 +25,12 @@ class SpeechOnsetTest {
         assertEquals(5000L, out[0].startMs)
     }
 
+    @Test fun waktuKataPertamaTidakDitimpaTebakan() {
+        val a = audio(34000, 0)
+        val sung = Segment(22000, 33000, "Aku terasa mati di tinggal kekasih, tak", wordTimed = true)
+        assertEquals(22000L, SpeechOnset.fix(listOf(sung), a, a.size)[0].startMs)
+    }
+
     @Test fun kalimatBerikutnyaTidakDiubah() {
         val a = audio(8000, 2000)
         val second = Segment(4000, 6000, "lanjut")

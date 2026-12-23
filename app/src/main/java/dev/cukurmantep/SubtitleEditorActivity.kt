@@ -74,8 +74,8 @@ class SubtitleEditorActivity : Activity() {
         editor.background = null
         val panel = Ui.panel(this)
         panel.addView(TextView(this).apply {
-            text = "Ubah teks setelah tanda |. Kosongkan teks untuk membuang subtitle. " +
-                "Baris K| adalah teks konteks di atas video."
+            text = "Ubah teks setelah tanda |. Waktu di dalam [ ] boleh diubah, contoh [0:22-0:33]. " +
+                "Kosongkan teks untuk membuang subtitle. Baris K| adalah teks konteks di atas video."
         })
         panel.addView(editor, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         val root = LinearLayout(this).apply {

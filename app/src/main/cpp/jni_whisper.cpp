@@ -174,6 +174,13 @@ Java_dev_cukurmantep_transcribe_WhisperNative_nativeSegmentStartMs(JNIEnv *, jcl
     return static_cast<jlong>(t0) * 10;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_dev_cukurmantep_transcribe_WhisperNative_nativeFirstWordTimed(JNIEnv *, jclass, jlong handle) {
+    Handle *h = reinterpret_cast<Handle *>(handle);
+    const int64_t t0 = whisper_full_get_segment_t0(h->ctx, 0);
+    return first_word_t0(h->ctx, t0, whisper_full_get_segment_t1(h->ctx, 0)) != t0 ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jlong JNICALL
 Java_dev_cukurmantep_transcribe_WhisperNative_nativeSegmentEndMs(JNIEnv *, jclass, jlong handle, jint i) {
     Handle *h = reinterpret_cast<Handle *>(handle);

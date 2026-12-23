@@ -48,6 +48,7 @@ class NativeWhisperEngine(
                         endMs = WhisperNative.nativeSegmentEndMs(handle, i),
                         // Karakter UTF-8 yang terpotong diganti U+FFFD, tidak crash.
                         text = String(WhisperNative.nativeSegmentText(handle, i), Charsets.UTF_8),
+                        wordTimed = i == 0 && WhisperNative.nativeFirstWordTimed(handle),
                     )
                 },
             )

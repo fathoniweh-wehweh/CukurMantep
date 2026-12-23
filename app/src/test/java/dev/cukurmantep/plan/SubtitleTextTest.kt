@@ -29,7 +29,7 @@ class SubtitleTextTest {
 
     @Test
     fun teksKosongMembuangSubtitle() {
-        assertEquals(1, ok(SubtitleText.toText(plan).replace("2| apa kabar", "2|")).clips[0].subtitles.size)
+        assertEquals(1, ok(SubtitleText.toText(plan).replace("| apa kabar", "|")).clips[0].subtitles.size)
     }
 
     @Test
@@ -41,10 +41,29 @@ class SubtitleTextTest {
     @Test
     fun barisHilangGandaAtauAsingDitolak() {
         val text = SubtitleText.toText(plan)
-        assertTrue(rejected(text.replace("2| apa kabar\n", "")))
-        assertTrue(rejected(text.replace("2| apa", "1| apa")))
+        assertTrue(rejected(text.replace("2 [0:02.0-0:04.0]| apa kabar\n", "")))
+        assertTrue(rejected(text.replace("2 [", "1 [")))
         assertTrue(rejected(text + "9| x"))
         assertTrue(rejected("tanpa nomor\n$text"))
+    }
+
+    @Test
+    fun waktuBisaDiubah() {
+        val text = SubtitleText.toText(plan).replace("[0:00.0-0:02.0]", "[0:01-0:02]")
+        assertEquals(Subtitle(1_000, 2_000, "halo budi"), ok(text).clips[0].subtitles[0])
+    }
+
+    @Test
+    fun waktuSalahDitolak() {
+        val text = SubtitleText.toText(plan)
+        for (bad in listOf("[abc]", "[0:03-0:02]", "[0:01-0:59]", "[0:00-0:03]")) {
+            assertTrue(bad, rejected(text.replace("[0:00.0-0:02.0]", bad)))
+        }
+    }
+
+    @Test
+    fun barisTanpaWaktuTetapDiterima() {
+        assertEquals(plan, ok(SubtitleText.toText(plan).replace(Regex(" \\[[^\\]]*]"), "")))
     }
 
     @Test

@@ -40,5 +40,7 @@ internal object WhisperNative {
 
     @JvmStatic external fun nativeSegmentStartMs(handle: Long, index: Int): Long
     @JvmStatic external fun nativeSegmentEndMs(handle: Long, index: Int): Long
+    /** True bila awal segmen pertama digeser ke waktu kata pertama. */
+    @JvmStatic external fun nativeFirstWordTimed(handle: Long): Boolean
     @JvmStatic external fun nativeSegmentText(handle: Long, index: Int): ByteArray
 }

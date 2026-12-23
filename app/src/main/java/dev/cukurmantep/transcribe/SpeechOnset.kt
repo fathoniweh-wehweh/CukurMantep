@@ -42,7 +42,9 @@ object SpeechOnset {
         if (onset != null) start = (onset - PRE_ROLL_MS).coerceIn(s.startMs, latest)
 
         val expected = BASE_MS + s.text.trim().length * MS_PER_CHAR
-        if (s.endMs - start > expected + SLACK_MS) start = s.endMs - expected
+        // Hanya tebakan cadangan: lagu dinyanyikan jauh lebih pelan daripada orang bicara,
+        // jadi waktu dari kata pertama (DTW) tidak boleh ditimpa tebakan ini.
+        if (!s.wordTimed && s.endMs - start > expected + SLACK_MS) start = s.endMs - expected
 
         if (start == s.startMs) return trimmed
         return trimmed.toMutableList().also { it[i] = s.copy(startMs = start) }
