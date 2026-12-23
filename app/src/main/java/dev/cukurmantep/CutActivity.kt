@@ -3,6 +3,7 @@ package dev.cukurmantep
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -63,6 +64,11 @@ class CutActivity : Activity() {
     private var logo: Bitmap? = null
     private var videoRatio = 0f
     private var drawnKey = ""
+    private lateinit var body: LinearLayout
+    private lateinit var topPane: LinearLayout
+    private lateinit var sidePane: LinearLayout
+    private lateinit var timelines: LinearLayout
+    private var fullHeight = 0
 
     private val cuts = ArrayList<Cut>()
     private var selected = -1
@@ -203,27 +209,28 @@ class CutActivity : Activity() {
         val timelines = column(info, overview, detail, transport)
         overview.layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(this, 32))
         detail.layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(this, 48)).apply { topMargin = Ui.dp(this@CutActivity, 6) }
-        val videoHeight = minOf(Ui.dp(this, 210), resources.displayMetrics.heightPixels * 3 / 10)
-        val scroll = ScrollView(this).apply {
-            addView(column(cutPanel, assetPanel, checkList))
-        }
-        val body = column().apply {
+        this.timelines = timelines
+        topPane = column(screen, timelines)
+        sidePane = column(
+            row(*tabs.toTypedArray()),
+            ScrollView(this).apply { addView(column(cutPanel, assetPanel, checkList)) },
+            row(later, done),
+        )
+        sidePane.getChildAt(1).layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        body = LinearLayout(this).apply {
             fitsSystemWindows = true
             val pad = Ui.dp(this@CutActivity, 10)
             setPadding(pad, pad, pad, pad)
-            addView(screen, LinearLayout.LayoutParams(-1, videoHeight))
-            addView(timelines)
-            addView(row(*tabs.toTypedArray()))
-            addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(row(later, done))
+            addView(topPane)
+            addView(sidePane)
         }
         // Saat keyboard terbuka, garis waktu disembunyikan supaya kolom isian dan video muat.
-        var fullHeight = 0
         body.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             fullHeight = maxOf(fullHeight, v.height)
             val wanted = if (v.height < fullHeight * 3 / 4) View.GONE else View.VISIBLE
             if (timelines.visibility != wanted) v.post { timelines.visibility = wanted }
         }
+        arrange(resources.configuration)
         setContentView(body)
         show(0)
         if (cuts.isNotEmpty()) {
@@ -232,6 +239,33 @@ class CutActivity : Activity() {
         }
         refresh()
         showAssets()
+    }
+
+    /** Tegak: video di atas, tombol di bawah. Mendatar: video di kiri, tombol di kanan. */
+    private fun arrange(config: Configuration) {
+        val wide = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val gap = Ui.dp(this, 10)
+        body.orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        if (wide) {
+            topPane.layoutParams = LinearLayout.LayoutParams(0, -1, 1.2f)
+            sidePane.layoutParams = LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = gap }
+            screen.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        } else {
+            // Tablet punya ruang lebih, jadi videonya dibuat lebih besar daripada di HP.
+            val height = Ui.dp(this, config.screenHeightDp)
+            val videoHeight = if (config.smallestScreenWidthDp >= 600) height * 2 / 5
+            else minOf(Ui.dp(this, 210), height * 3 / 10)
+            topPane.layoutParams = LinearLayout.LayoutParams(-1, -2)
+            sidePane.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            screen.layoutParams = LinearLayout.LayoutParams(-1, videoHeight)
+        }
+        fullHeight = 0
+        timelines.visibility = View.VISIBLE
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::body.isInitialized) arrange(newConfig)
     }
 
     private fun buildAssetPanel(): LinearLayout {
