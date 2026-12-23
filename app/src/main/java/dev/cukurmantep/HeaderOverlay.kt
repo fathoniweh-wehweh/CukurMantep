@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import androidx.media3.common.util.Size
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlaySettings
+import dev.cukurmantep.plan.Placement
 import kotlin.math.min
 
 /**
@@ -20,14 +21,14 @@ class HeaderOverlay(
 
     private var bitmap: Bitmap? = null
 
-    // Sedikit di bawah tepi atas supaya tidak tertutup tombol aplikasi video.
-    private val position = OverlaySettings.Builder()
-        .setBackgroundFrameAnchor(0f, 0.82f)
-        .setOverlayFrameAnchor(0f, 1f)
-        .build()
+    private val style = SubtitleStyle.load(context, SubtitleStyle.HEADER)
+    private var position = OverlaySettings.Builder().build()
 
     override fun configure(videoSize: Size) {
-        bitmap = render(context, lines, videoSize.width, videoSize.height)
+        val drawn = render(context, lines, videoSize.width, videoSize.height)
+        bitmap = drawn
+        val (left, top) = place(style, drawn, videoSize.width, videoSize.height)
+        position = overlayAt(left, top, videoSize.width, videoSize.height)
     }
 
     override fun getBitmap(presentationTimeUs: Long): Bitmap = checkNotNull(bitmap)
@@ -35,13 +36,17 @@ class HeaderOverlay(
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = position
 
     companion object {
-        /** Jarak teks dari tepi atas, sebagai bagian tinggi video (cocok dengan anchor 0.82). */
-        const val TOP = 0.09f
+        /** Jarak teks dari tepi atas pada posisi "Atas". */
+        private const val TOP = 0.09f
+
+        fun place(style: SubtitleStyle, text: Bitmap, width: Int, height: Int) = Placement.text(
+            style.position, style.x, style.y, text.width, text.height, width, height, topEdge = TOP,
+        )
 
         fun render(context: Context, lines: List<String>, videoWidth: Int, videoHeight: Int): Bitmap {
             val width = (videoWidth * 0.86f).toInt().coerceAtLeast(1)
             val textSize = min(videoWidth, videoHeight) * 0.045f
-            val style = SubtitleStyle(effect = SubtitleStyle.EFFECT_BOX)
+            val style = SubtitleStyle.load(context, SubtitleStyle.HEADER)
             val parts = lines.map { style.draw(context, it, width, textSize) }
             val result = Bitmap.createBitmap(parts.maxOf { it.width }, parts.sumOf { it.height }, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(result)
@@ -55,3 +60,9 @@ class HeaderOverlay(
         }
     }
 }
+
+/** Menaruh sudut kiri atas overlay di titik ([left], [top]) video. */
+fun overlayAt(left: Int, top: Int, width: Int, height: Int): OverlaySettings = OverlaySettings.Builder()
+    .setBackgroundFrameAnchor(left * 2f / width - 1f, 1f - top * 2f / height)
+    .setOverlayFrameAnchor(-1f, 1f)
+    .build()

@@ -20,7 +20,9 @@ Tanda: [x] kode ada dan terbukti di HP, [~] kode ada tapi belum diuji, [ ] belum
 
 - [~] Layar tersendiri sebelum memotong
 - [~] Bingkai: asli, 9:16 potong (bisa digeser), 9:16 utuh
-- [~] Logo/ornamen (maks 4), teks wajib, posisi subtitle
+- [~] Logo/ornamen (maks 4), teks wajib
+- [~] Subtitle dan teks wajib: font, warna, gaya, ukuran sendiri-sendiri
+- [~] Teks dan gambar bisa digeser dengan jari
 - [ ] Latar blur untuk 9:16 utuh
 
 ## 3. Potong dan seleksi

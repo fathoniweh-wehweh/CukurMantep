@@ -12,6 +12,9 @@ import android.text.InputFilter
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Spinner
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -108,25 +111,16 @@ class LayoutActivity : Activity() {
         }
         showMode()
 
-        val places = ArrayList<Button>()
-        fun showPlace() {
-            val chosen = SubtitleStyle.load(this).position
-            places.forEachIndexed { i, b -> Ui.style(b, main = i == chosen); b.textSize = 13f }
-        }
-        SubtitleStyle.POSITIONS.forEachIndexed { i, name ->
-            places.add(button(name) {
-                SubtitleStyle.load(this).copy(position = i).save(this)
-                showPlace()
-                redraw()
-            })
-        }
-        showPlace()
-
         val settings = column(
             heading("Bingkai"), row(*modes.toTypedArray()), positionBox,
-            heading("Posisi subtitle"), row(*places.toTypedArray()),
+            label("Geser teks atau gambar di video dengan jari untuk mengatur letaknya."),
+            styleSection("Subtitle", SubtitleStyle.SUBTITLE),
             buildAssetPanel(),
         )
+        preview.onMoved = {
+            refreshPlaces.forEach { it() }
+            showAssets()
+        }
 
         val done = button("Simpan tata letak") {
             setResult(RESULT_OK)
@@ -169,7 +163,61 @@ class LayoutActivity : Activity() {
         body.post { showAssets() }
     }
 
-    private fun redraw() = preview.show(clipTitle, "Contoh subtitle")
+    private val refreshPlaces = ArrayList<() -> Unit>()
+
+    /** Judul dan tombol; pilihan posisi dan gaya terbuka di bawahnya. */
+    private fun styleSection(name: String, prefix: String): LinearLayout {
+        fun current() = SubtitleStyle.load(this, prefix)
+        fun keep(style: SubtitleStyle) {
+            style.save(this, prefix)
+            preview.reload()
+        }
+        val places = ArrayList<Button>()
+        fun showPlace() = places.forEachIndexed { i, b ->
+            Ui.style(b, main = i == current().position)
+            b.textSize = 13f
+        }
+        SubtitleStyle.POSITIONS.forEachIndexed { i, label ->
+            places.add(button(label) {
+                keep(current().copy(position = i))
+                showPlace()
+            })
+        }
+        showPlace()
+        refreshPlaces.add { showPlace() }
+
+        fun choose(items: List<String>, selected: Int, change: SubtitleStyle.(Int) -> SubtitleStyle) =
+            Spinner(this).apply {
+                adapter = ArrayAdapter(this@LayoutActivity, android.R.layout.simple_spinner_dropdown_item, items)
+                setSelection(selected)
+                minimumHeight = Ui.dp(this@LayoutActivity, 48)
+                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                        keep(current().change(position))
+                    }
+                    override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                }
+            }
+        val style = current()
+        val box = column(
+            row(*places.toTypedArray()),
+            row(
+                choose(SubtitleStyle.FONTS.map { "Font: ${it.label}" }, style.font) { copy(font = it) },
+                choose(SubtitleStyle.COLORS.map { "Warna: ${it.first}" }, style.color) { copy(color = it) },
+            ),
+            row(
+                choose(SubtitleStyle.EFFECTS.map { "Gaya: $it" }, style.effect) { copy(effect = it) },
+                choose(SubtitleStyle.SIZES.map { "Ukuran: ${it.first}" }, style.size) { copy(size = it) },
+            ),
+        )
+        box.visibility = View.GONE
+        val toggle = button("Pengaturan dan gaya") {
+            box.visibility = if (box.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+        return column(row(heading(name), toggle), box)
+    }
+
+    private fun redraw() = preview.show(clipTitle, "Contoh subtitle klip kamu")
 
     private fun buildAssetPanel(): LinearLayout {
         val prefs = ProjectFiles.prefs(this)
@@ -190,8 +238,9 @@ class LayoutActivity : Activity() {
         }
         assetList = column()
         return column(
-            heading("Teks wajib di video"),
+            styleSection("Teks wajib", SubtitleStyle.HEADER),
             headerInput,
+            heading("Gambar dan aset"),
             assetList,
         )
     }

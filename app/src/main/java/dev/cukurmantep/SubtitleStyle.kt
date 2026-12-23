@@ -17,12 +17,16 @@ data class SubtitleStyle(
     val effect: Int = 0,
     val size: Int = DEFAULT_SIZE,
     val position: Int = 0,
+    /** Titik tengah (0..1) untuk posisi "Bebas". */
+    val x: Float = 0.5f,
+    val y: Float = 0.5f,
 ) {
 
-    fun save(context: Context) {
+    fun save(context: Context, prefix: String = SUBTITLE) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putInt("sub_font", font).putInt("sub_color", color).putInt("sub_effect", effect)
-            .putInt("sub_size", size).putInt("sub_position", position).apply()
+            .putInt("${prefix}_font", font).putInt("${prefix}_color", color).putInt("${prefix}_effect", effect)
+            .putInt("${prefix}_size", size).putInt("${prefix}_position", position)
+            .putFloat("${prefix}_x", x).putFloat("${prefix}_y", y).apply()
     }
 
     /** Dipakai untuk video dan contoh di layar, supaya hasilnya sama. */
@@ -37,9 +41,12 @@ data class SubtitleStyle(
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
             .build()
         val pad = (textSize * 0.6f).toInt() + 1
-        val result = Bitmap.createBitmap(width + pad * 2, layout.height + pad * 2, Bitmap.Config.ARGB_8888)
+        var used = 1f
+        for (i in 0 until layout.lineCount) used = maxOf(used, layout.getLineWidth(i))
+        val tight = minOf(width, used.toInt() + 2)
+        val result = Bitmap.createBitmap(tight + pad * 2, layout.height + pad * 2, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
-        canvas.translate(pad.toFloat(), pad.toFloat())
+        canvas.translate(pad - (width - tight) / 2f, pad.toFloat())
 
         // Pada garis tepi berwarna dan cahaya, hurufnya putih. Warna putih dipasangkan dengan hitam.
         val glowOrEdge = if (accent == Color.WHITE) Color.BLACK else accent
@@ -142,16 +149,22 @@ data class SubtitleStyle(
             "Kotak berwarna", "Garis tepi berwarna", "Cahaya (glow)",
         )
         val SIZES = listOf("Kecil" to 0.8f, "Sedang" to 1f, "Besar" to 1.25f, "Sangat besar" to 1.5f)
-        val POSITIONS = listOf("Bawah", "Tengah", "Atas")
+        val POSITIONS = listOf("Bawah", "Tengah", "Atas", "Bebas")
+        const val SUBTITLE = "sub"
+        /** Gaya teks wajib (dan teks konteks). */
+        const val HEADER = "head"
 
-        fun load(context: Context): SubtitleStyle {
+        fun load(context: Context, prefix: String = SUBTITLE): SubtitleStyle {
             val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val header = prefix == HEADER
             return SubtitleStyle(
-                p.getInt("sub_font", 0).coerceIn(FONTS.indices),
-                p.getInt("sub_color", 0).coerceIn(COLORS.indices),
-                p.getInt("sub_effect", 0).coerceIn(EFFECTS.indices),
-                p.getInt("sub_size", DEFAULT_SIZE).coerceIn(SIZES.indices),
-                p.getInt("sub_position", 0).coerceIn(POSITIONS.indices),
+                p.getInt("${prefix}_font", 0).coerceIn(FONTS.indices),
+                p.getInt("${prefix}_color", 0).coerceIn(COLORS.indices),
+                p.getInt("${prefix}_effect", if (header) EFFECT_BOX else 0).coerceIn(EFFECTS.indices),
+                p.getInt("${prefix}_size", DEFAULT_SIZE).coerceIn(SIZES.indices),
+                p.getInt("${prefix}_position", if (header) 2 else 0).coerceIn(POSITIONS.indices),
+                p.getFloat("${prefix}_x", 0.5f),
+                p.getFloat("${prefix}_y", if (header) 0.15f else 0.8f),
             )
         }
     }

@@ -23,8 +23,8 @@ object Ornaments {
     const val MAX = 4
     private const val MAX_SIDE = 1280
 
-    data class Entry(val uri: String, val corner: Int, val size: Int)
-    class Placed(val bitmap: Bitmap, val corner: Int, val size: Int)
+    data class Entry(val uri: String, val corner: Int, val size: Int, val x: Float = 0.5f, val y: Float = 0.5f)
+    class Placed(val uri: String, val bitmap: Bitmap, var corner: Int, val size: Int, var x: Float, var y: Float)
 
     private fun file(context: Context, uri: String) =
         File(File(context.filesDir, DIR).apply { mkdirs() }, uri.hashCode().toString(16))
@@ -32,14 +32,17 @@ object Ornaments {
     fun list(context: Context): List<Entry> {
         migrate(context)
         return ProjectFiles.prefs(context).getString(KEY, "").orEmpty().lines().mapNotNull {
-            val p = it.split('\t', limit = 3)
-            if (p.size < 3) null else Entry(p[2], p[0].toIntOrNull() ?: 0, p[1].toIntOrNull() ?: 1)
+            val p = it.split('\t')
+            if (p.size < 3) null else Entry(
+                p[2], p[0].toIntOrNull() ?: 0, p[1].toIntOrNull() ?: 1,
+                p.getOrNull(3)?.toFloatOrNull() ?: 0.5f, p.getOrNull(4)?.toFloatOrNull() ?: 0.5f,
+            )
         }
     }
 
     private fun store(context: Context, entries: List<Entry>) {
         ProjectFiles.prefs(context).edit()
-            .putString(KEY, entries.joinToString("\n") { "${it.corner}\t${it.size}\t${it.uri}" }).apply()
+            .putString(KEY, entries.joinToString("\n") { "${it.corner}\t${it.size}\t${it.uri}\t${it.x}\t${it.y}" }).apply()
     }
 
     private fun migrate(context: Context) {
@@ -65,7 +68,12 @@ object Ornaments {
     }.getOrDefault(false)
 
     fun update(context: Context, uri: String, corner: Int, size: Int) {
-        store(context, list(context).map { if (it.uri == uri) Entry(uri, corner, size) else it })
+        store(context, list(context).map { if (it.uri == uri) it.copy(corner = corner, size = size) else it })
+    }
+
+    /** Disimpan setelah gambar digeser dengan jari. */
+    fun move(context: Context, uri: String, x: Float, y: Float) {
+        store(context, list(context).map { if (it.uri == uri) it.copy(corner = AssetLayout.FREE, x = x, y = y) else it })
     }
 
     fun remove(context: Context, uri: String) {
@@ -76,11 +84,11 @@ object Ornaments {
     fun clear(context: Context) = list(context).forEach { remove(context, it.uri) }
 
     fun load(context: Context): List<Placed> = list(context).mapNotNull { e ->
-        decode(file(context, e.uri))?.let { Placed(it, e.corner, e.size) }
+        decode(file(context, e.uri))?.let { Placed(e.uri, it, e.corner, e.size, e.x, e.y) }
     }
 
     fun box(item: Placed, width: Int, height: Int): AssetLayout.Box =
-        AssetLayout.logo(width, height, item.bitmap.width, item.bitmap.height, item.corner, item.size)
+        AssetLayout.logo(width, height, item.bitmap.width, item.bitmap.height, item.corner, item.size, item.x, item.y)
 
     private fun decode(file: File): Bitmap? {
         if (!file.isFile) return null

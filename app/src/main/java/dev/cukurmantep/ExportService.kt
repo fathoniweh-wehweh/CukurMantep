@@ -34,6 +34,7 @@ import dev.cukurmantep.plan.Clip
 import dev.cukurmantep.plan.DecodeResult
 import dev.cukurmantep.plan.Framing
 import dev.cukurmantep.plan.HeaderLayout
+import dev.cukurmantep.plan.Placement
 import dev.cukurmantep.plan.PlanJson
 import dev.cukurmantep.plan.PlanValidator
 import dev.cukurmantep.plan.PlannerInputStore
@@ -189,7 +190,10 @@ class ExportService : Service() {
             Ornaments.load(this).forEach { overlays += OrnamentOverlay(it) }
             if (clip.subtitles.isNotEmpty()) {
                 val style = SubtitleStyle.load(this)
-                val position = HeaderLayout.subtitlePosition(style.position, header.isNotEmpty())
+                val position = HeaderLayout.subtitlePosition(
+                    style.position,
+                    header.isNotEmpty() && SubtitleStyle.load(this, SubtitleStyle.HEADER).position == Placement.TOP,
+                )
                 overlays += SubtitleOverlay(this, clip, style.copy(position = position))
             }
             if (header.isNotEmpty()) overlays += HeaderOverlay(this, header)
