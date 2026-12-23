@@ -64,7 +64,6 @@ class ExportService : Service() {
         val trim: LongRange?,
         val clip: Clip? = null,
         val cut: RenderedClip? = null,
-        val done: String = "",
     )
 
     private val ui = Handler(Looper.getMainLooper())
@@ -77,7 +76,6 @@ class ExportService : Service() {
     private var sub = ProjectFolder.FINAL
     private var index = 0
     private var done = 0
-    private var skipped = 0
     private var cutting = false
     private var active = false
     private lateinit var source: Uri
@@ -116,7 +114,6 @@ class ExportService : Service() {
         active = true
         index = 0
         done = 0
-        skipped = 0
         captionText = ""
         replaced = emptySet()
         cutting = intent?.hasExtra(EXTRA_CUT_START) == true
@@ -124,7 +121,7 @@ class ExportService : Service() {
         folder = ProjectFiles.folder(this)
 
         val error = if (intent == null) "Gagal: perintah render kosong." else if (cutting) prepareCut(intent)
-        else prepareFinal(intent.getBooleanExtra(EXTRA_REDO, false))
+        else prepareFinal(intent.getStringExtra(EXTRA_FILE).orEmpty())
         if (error != null) {
             finish(error)
             return START_NOT_STICKY
@@ -158,7 +155,7 @@ class ExportService : Service() {
         return null
     }
 
-    private fun prepareFinal(redo: Boolean): String? {
+    private fun prepareFinal(path: String): String? {
         // Baca ulang dan validasi lagi: eksekutor tidak menebak.
         val session = PlannerInputStore.loadInput(File(filesDir, PlannerInputStore.INPUT_FILE))
         val planFile = File(filesDir, PlannerInputStore.PLAN_FILE)
@@ -170,31 +167,20 @@ class ExportService : Service() {
         }
         source = Uri.parse(session.videoUri)
         captionText = CaptionText.file(plan)
-        val files = ClipStore.available(this)
-        val header = HeaderText.load(this)
-        var ready = 0
-        jobs = plan.clips.sortedBy { it.startMs }.mapNotNull { clip ->
-            val file = files.firstOrNull { it.startMs == clip.startMs && it.endMs == clip.endMs }
-                ?: files.firstOrNull { clip.startMs >= it.startMs && clip.endMs <= it.endMs }
-            if (file == null) {
-                skipped++
-                return@mapNotNull null
-            }
-            val mark = "${clip.startMs},${clip.endMs},${clip.contextText},${clip.subtitles},$header".hashCode().toString()
-            if (!redo && file.done == mark) {
-                ready++
-                return@mapNotNull null
-            }
+        val file = ClipStore.available(this).firstOrNull { it.file == path }
+            ?: return "Gagal: file klip tidak ditemukan. Render ulang di 3 Potong."
+        val clips = plan.clips.filter { it.startMs == file.startMs && it.endMs == file.endMs }.ifEmpty {
+            plan.clips.filter { it.startMs >= file.startMs && it.endMs <= file.endMs }
+        }
+        jobs = clips.map { clip ->
             val whole = clip.startMs == file.startMs && clip.endMs == file.endMs
             Job(
                 Uri.parse(file.file), clip.startMs,
                 if (whole) null else (clip.startMs - file.startMs)..(clip.endMs - file.startMs),
-                clip = clip, done = mark,
+                clip = clip,
             )
         }
-        if (jobs.isNotEmpty()) return null
-        return if (ready > 0) "Semua klip sudah dirender final. Centang \"Render ulang\" bila ingin mengulang."
-        else "Gagal: file klip tidak ditemukan. Render dulu di 3 Potong."
+        return if (jobs.isEmpty()) "Gagal: klip ini tidak ada di rencana." else null
     }
 
     override fun onDestroy() {
@@ -212,8 +198,7 @@ class ExportService : Service() {
         if (ExportState.cancelRequested) return finish("Dibatalkan.")
         if (index >= jobs.size) {
             val seconds = (SystemClock.elapsedRealtime() - startedAt) / 1000
-            var note = if (captionText.isNotEmpty() && !saveCaption()) " caption.txt gagal disimpan." else ""
-            if (skipped > 0) note += " $skipped klip dilewati karena belum dirender di 3 Potong."
+            val note = if (captionText.isNotEmpty() && !saveCaption()) " caption.txt gagal disimpan." else ""
             return finish("Selesai dalam $seconds dtk.$note")
         }
         val job = jobs[index]
@@ -319,7 +304,7 @@ class ExportService : Service() {
                 val recorded = saved != null &&
                     (job.cut == null || ClipStore.add(this, job.cut.copy(file = saved.toString()), replaced))
                 if (!recorded) return@post finish("Gagal menyimpan klip. Cek ruang penyimpanan.")
-                if (job.cut == null) ClipStore.markDone(this, job.input.toString(), job.done)
+                if (job.cut == null) ClipStore.markDone(this, job.input.toString(), "1")
                 done++
                 index++
                 exportNext()
@@ -433,7 +418,7 @@ class ExportService : Service() {
         const val EXTRA_CUT_END = "cut_end"
         const val EXTRA_CUT_TITLE = "cut_title"
         const val EXTRA_REPLACED = "replaced"
-        const val EXTRA_REDO = "redo"
+        const val EXTRA_FILE = "clip_file"
         private const val CHANNEL_ID = "proses"
         private const val NOTIF_ID = 3
         private const val DONE_ID = 4

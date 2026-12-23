@@ -24,6 +24,7 @@ import android.widget.TextView
 import android.widget.Toast
 import dev.cukurmantep.plan.Cut
 import dev.cukurmantep.plan.CutList
+import dev.cukurmantep.plan.RenderedClip
 import dev.cukurmantep.plan.TranscriptMerge
 
 /** Langkah 4: transkrip per klip (opsional) dan periksa teks. */
@@ -31,7 +32,12 @@ class TranscribeActivity : Activity() {
 
     private lateinit var languageSpinner: Spinner
     private lateinit var glossaryInput: EditText
-    private lateinit var clipList: LinearLayout
+    private lateinit var clipList: ClipList
+    private lateinit var emptyInfo: TextView
+    private lateinit var transcribeButton: Button
+    private lateinit var sendButton: Button
+    private var clips: List<RenderedClip> = emptyList()
+    private var selected = 0
     private lateinit var cancelButton: Button
     private lateinit var progress: ProgressBar
     private lateinit var elapsed: TextView
@@ -79,12 +85,18 @@ class TranscribeActivity : Activity() {
             maxLines = 4
             setText(prefs.getString(KEY_GLOSSARY, ""))
         }
-        clipList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        clipList = ClipList(this) {
+            selected = it
+            showButtons()
+        }
+        emptyInfo = TextView(this)
+        transcribeButton = button("Transkrip clip ini") { picked()?.let { start(Cut(it.startMs, it.endMs)) } }
+        sendButton = button("Kirim ke siap render") { send() }
         cancelButton = button("Batalkan") { TranscribeState.cancelRequested = true }
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
         elapsed = TextView(this)
         status = TextView(this).apply { setTextIsSelectable(true) }
-        reviewButton = button("Periksa teks subtitle") { openWithPlan(SubtitleEditorActivity::class.java) }
+        reviewButton = button("Periksa teks clip ini") { review() }
         aiButton = button("Rapikan dengan AI (opsional)") { openWithPlan(PlannerActivity::class.java) }
 
         val root = LinearLayout(this).apply {
@@ -92,10 +104,11 @@ class TranscribeActivity : Activity() {
             val pad = Ui.dp(this@TranscribeActivity, 12)
             setPadding(pad, pad, pad, pad)
             addView(Ui.card(
-                this@TranscribeActivity, "Subtitle (opsional), satu klip setiap kali",
-                languageSpinner, glossaryInput, clipList, progress, elapsed, cancelButton, status,
+                this@TranscribeActivity, "Siap transkrip",
+                clipList, emptyInfo, transcribeButton, reviewButton, sendButton,
+                progress, elapsed, cancelButton, status,
             ))
-            addView(Ui.card(this@TranscribeActivity, "Teks", reviewButton, aiButton))
+            addView(Ui.card(this@TranscribeActivity, "Pengaturan", languageSpinner, glossaryInput, aiButton))
         }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
@@ -126,18 +139,73 @@ class TranscribeActivity : Activity() {
             .apply()
     }
 
+    private fun picked() = clips.getOrNull(selected)
+
     private fun showClips() {
         val session = RenderPlan.session(this, videoUri.toString())
-        clipList.removeAllViews()
-        cuts.forEachIndexed { i, cut ->
-            val seconds = (cut.endMs - cut.startMs) / 1000
-            val mark = if (RenderPlan.transcribed(session, cut)) "Ulangi" else "Transkrip"
-            val tooLong = cut.endMs - cut.startMs > TranscriptMerge.MAX_CLIP_MS
-            val text = "$mark klip ${i + 1}: ${CutList.time(cut.startMs)}-${CutList.time(cut.endMs)} ($seconds dtk)" +
-                if (tooLong) ", terlalu panjang (maks 3 menit)" else ""
-            val b = button(text) { start(cut) }
-            b.isEnabled = !tooLong && !TranscribeState.running
-            clipList.addView(b)
+        val all = ClipStore.available(this)
+        cuts = all.map { Cut(it.startMs, it.endMs, it.title) }
+        clips = all.filterNot { it.approved }
+        selected = selected.coerceIn(0, maxOf(0, clips.size - 1))
+        clipList.show(
+            clips.map {
+                val number = all.indexOf(it) + 1
+                val text = if (RenderPlan.transcribed(session, Cut(it.startMs, it.endMs))) " \u2713 teks" else ""
+                "Clip siap transkrip $number  ${CutList.time(it.startMs)}-${CutList.time(it.endMs)}$text"
+            },
+            selected,
+        )
+        emptyInfo.text = if (clips.isEmpty()) "Semua clip sudah dikirim ke 5 Render." else ""
+        emptyInfo.visibility = if (clips.isEmpty()) View.VISIBLE else View.GONE
+        showButtons()
+    }
+
+    private fun showButtons() {
+        val clip = picked()
+        val idle = !TranscribeState.running
+        val done = clip != null &&
+            RenderPlan.transcribed(RenderPlan.session(this, videoUri.toString()), Cut(clip.startMs, clip.endMs))
+        val tooLong = clip != null && clip.endMs - clip.startMs > TranscriptMerge.MAX_CLIP_MS
+        transcribeButton.text = when {
+            tooLong -> "Lebih dari 3 menit, tidak bisa ditranskrip"
+            done -> "Ulangi transkrip clip ini"
+            else -> "Transkrip clip ini"
+        }
+        transcribeButton.isEnabled = clip != null && idle && !tooLong
+        reviewButton.isEnabled = done && idle
+        sendButton.isEnabled = clip != null && idle
+        Ui.style(transcribeButton, main = !done)
+        Ui.style(sendButton, main = done)
+    }
+
+    private fun review() {
+        val clip = picked() ?: return
+        saveInputs()
+        RenderPlan.ensure(this, videoMs, LANGUAGES[languageSpinner.selectedItemPosition].second) {
+            startActivity(
+                Intent(this, SubtitleEditorActivity::class.java)
+                    .putExtra(SubtitleEditorActivity.EXTRA_START, clip.startMs)
+                    .putExtra(SubtitleEditorActivity.EXTRA_END, clip.endMs),
+            )
+        }
+    }
+
+    private fun send(confirmed: Boolean = false) {
+        val clip = picked() ?: return
+        val session = RenderPlan.session(this, videoUri.toString())
+        if (!confirmed && !RenderPlan.transcribed(session, Cut(clip.startMs, clip.endMs))) {
+            AlertDialog.Builder(this)
+                .setMessage("Clip ini belum ditranskrip. Kirim tanpa subtitle?")
+                .setPositiveButton("Kirim") { _, _ -> send(confirmed = true) }
+                .setNegativeButton("Batal", null)
+                .show()
+            return
+        }
+        saveInputs()
+        RenderPlan.ensure(this, videoMs, LANGUAGES[languageSpinner.selectedItemPosition].second) {
+            ClipStore.setApproved(this, clip.file, true)
+            showClips()
+            toast("Masuk daftar siap render.")
         }
     }
 
@@ -157,26 +225,13 @@ class TranscribeActivity : Activity() {
         elapsed.text = "Sudah berjalan %d:%02d".format(seconds / 60, seconds % 60)
         status.text = TranscribeState.text
         status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
-        for (v in listOf(languageSpinner, glossaryInput, reviewButton, aiButton)) v.isEnabled = !running
-        Ui.style(reviewButton, main = !running)
+        for (v in listOf(languageSpinner, glossaryInput, aiButton)) v.isEnabled = !running
     }
 
-    private fun start(cut: Cut, confirmed: Boolean = false) {
+    private fun start(cut: Cut) {
         if (TranscribeState.running) return
-        // Di RAM 4 GB sebaiknya satu pekerjaan berat saja; pengguna boleh memaksa setelah diperingatkan.
-        if (ExportState.running && !confirmed) {
-            AlertDialog.Builder(this)
-                .setTitle("Render masih berjalan")
-                .setMessage(
-                    "Transkripsi bersamaan dengan render bisa membuat HP panas, sangat lambat, macet, " +
-                        "atau aplikasi ditutup Android karena RAM penuh. Kedua proses bisa gagal.\n\n" +
-                        "Lebih aman menunggu render selesai.",
-                )
-                .setPositiveButton("Saya yakin, transkrip") { _, _ -> start(cut, confirmed = true) }
-                .setNegativeButton("Tunggu dulu", null)
-                .show()
-            return
-        }
+        // Satu pekerjaan berat saja dalam satu waktu (RAM 4 GB).
+        if (ExportState.running) return toast("Tunggu render selesai dulu.")
         // Android 13+ butuh izin notifikasi agar progres terlihat saat aplikasi ditinggal.
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

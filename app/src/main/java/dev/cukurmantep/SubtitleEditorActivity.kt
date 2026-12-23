@@ -23,6 +23,7 @@ class SubtitleEditorActivity : Activity() {
 
     private lateinit var editor: EditText
     private lateinit var plan: Plan
+    private lateinit var whole: Plan
     private var durationMs = 0L
     private var original = ""
     private var fontSize = DEFAULT_SIZE
@@ -40,7 +41,16 @@ class SubtitleEditorActivity : Activity() {
             finish()
             return
         }
-        plan = stored
+        whole = stored
+        val start = intent.getLongExtra(EXTRA_START, 0L)
+        val end = intent.getLongExtra(EXTRA_END, Long.MAX_VALUE)
+        // Hanya klip yang dipilih; klip lain tidak ikut berubah.
+        plan = stored.copy(clips = stored.clips.filter { it.startMs >= start && it.endMs <= end })
+        if (plan.clips.isEmpty()) {
+            toast("Klip ini belum ada di rencana.")
+            finish()
+            return
+        }
         durationMs = session.videoDurationMs
         original = SubtitleText.toText(plan)
         fontSize = prefs().getFloat(KEY_SIZE, DEFAULT_SIZE)
@@ -95,10 +105,15 @@ class SubtitleEditorActivity : Activity() {
             is SubtitleText.Result.Ok -> {
                 val ok = PlannerInputStore.writeAtomic(
                     File(filesDir, PlannerInputStore.PLAN_FILE),
-                    PlanJson.encode(r.plan),
+                    PlanJson.encode(
+                        whole.copy(
+                            clips = (whole.clips.filterNot { c -> plan.clips.any { it.id == c.id } } + r.plan.clips)
+                                .sortedBy { it.startMs },
+                        ),
+                    ),
                 )
                 if (!ok) return toast("Gagal menyimpan. Cek ruang penyimpanan.")
-                toast("Tersimpan. Buka 5 Render di atas.")
+                toast("Tersimpan. Kalau sudah yakin, kirim ke siap render.")
                 finish()
             }
         }
@@ -156,10 +171,12 @@ class SubtitleEditorActivity : Activity() {
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
-    private companion object {
-        const val KEY_SIZE = "editor_text_size"
-        const val DEFAULT_SIZE = 18f
-        const val MIN_SIZE = 14f
-        const val MAX_SIZE = 34f
+    companion object {
+        const val EXTRA_START = "clip_start"
+        const val EXTRA_END = "clip_end"
+        private const val KEY_SIZE = "editor_text_size"
+        private const val DEFAULT_SIZE = 18f
+        private const val MIN_SIZE = 14f
+        private const val MAX_SIZE = 34f
     }
 }

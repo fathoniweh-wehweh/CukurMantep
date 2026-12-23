@@ -15,7 +15,6 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -30,6 +29,7 @@ import dev.cukurmantep.plan.CaptionText
 import dev.cukurmantep.plan.Cut
 import dev.cukurmantep.plan.CutList
 import dev.cukurmantep.plan.PlanValidator
+import dev.cukurmantep.plan.RenderedClip
 
 /** Langkah 5: render, sambil tetap bisa menonton video sumber untuk merencanakan potongan berikutnya. */
 class RenderActivity : Activity() {
@@ -43,7 +43,9 @@ class RenderActivity : Activity() {
     private lateinit var position: TextView
     private lateinit var playButton: Button
     private lateinit var renderButton: Button
-    private lateinit var editButton: Button
+    private lateinit var clipList: ClipList
+    private lateinit var emptyInfo: TextView
+    private lateinit var backButton: Button
     private lateinit var captionButton: Button
     private lateinit var progress: ProgressBar
     private lateinit var status: TextView
@@ -53,7 +55,8 @@ class RenderActivity : Activity() {
     private var selected = 0
     private var stopAt = 0L
     private var hasCampaign = false
-    private lateinit var redo: CheckBox
+    private var clips: List<RenderedClip> = emptyList()
+    private var wasRunning = false
     private val ui = Handler(Looper.getMainLooper())
 
     private val tick = object : Runnable {
@@ -79,9 +82,8 @@ class RenderActivity : Activity() {
         val prefs = ProjectFiles.prefs(this)
         val saved = prefs.getString(ProjectFiles.KEY_VIDEO, null) ?: return finish()
         val uri = Uri.parse(saved)
-        cuts = ClipStore.cuts(this)
         videoMs = Nav.duration(this, uri)
-        if (cuts.isEmpty() || videoMs <= 0) return finish()
+        if (videoMs <= 0) return finish()
         Nav.attach(this, Nav.RENDER)
 
         screen = VideoPreview(this)
@@ -105,7 +107,6 @@ class RenderActivity : Activity() {
         timeline = TimelineView(this, draggable = false).apply {
             from = 0L
             to = maxOf(videoMs, 1L)
-            cuts = this@RenderActivity.cuts
             onSeek = { ms ->
                 stopAt = 0L
                 player.seekTo(ms)
@@ -124,34 +125,27 @@ class RenderActivity : Activity() {
             button("+30 dtk") { player.seekTo(player.currentPosition + 30_000) },
         )
 
-        renderButton = button("Render final") { toggleRender() }
+        renderButton = button("Render clip ini") { toggleRender() }
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
         status = TextView(this).apply { setTextIsSelectable(true) }
-        redo = CheckBox(this).apply { text = "Render ulang juga klip yang sudah jadi" }
-        editButton = button("Edit subtitle") {
-            RenderPlan.ensure(this, videoMs, language()) {
-                startActivity(Intent(this, SubtitleEditorActivity::class.java))
+        clipList = ClipList(this) { pick(it) }
+        emptyInfo = TextView(this).apply { text = "Belum ada clip. Kirim dari 4 Transkrip." }
+        backButton = button("Kembalikan ke transkrip") {
+            clips.getOrNull(selected)?.let {
+                ClipStore.setApproved(this, it.file, false)
+                showClips()
             }
         }
         captionButton = button("Salin caption") { copyCaption() }
-        val clips = column()
-        cuts.forEachIndexed { i, cut ->
-            clips.addView(button("Tonton klip ${i + 1}: ${CutList.time(cut.startMs)}-${CutList.time(cut.endMs)}") {
-                selected = i
-                timeline.selected = i
-                drawLayer()
-                player.seekTo(cut.startMs)
-                stopAt = cut.endMs
-                player.play()
-            })
-        }
 
         videoPane = column(screen, position, timeline, transport)
         timeline.layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(this, 36))
         sidePane = ScrollView(this).apply {
             addView(column(
-                Ui.card(this@RenderActivity, "Render final (tempel teks dan subtitle)", redo, renderButton, progress, status, editButton, captionButton),
-                Ui.card(this@RenderActivity, "Klip", clips),
+                Ui.card(
+                    this@RenderActivity, "Siap render",
+                    clipList, emptyInfo, renderButton, progress, status, backButton, captionButton,
+                ),
             ))
         }
         body = LinearLayout(this).apply {
@@ -163,8 +157,7 @@ class RenderActivity : Activity() {
         }
         arrange(resources.configuration)
         setContentView(body)
-        timeline.selected = 0
-        player.seekTo(cuts[0].startMs)
+        showClips()
     }
 
     private fun arrange(config: Configuration) {
@@ -193,53 +186,78 @@ class RenderActivity : Activity() {
         screen.show(cuts.getOrNull(selected)?.title.orEmpty().take(PlanValidator.MAX_CONTEXT_CHARS))
     }
 
+    private fun showClips() {
+        val all = ClipStore.available(this)
+        clips = all.filter { it.approved }
+        cuts = clips.map { Cut(it.startMs, it.endMs, it.title) }
+        selected = selected.coerceIn(0, maxOf(0, clips.size - 1))
+        clipList.show(
+            clips.map {
+                val done = if (it.done.isEmpty()) "" else " \u2713 jadi"
+                "Clip siap render ${all.indexOf(it) + 1}  ${CutList.time(it.startMs)}-${CutList.time(it.endMs)}$done"
+            },
+            selected,
+        )
+        emptyInfo.visibility = if (clips.isEmpty()) View.VISIBLE else View.GONE
+        timeline.cuts = cuts
+        pick(selected)
+    }
+
+    private fun pick(index: Int) {
+        selected = index
+        timeline.selected = index
+        timeline.invalidate()
+        drawLayer()
+        val cut = cuts.getOrNull(index) ?: return
+        stopAt = 0L
+        player.pause()
+        player.seekTo(cut.startMs)
+    }
+
     private fun toggleRender() {
         if (ExportState.running) {
             AlertDialog.Builder(this)
-                .setMessage("Batalkan render? Klip yang sudah selesai tetap tersimpan.")
+                .setMessage("Batalkan render?")
                 .setPositiveButton("Batalkan render") { _, _ -> ExportState.cancelRequested = true }
                 .setNegativeButton("Lanjutkan render", null)
                 .show()
             return
         }
-        if (!TranscribeState.running) return prepare()
+        // Satu pekerjaan berat saja dalam satu waktu (RAM 4 GB).
+        if (TranscribeState.running) return toast("Tunggu transkrip selesai dulu.")
+        val clip = clips.getOrNull(selected) ?: return
+        if (clip.done.isEmpty()) return prepare(clip.file)
         AlertDialog.Builder(this)
-            .setTitle("Transkripsi masih berjalan")
-            .setMessage(
-                "Render bersamaan dengan transkripsi bisa membuat HP panas, sangat lambat, macet, " +
-                    "atau aplikasi ditutup Android karena RAM penuh. Kedua proses bisa gagal.\n\n" +
-                    "Lebih aman menunggu transkripsi selesai.",
-            )
-            .setPositiveButton("Saya yakin, render") { _, _ -> prepare() }
-            .setNegativeButton("Tunggu dulu", null)
+            .setMessage("Clip ini sudah pernah dirender. Render ulang?")
+            .setPositiveButton("Render ulang") { _, _ -> prepare(clip.file) }
+            .setNegativeButton("Batal", null)
             .show()
     }
 
-    private fun prepare() = RenderPlan.ensure(this, videoMs, language()) {
+    private fun prepare(file: String) = RenderPlan.ensure(this, videoMs, language()) {
         val ban = RenderPlan.load(this, videoMs)?.campaign?.aiBan.orEmpty()
         if (ban.isBlank()) {
-            startRender()
+            startRender(file)
         } else {
             AlertDialog.Builder(this)
                 .setTitle("Syarat melarang editing AI")
                 .setMessage("\"$ban\"\n\nKlip ini dipilih oleh AI. Pastikan dulu ke penyelenggara.")
-                .setPositiveButton("Tetap render") { _, _ -> startRender() }
+                .setPositiveButton("Tetap render") { _, _ -> startRender(file) }
                 .setNegativeButton("Jangan dulu", null)
                 .show()
         }
     }
 
-    private fun startRender() {
-        if (ExportState.running) return
+    private fun startRender(file: String) {
+        if (ExportState.running || TranscribeState.running) return
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1003)
         }
+        player.pause()
         ExportState.begin()
-        startForegroundService(
-            Intent(this, ExportService::class.java).putExtra(ExportService.EXTRA_REDO, redo.isChecked),
-        )
+        startForegroundService(Intent(this, ExportService::class.java).putExtra(ExportService.EXTRA_FILE, file))
         showState()
     }
 
@@ -252,9 +270,15 @@ class RenderActivity : Activity() {
 
     private fun showState() {
         val running = ExportState.running
-        renderButton.text = if (running) "Batalkan render" else "Render final"
+        renderButton.text = if (running) "Batalkan render" else "Render clip ini"
         Ui.style(renderButton, main = !running)
-        editButton.isEnabled = !running
+        if (running != wasRunning) {
+            wasRunning = running
+            showClips()
+        }
+        clipList.isEnabled = !running
+        renderButton.isEnabled = running || clips.isNotEmpty()
+        backButton.isEnabled = !running && clips.isNotEmpty()
         captionButton.visibility = if (hasCampaign) View.VISIBLE else View.GONE
         progress.visibility = if (running) View.VISIBLE else View.GONE
         val percent = ExportState.percent
@@ -269,7 +293,7 @@ class RenderActivity : Activity() {
         if (!::screen.isInitialized) return
         hasCampaign = RenderPlan.load(this, videoMs)?.campaign != null
         screen.reload()
-        drawLayer()
+        showClips()
         ui.post(tick)
     }
 

@@ -428,13 +428,9 @@ class CutActivity : Activity() {
         val start = cut.startMs / 1000 * 1000
         val end = cut.endMs / 1000 * 1000
         if (end - start < 1000) return toast("Clip terlalu pendek.")
-        if (!TranscribeState.running) return checkUsed(cut.copy(startMs = start, endMs = end))
-        AlertDialog.Builder(this)
-            .setTitle("Transkripsi masih berjalan")
-            .setMessage("Render bersamaan bisa membuat HP panas, macet, atau aplikasi ditutup karena RAM penuh.")
-            .setPositiveButton("Tetap render") { _, _ -> checkUsed(cut.copy(startMs = start, endMs = end)) }
-            .setNegativeButton("Tunggu dulu", null)
-            .show()
+        // Satu pekerjaan berat saja dalam satu waktu (RAM 4 GB).
+        if (TranscribeState.running) return toast("Tunggu transkrip selesai dulu.")
+        checkUsed(cut.copy(startMs = start, endMs = end))
     }
 
     /** Area yang sebagian besar sudah jadi klip hanya boleh mengganti hasil lama, bukan menambah. */

@@ -14,6 +14,8 @@ data class RenderedClip(
     val file: String = "",
     /** Penanda isi render final terakhir; kosong = belum pernah. */
     val done: String = "",
+    /** Teks sudah diperiksa dan klip dikirim ke daftar siap render. */
+    val approved: Boolean = false,
 )
 
 /** Area video yang sudah dipakai jadi klip. Kotlin murni. */

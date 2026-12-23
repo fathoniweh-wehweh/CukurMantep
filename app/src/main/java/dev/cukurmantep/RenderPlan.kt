@@ -71,12 +71,17 @@ object RenderPlan {
     }
 
     /** Pastikan rencana tersimpan sesuai dengan potongan sekarang, lalu jalankan [then]. */
-    fun ensure(activity: Activity, videoMs: Long, language: String, confirmed: Boolean = false, then: () -> Unit) {
+    fun ensure(activity: Activity, videoMs: Long, language: String, then: () -> Unit) {
         val prefs = ProjectFiles.prefs(activity)
         val video = prefs.getString(ProjectFiles.KEY_VIDEO, "").orEmpty()
         val cuts = ClipStore.cuts(activity)
         val old = session(activity, video)
-        if (prefs.getString(KEY_SOURCE, null) == sourceKey(activity) && load(activity, videoMs) != null) return then()
+        val saved = load(activity, videoMs)
+        // Setiap klip jadi harus ada di rencana.
+        val complete = saved != null && cuts.all { c ->
+            saved.clips.any { it.startMs >= c.startMs && it.endMs <= c.endMs }
+        }
+        if (complete && prefs.getString(KEY_SOURCE, null) == sourceKey(activity)) return then()
         if (ExportState.running) return toast(activity, "Tunggu render selesai dulu.")
 
         val plan = when (val r = ManualPlan.build(cuts, videoMs, old?.transcript?.segments.orEmpty())) {
@@ -99,29 +104,15 @@ object RenderPlan {
             null
         }
         val merged = PlanCarry.merge(plan, before)
-        val warnings = ArrayList<String>()
-        val missing = cuts.indices.filterNot { transcribed(old, cuts[it]) }
-        if (missing.isNotEmpty() && missing.size < cuts.size) {
-            warnings += "Klip ${missing.joinToString { "${it + 1}" }} belum ditranskrip, jadi subtitlenya tidak lengkap."
-        }
-        if (!confirmed && warnings.isNotEmpty()) {
-            AlertDialog.Builder(activity)
-                .setMessage(warnings.joinToString("\n\n"))
-                .setPositiveButton("Lanjutkan") { _, _ -> ensure(activity, videoMs, language, true, then) }
-                .setNegativeButton("Batal", null)
-                .show()
-            return
-        }
-
         val session = old ?: SavedSession(
             videoDurationMs = videoMs,
             glossary = emptyList(),
             transcript = Transcript(language, "manual", emptyList()),
             videoUri = video,
         )
-        val saved = PlannerInputStore.saveInput(File(activity.filesDir, PlannerInputStore.INPUT_FILE), session) &&
+        val stored = PlannerInputStore.saveInput(File(activity.filesDir, PlannerInputStore.INPUT_FILE), session) &&
             PlannerInputStore.writeAtomic(planFile, PlanJson.encode(merged))
-        if (!saved) return toast(activity, "Gagal menyimpan. Cek ruang penyimpanan.")
+        if (!stored) return toast(activity, "Gagal menyimpan. Cek ruang penyimpanan.")
         remember(activity)
         ExportState.text = ""
 

@@ -38,7 +38,7 @@ Model suara Whisper (sekitar 60 MB) diunduh terpisah saat pertama dipakai.
 
 Area yang sudah dirender ditandai kuning di garis waktu. Klip baru boleh memakai ulang paling banyak separuhnya.
 
-Kelima langkah ada di kepala aplikasi dan bisa diketuk langsung. Menjalankan transkripsi dan render bersamaan boleh, tetapi muncul peringatan dulu.
+Kelima langkah ada di kepala aplikasi dan bisa diketuk langsung. Transkripsi dan render tidak bisa berjalan bersamaan. Klip diproses satu per satu: daftar siap transkrip, periksa teks, kirim ke siap render.
 
 Catatan:
 

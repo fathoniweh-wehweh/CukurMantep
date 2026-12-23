@@ -57,6 +57,10 @@ object ClipStore {
         return true
     }
 
+    fun setApproved(context: Context, file: String, approved: Boolean) {
+        store(context, all(context).map { if (it.file == file) it.copy(approved = approved) else it })
+    }
+
     fun markDone(context: Context, file: String, done: String) {
         store(context, all(context).map { if (it.file == file) it.copy(done = done) else it })
     }
