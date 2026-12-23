@@ -27,7 +27,14 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import dev.cukurmantep.plan.ClipRanges
+import dev.cukurmantep.plan.CutList
+import dev.cukurmantep.plan.ManualPlan
 import dev.cukurmantep.plan.MomentPrompt
+import dev.cukurmantep.plan.PlanJson
+import dev.cukurmantep.plan.PlannerInputStore
+import dev.cukurmantep.plan.SavedSession
+import dev.cukurmantep.transcribe.Transcript
+import java.io.File
 
 /**
  * Layar utama, sengaja minim tombol:
@@ -45,6 +52,7 @@ class MainActivity : Activity() {
     private lateinit var pickButton: Button
     private lateinit var videoInfo: TextView
     private lateinit var cutButton: Button
+    private lateinit var manualButton: Button
     private var videoUri: Uri? = null
     private var videoMs = 0L
     private lateinit var linkInput: EditText
@@ -76,6 +84,11 @@ class MainActivity : Activity() {
             setOnClickListener { openCutter() }
         }
         Ui.style(cutButton, main = false)
+        manualButton = Button(this).apply {
+            text = "Buat klip tanpa AI"
+            setOnClickListener { createManualPlan() }
+        }
+        Ui.style(manualButton, main = false)
         mainButton = Button(this).apply {
             setOnClickListener {
                 if (TranscribeState.running) TranscribeState.cancelRequested = true else confirmTranscribe()
@@ -127,7 +140,7 @@ class MainActivity : Activity() {
             val pad = Ui.dp(this@MainActivity, 12)
             setPadding(pad, pad, pad, pad)
             addView(Ui.steps(this@MainActivity, 1))
-            addView(Ui.card(this@MainActivity, "Video", languageSpinner, pickButton, videoInfo, glossaryInput, linkInput, momentButton, rangesInput, cutButton, mainButton, progress, elapsed, plannerButton, status))
+            addView(Ui.card(this@MainActivity, "Video", languageSpinner, pickButton, videoInfo, glossaryInput, linkInput, momentButton, rangesInput, cutButton, manualButton, mainButton, progress, elapsed, plannerButton, status))
         }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
@@ -154,6 +167,7 @@ class MainActivity : Activity() {
         pickButton.text = if (videoUri == null) "1. Pilih video" else "1. Ganti video"
         pickButton.isEnabled = !running
         cutButton.isEnabled = !running && videoUri != null
+        manualButton.isEnabled = !running && videoUri != null
         plannerButton.visibility = if (!running && TranscribeState.ready) View.VISIBLE else View.GONE
         glossaryInput.isEnabled = !running
         rangesInput.isEnabled = !running
@@ -259,6 +273,73 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION")
         startActivityForResult(intent, REQUEST_CUT)
     }
+
+    /**
+     * Potongan di kolom rentang langsung jadi rencana klip, tanpa AI. Bila video ini sudah
+     * ditranskrip di HP, teksnya ikut menjadi subtitle.
+     */
+    private fun createManualPlan(confirmed: Boolean = false) {
+        val uri = videoUri ?: return
+        if (ExportState.running) return toast("Tunggu pemotongan video selesai dulu.")
+        if (videoMs <= 0) return toast("Durasi video tidak terbaca.")
+        val cuts = CutList.parse(rangesInput.text.toString())
+        if (cuts.isNullOrEmpty()) {
+            return toast("Tandai potongan dulu lewat \"Cek dan geser potongan\", atau ketik: 02:10-03:40")
+        }
+
+        val inputFile = File(filesDir, PlannerInputStore.INPUT_FILE)
+        val planFile = File(filesDir, PlannerInputStore.PLAN_FILE)
+        val old = PlannerInputStore.loadInput(inputFile)?.takeIf { it.videoUri == uri.toString() }
+        val plan = when (val r = ManualPlan.build(cuts, videoMs, old?.transcript?.segments.orEmpty())) {
+            is ManualPlan.Result.Ok -> r.plan
+            is ManualPlan.Result.Error -> {
+                AlertDialog.Builder(this)
+                    .setTitle("Potongan belum pas")
+                    .setMessage(r.errors.take(8).joinToString("\n") { "- $it" })
+                    .setPositiveButton("Perbaiki", null)
+                    .show()
+                return
+            }
+        }
+
+        // Jangan diam-diam membuang rencana atau hasil edit, atau membuat subtitle bolong.
+        val warnings = ArrayList<String>()
+        if (planFile.isFile) warnings += "Rencana dan hasil edit subtitle yang tersimpan akan diganti."
+        val ranges = old?.ranges.orEmpty()
+        if (ranges.isNotEmpty() && plan.clips.any { c -> ranges.none { c.startMs >= it[0] && c.endMs <= it[1] } }) {
+            warnings += "Ada potongan di luar bagian yang sudah ditranskrip, jadi subtitlenya tidak lengkap. " +
+                "Tulis subtitle lagi bila perlu."
+        }
+        if (!confirmed && warnings.isNotEmpty()) {
+            AlertDialog.Builder(this)
+                .setMessage(warnings.joinToString("\n\n"))
+                .setPositiveButton("Lanjutkan") { _, _ -> createManualPlan(confirmed = true) }
+                .setNegativeButton("Batal", null)
+                .show()
+            return
+        }
+
+        val session = old ?: SavedSession(
+            videoDurationMs = videoMs,
+            glossary = emptyList(),
+            transcript = Transcript(LANGUAGES[languageSpinner.selectedItemPosition].second, "manual", emptyList()),
+            videoUri = uri.toString(),
+        )
+        val saved = PlannerInputStore.saveInput(inputFile, session) &&
+            PlannerInputStore.writeAtomic(planFile, PlanJson.encode(plan))
+        if (!saved) return toast("Gagal menyimpan. Cek ruang penyimpanan.")
+        ExportState.text = ""
+
+        // Teks wajib dari kampanye sebelumnya tidak boleh ikut tertempel tanpa sengaja.
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        if (prefs.getBoolean(PlannerActivity.KEY_TEXT_FROM_CAMPAIGN, false)) {
+            HeaderText.save(this, "")
+            prefs.edit().putBoolean(PlannerActivity.KEY_TEXT_FROM_CAMPAIGN, false).apply()
+        }
+        startActivity(Intent(this, PlannerActivity::class.java))
+    }
+
+    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
     /** Nama dan durasi, untuk dicocokkan dengan video di link. */
     private fun showVideo(uri: Uri) {

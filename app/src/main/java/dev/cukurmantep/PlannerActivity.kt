@@ -271,9 +271,14 @@ class PlannerActivity : Activity() {
             stepView = Ui.steps(this@PlannerActivity, 2)
             addView(stepView)
             addView(subtitleCard)
-            addView(Ui.card(this@PlannerActivity, "Pengaturan klip", videoInfo, lengthSpinner, customRow, countInfo, requestInfo))
-            addView(Ui.card(this@PlannerActivity, "Kirim ke AI", campaignCheck, translateSpinner, advancedButton, advanced, sendButton, copyButton))
-            addView(Ui.card(this@PlannerActivity, "Jawaban AI", answerInput, checkButton, correctionButton, resetButton, resultView))
+            // Klip manual tanpa transkrip: tidak ada yang bisa dikirim ke AI, jadi kartunya tidak ditampilkan.
+            if (data != null && data.transcript.segments.isEmpty()) {
+                addView(Ui.card(this@PlannerActivity, "Potongan", videoInfo, resultView))
+            } else {
+                addView(Ui.card(this@PlannerActivity, "Pengaturan klip", videoInfo, lengthSpinner, customRow, countInfo, requestInfo))
+                addView(Ui.card(this@PlannerActivity, "Kirim ke AI", campaignCheck, translateSpinner, advancedButton, advanced, sendButton, copyButton))
+                addView(Ui.card(this@PlannerActivity, "Jawaban AI", answerInput, checkButton, correctionButton, resetButton, resultView))
+            }
         }
         for (b in listOf(sendButton, copyButton, checkButton, correctionButton, resetButton, editButton, exportButton, advancedButton, styleButton, captionButton)) {
             Ui.style(b, main = false)
@@ -686,19 +691,19 @@ class PlannerActivity : Activity() {
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
-    private companion object {
-        const val PREFS = "cukurmantep"
-        const val KEY_LENGTH = "clip_preset"
-        const val KEY_MIN = "clip_min_seconds"
-        const val KEY_MAX = "clip_max_seconds"
-        const val KEY_URL = "video_url"
-        const val KEY_URL_VIDEO = "video_url_for"
-        const val KEY_WISH = "ai_wish"
-        const val KEY_TRANSLATE = "translate_id"
-        const val KEY_CAMPAIGN = "has_campaign"
+    companion object {
         const val KEY_TEXT_FROM_CAMPAIGN = "text_from_campaign"
-        const val SCHEMA_ASSET = "plan.schema.json"
-        const val MAX_ERRORS_ON_SCREEN = 12
-        const val MIN_ANSWER_CHARS = 30
+        private const val PREFS = "cukurmantep"
+        private const val KEY_LENGTH = "clip_preset"
+        private const val KEY_MIN = "clip_min_seconds"
+        private const val KEY_MAX = "clip_max_seconds"
+        private const val KEY_URL = "video_url"
+        private const val KEY_URL_VIDEO = "video_url_for"
+        private const val KEY_WISH = "ai_wish"
+        private const val KEY_TRANSLATE = "translate_id"
+        private const val KEY_CAMPAIGN = "has_campaign"
+        private const val SCHEMA_ASSET = "plan.schema.json"
+        private const val MAX_ERRORS_ON_SCREEN = 12
+        private const val MIN_ANSWER_CHARS = 30
     }
 }
