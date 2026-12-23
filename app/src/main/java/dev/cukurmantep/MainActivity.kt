@@ -47,7 +47,14 @@ class MainActivity : Activity() {
 
     private lateinit var status: TextView
     private lateinit var glossaryInput: EditText
-    private lateinit var rangesInput: EditText
+    /** Potongan dibuat di layar potongan; di sini hanya disimpan. */
+    private var rangesText = ""
+        set(value) {
+            field = value
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_RANGES, value).apply()
+            val count = CutList.parse(value)?.size ?: 0
+            cutButton.text = if (count > 0) "Potongan clip ($count)" else "Potongan clip"
+        }
     private lateinit var mainButton: Button
     private lateinit var pickButton: Button
     private lateinit var videoInfo: TextView
@@ -80,7 +87,7 @@ class MainActivity : Activity() {
         pickButton = Button(this).apply { setOnClickListener { pickVideo() } }
         videoInfo = TextView(this)
         cutButton = Button(this).apply {
-            text = "Cek dan geser potongan"
+            text = "Potongan clip"
             setOnClickListener { openCutter() }
         }
         Ui.style(cutButton, main = false)
@@ -103,11 +110,6 @@ class MainActivity : Activity() {
         glossaryInput = EditText(this).apply {
             hint = "Nama dan istilah khusus (opsional), pisahkan dengan koma"
             setText(savedGlossary)
-        }
-        rangesInput = EditText(this).apply {
-            hint = "Rentang klip (opsional), satu per baris: 02:10-03:40"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            minLines = 2
         }
         linkInput = EditText(this).apply {
             hint = "Link video YouTube (untuk minta momen ke AI)"
@@ -140,12 +142,13 @@ class MainActivity : Activity() {
             val pad = Ui.dp(this@MainActivity, 12)
             setPadding(pad, pad, pad, pad)
             addView(Ui.steps(this@MainActivity, 1))
-            addView(Ui.card(this@MainActivity, "Video", languageSpinner, pickButton, videoInfo, glossaryInput, linkInput, momentButton, rangesInput, cutButton, manualButton, mainButton, progress, elapsed, plannerButton, status))
+            addView(Ui.card(this@MainActivity, "Video", languageSpinner, pickButton, videoInfo, glossaryInput, linkInput, momentButton, cutButton, manualButton, mainButton, progress, elapsed, plannerButton, status))
         }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
             addView(root)
         })
+        rangesText = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_RANGES, "").orEmpty()
         getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_VIDEO, null)?.let { showVideo(Uri.parse(it)) }
         render()
     }
@@ -170,7 +173,6 @@ class MainActivity : Activity() {
         manualButton.isEnabled = !running && videoUri != null
         plannerButton.visibility = if (!running && TranscribeState.ready) View.VISIBLE else View.GONE
         glossaryInput.isEnabled = !running
-        rangesInput.isEnabled = !running
         linkInput.isEnabled = !running
         momentButton.isEnabled = !running
         progress.visibility = if (running) View.VISIBLE else View.GONE
@@ -205,7 +207,7 @@ class MainActivity : Activity() {
             .setPrimaryClip(ClipData.newPlainText("Permintaan momen", prompt))
         Toast.makeText(
             this,
-            "Tersalin. Lampirkan file syarat di chat AI, lalu tempel jawabannya ke kolom rentang.",
+            "Tersalin. Lampirkan file syarat di chat AI, lalu tempel jawabannya di layar Potongan clip.",
             Toast.LENGTH_LONG,
         ).show()
         val send = Intent(Intent.ACTION_SEND).apply {
@@ -229,7 +231,7 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_CUT && resultCode == RESULT_OK) {
             val ranges = data?.getStringExtra(CutActivity.EXTRA_RANGES) ?: return
-            rangesInput.setText(ranges)
+            rangesText = ranges
             return
         }
         if (requestCode != REQUEST_PICK || resultCode != RESULT_OK) return
@@ -244,7 +246,7 @@ class MainActivity : Activity() {
 
         // Rentang dan transkrip milik video lama tidak berlaku untuk video lain.
         if (uri != videoUri) {
-            rangesInput.setText("")
+            rangesText = ""
             TranscribeState.ready = false
             TranscribeState.text = "Video siap. Minta momen ke AI, lalu tulis subtitle."
         }
@@ -260,13 +262,13 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Tunggu pemotongan video selesai dulu.", Toast.LENGTH_LONG).show()
             return
         }
-        if (ClipRanges.parse(rangesInput.text.toString()) == null) {
-            Toast.makeText(this, "Rentang klip tidak terbaca. Contoh: 02:10-03:40", Toast.LENGTH_LONG).show()
+        if (ClipRanges.parse(rangesText) == null) {
+            Toast.makeText(this, "Potongan tidak terbaca.", Toast.LENGTH_LONG).show()
             return
         }
         val intent = Intent(this, CutActivity::class.java).apply {
             setData(uri)
-            putExtra(CutActivity.EXTRA_RANGES, rangesInput.text.toString())
+            putExtra(CutActivity.EXTRA_RANGES, rangesText)
             putExtra(CutActivity.EXTRA_DURATION, videoMs)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -282,9 +284,9 @@ class MainActivity : Activity() {
         val uri = videoUri ?: return
         if (ExportState.running) return toast("Tunggu pemotongan video selesai dulu.")
         if (videoMs <= 0) return toast("Durasi video tidak terbaca.")
-        val cuts = CutList.parse(rangesInput.text.toString())
+        val cuts = CutList.parse(rangesText)
         if (cuts.isNullOrEmpty()) {
-            return toast("Tandai potongan dulu lewat \"Cek dan geser potongan\", atau ketik: 02:10-03:40")
+            return toast("Tandai clip dulu di \"Potongan clip\".")
         }
 
         val inputFile = File(filesDir, PlannerInputStore.INPUT_FILE)
@@ -370,7 +372,7 @@ class MainActivity : Activity() {
 
     /** Video panjang tanpa rentang berarti transkripsi penuh: diingatkan dulu. */
     private fun confirmTranscribe() {
-        val ranges = ClipRanges.parse(rangesInput.text.toString())
+        val ranges = ClipRanges.parse(rangesText)
         // Salah ketik diketahui sekarang, bukan setelah menunggu lama.
         if (ranges == null) {
             Toast.makeText(this, "Rentang klip tidak terbaca. Contoh: 02:10-03:40", Toast.LENGTH_LONG).show()
@@ -379,8 +381,8 @@ class MainActivity : Activity() {
         if (ranges.isNotEmpty() || videoMs < LONG_VIDEO_MS) return startTranscribe()
         AlertDialog.Builder(this)
             .setTitle("Transkrip seluruh video?")
-            .setMessage("Video ini panjang dan rentang klip masih kosong. Prosesnya lama dan HP bisa panas.")
-            .setNegativeButton("Isi rentang dulu", null)
+            .setMessage("Video ini panjang dan potongan clip masih kosong. Prosesnya lama dan HP bisa panas.")
+            .setNegativeButton("Potong dulu", null)
             .setPositiveButton("Tetap lanjut") { _, _ -> startTranscribe() }
             .show()
     }
@@ -412,7 +414,7 @@ class MainActivity : Activity() {
             setData(uri)
             putExtra(TranscribeService.EXTRA_GLOSSARY, glossaryRaw)
             putExtra(TranscribeService.EXTRA_LANGUAGE, language)
-            putExtra(TranscribeService.EXTRA_RANGES, rangesInput.text.toString())
+            putExtra(TranscribeService.EXTRA_RANGES, rangesText)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         startForegroundService(svc)
@@ -427,6 +429,7 @@ class MainActivity : Activity() {
         const val KEY_GLOSSARY = "glossary"
         const val KEY_LANGUAGE = "video_language"
         const val KEY_VIDEO = "video_uri"
+        const val KEY_RANGES = "cut_ranges"
         const val LONG_VIDEO_MS = 20L * 60 * 1000
 
         /** Nama di layar dan kode Whisper. */

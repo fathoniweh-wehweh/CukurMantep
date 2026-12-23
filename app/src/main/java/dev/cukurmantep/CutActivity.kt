@@ -145,7 +145,7 @@ class CutActivity : Activity() {
         val limits = row(label("Min dtk"), minInput, label("Maks dtk (0 = bebas)"), maxInput)
 
         textInput = EditText(this).apply {
-            hint = "Clip 1 02:10-03:05 | judul"
+            hint = "Tempel momen dari AI atau ketik: Clip 1 02:10-03:05 | judul"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             minLines = 3
         }
