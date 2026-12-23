@@ -63,7 +63,7 @@ class MainActivity : Activity() {
     private lateinit var partInput: EditText
     private lateinit var preview: TextView
     private lateinit var agreeButton: Button
-    private lateinit var newButton: Button
+    private lateinit var homeButton: Button
 
     private var videoUri: Uri? = null
     private var videoMs = 0L
@@ -164,7 +164,7 @@ class MainActivity : Activity() {
         modeGroup.check(if (prefs.getBoolean(KEY_MANUAL, false)) manualOption.id else aiOption.id)
         modeGroup.setOnCheckedChangeListener { _, _ -> showMode() }
 
-        newButton = button("Proyek baru") { confirmNewProject() }
+        homeButton = button("Daftar proyek") { openHome() }
 
         prefs.getString(KEY_REQUIREMENT_FILES, "").orEmpty()
             .lines().filter { it.isNotEmpty() }.forEach { requirementFiles.add(Uri.parse(it)) }
@@ -185,7 +185,7 @@ class MainActivity : Activity() {
         // Layar lebar (tablet mendatar): dua kolom supaya tidak perlu banyak menggulir.
         val wide = resources.configuration.screenWidthDp >= 840
         val left = column(projectCard)
-        val right = column(linkCard, cutCard, newButton, version)
+        val right = column(linkCard, cutCard, homeButton, version)
         val root = LinearLayout(this).apply {
             orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             val pad = Ui.dp(this@MainActivity, 12)
@@ -353,34 +353,13 @@ class MainActivity : Activity() {
         then()
     }
 
-    private fun confirmNewProject() {
-        AlertDialog.Builder(this)
-            .setTitle("Mulai proyek baru?")
-            .setMessage("Isian di layar ini dikosongkan. File dan klip yang sudah tersimpan di HP tidak dihapus.")
-            .setPositiveButton("Kosongkan") { _, _ ->
-                for (field in listOf(nameInput, requirementInput, linkInput, answerInput, partInput)) {
-                    field.setText("")
-                }
-                requirementFiles.clear()
-                saveRequirementFiles()
-                videoUri = null
-                videoMs = 0L
-                videoInfo.text = "Belum ada video."
-                rangesText = ""
-                TranscribeState.ready = false
-                TranscribeState.text = ""
-                prefs().edit().remove(KEY_VIDEO).remove("glossary").apply()
-                HeaderText.save(this, "")
-                Ornaments.clear(this)
-                FrameSettings.clear(this)
-                prefs().edit().remove(ProjectFiles.KEY_AS_REQUIREMENT).remove(ProjectFiles.KEY_AS_ASSET)
-                    .remove(ProjectFiles.KEY_ASSETS).apply()
-                saveInputs()
-                showPreview()
-                render()
-            }
-            .setNegativeButton("Batal", null)
-            .show()
+    /** Kembali ke daftar proyek; isian disimpan lebih dulu oleh onPause. */
+    private fun openHome() {
+        startActivity(
+            Intent(this, HomeActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        )
+        finish()
     }
 
     private fun showFolder() {
@@ -398,7 +377,7 @@ class MainActivity : Activity() {
         val busy = running || ExportState.running
         val approved = rangesText.isNotEmpty() && videoUri != null
         pickButton.text = if (videoUri == null) "Pilih video" else "Ganti video"
-        for (v in listOf(nameInput, fileButton, clearFilesButton, pickButton, newButton)) v.isEnabled = !busy
+        for (v in listOf(nameInput, fileButton, clearFilesButton, pickButton)) v.isEnabled = !busy
         for (v in listOf(requirementInput, linkInput, momentButton, answerInput, partInput, agreeButton)) {
             v.isEnabled = !running
         }

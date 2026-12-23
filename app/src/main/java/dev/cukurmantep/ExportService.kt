@@ -389,7 +389,7 @@ class ExportService : Service() {
         this,
         1,
         // Kembali ke layar yang terakhir dibuka.
-        packageManager.getLaunchIntentForPackage(packageName)!!,
+        packageManager.getLaunchIntentForPackage(packageName)!!.setPackage(null),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
