@@ -64,6 +64,11 @@ class MainActivity : Activity() {
     private var videoMs = 0L
     private lateinit var linkInput: EditText
     private lateinit var momentButton: Button
+    private lateinit var requirementInput: EditText
+    private lateinit var fileButton: Button
+    private lateinit var clearFilesButton: Button
+    private lateinit var fileInfo: TextView
+    private val requirementFiles = ArrayList<Uri>()
     private lateinit var plannerButton: Button
     private lateinit var progress: ProgressBar
     private lateinit var languageSpinner: Spinner
@@ -115,6 +120,29 @@ class MainActivity : Activity() {
             hint = "Link video YouTube (untuk minta momen ke AI)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
         }
+        requirementInput = EditText(this).apply {
+            hint = "Syarat kampanye: tempel link atau teksnya"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            maxLines = 6
+            setText(getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_REQUIREMENT, ""))
+        }
+        fileInfo = TextView(this)
+        fileButton = Button(this).apply {
+            text = "Tambah file syarat (PDF/gambar/teks)"
+            setOnClickListener { pickRequirementFiles() }
+        }
+        Ui.style(fileButton, main = false)
+        clearFilesButton = Button(this).apply {
+            text = "Hapus file syarat"
+            setOnClickListener {
+                requirementFiles.clear()
+                saveRequirementFiles()
+            }
+        }
+        Ui.style(clearFilesButton, main = false)
+        getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_REQUIREMENT_FILES, "").orEmpty()
+            .lines().filter { it.isNotEmpty() }.forEach { requirementFiles.add(Uri.parse(it)) }
+        showRequirementFiles()
         momentButton = Button(this).apply {
             text = "2. Minta momen ke AI"
             setOnClickListener { askMoments() }
@@ -142,7 +170,7 @@ class MainActivity : Activity() {
             val pad = Ui.dp(this@MainActivity, 12)
             setPadding(pad, pad, pad, pad)
             addView(Ui.steps(this@MainActivity, 1))
-            addView(Ui.card(this@MainActivity, "Video", languageSpinner, pickButton, videoInfo, glossaryInput, linkInput, momentButton, cutButton, manualButton, mainButton, progress, elapsed, plannerButton, status))
+            addView(Ui.card(this@MainActivity, "Video", languageSpinner, pickButton, videoInfo, glossaryInput, linkInput, requirementInput, fileButton, fileInfo, clearFilesButton, momentButton, cutButton, manualButton, mainButton, progress, elapsed, plannerButton, status))
         }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
@@ -158,11 +186,6 @@ class MainActivity : Activity() {
         ui.post(tick)
     }
 
-    override fun onPause() {
-        ui.removeCallbacks(tick)
-        super.onPause()
-    }
-
     private fun render() {
         val running = TranscribeState.running
         mainButton.text = if (running) "Batal" else "3. Tulis subtitle"
@@ -175,6 +198,9 @@ class MainActivity : Activity() {
         glossaryInput.isEnabled = !running
         linkInput.isEnabled = !running
         momentButton.isEnabled = !running
+        requirementInput.isEnabled = !running
+        fileButton.isEnabled = !running
+        clearFilesButton.isEnabled = !running
         progress.visibility = if (running) View.VISIBLE else View.GONE
         val percent = TranscribeState.percent
         // Selama persen belum naik, garisnya dibuat bergerak supaya terlihat masih bekerja.
@@ -195,26 +221,103 @@ class MainActivity : Activity() {
         }
     }
 
-    /** AI ke-1: memilih momen dari link, sebelum transkripsi. Jawabannya ditempel ke kolom rentang. */
-    private fun askMoments() {
+    /** AI ke-1: memilih momen dari link sesuai syarat kampanye. Jawabannya ditempel di layar potongan. */
+    private fun askMoments(confirmed: Boolean = false) {
         val link = linkInput.text.toString().trim()
         if (!link.startsWith("https://") || link.any { it.isWhitespace() }) {
-            Toast.makeText(this, "Isi link video yang diawali https://", Toast.LENGTH_LONG).show()
+            toast("Isi link video yang diawali https://")
             return
         }
-        val prompt = MomentPrompt.build(link)
-        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager)
-            .setPrimaryClip(ClipData.newPlainText("Permintaan momen", prompt))
-        Toast.makeText(
-            this,
-            "Tersalin. Lampirkan file syarat di chat AI, lalu tempel jawabannya di layar Potongan clip.",
-            Toast.LENGTH_LONG,
-        ).show()
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, prompt)
+        val requirements = requirementInput.text.toString().trim()
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_REQUIREMENT, requirements).apply()
+        if (!confirmed && requirements.isEmpty() && requirementFiles.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Belum ada syarat kampanye")
+                .setMessage("AI akan memilih momen tanpa aturan dari pemilik kampanye.")
+                .setNegativeButton("Isi syarat dulu", null)
+                .setPositiveButton("Tetap lanjut") { _, _ -> askMoments(confirmed = true) }
+                .show()
+            return
         }
+        val names = requirementFiles.map { displayName(it) }
+        if (names.any { it == null }) {
+            toast("Ada file syarat yang tidak bisa dibuka. Hapus lalu tambahkan lagi.")
+            return
+        }
+        val prompt = MomentPrompt.build(link, requirements, names.filterNotNull())
+        val clip = ClipData.newPlainText("Permintaan momen", prompt)
+        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
+
+        val send = if (requirementFiles.isEmpty()) {
+            Intent(Intent.ACTION_SEND).apply { type = "text/plain" }
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "*/*"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(requirementFiles))
+                // ClipData diperlukan supaya izin baca ikut diteruskan ke aplikasi AI.
+                val grant = ClipData.newRawUri("Syarat", requirementFiles[0])
+                requirementFiles.drop(1).forEach { grant.addItem(ClipData.Item(it)) }
+                clipData = grant
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        send.putExtra(Intent.EXTRA_TEXT, prompt)
+        toast("Perintah tersalin. Cek di chat AI: file sudah terlampir? Bila teksnya kosong, tempel.")
         startActivity(Intent.createChooser(send, "Kirim ke AI"))
+    }
+
+    private fun pickRequirementFiles() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/*", "text/*"))
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, REQUEST_FILES)
+    }
+
+    private fun addRequirementFiles(data: Intent) {
+        val many = data.clipData
+        val picked = if (many != null) {
+            (0 until many.itemCount).map { many.getItemAt(it).uri }
+        } else {
+            listOfNotNull(data.data)
+        }
+        for (uri in picked) {
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {
+            }
+            if (uri !in requirementFiles) requirementFiles.add(uri)
+        }
+        saveRequirementFiles()
+    }
+
+    private fun saveRequirementFiles() {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putString(KEY_REQUIREMENT_FILES, requirementFiles.joinToString("\n")).apply()
+        showRequirementFiles()
+    }
+
+    private fun showRequirementFiles() {
+        fileInfo.text = requirementFiles.joinToString("\n") { displayName(it) ?: "(file tidak bisa dibuka)" }
+        val visible = if (requirementFiles.isEmpty()) View.GONE else View.VISIBLE
+        fileInfo.visibility = visible
+        clearFilesButton.visibility = visible
+    }
+
+    private fun displayName(uri: Uri): String? = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+    }.getOrNull()
+
+    override fun onPause() {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putString(KEY_REQUIREMENT, requirementInput.text.toString()).apply()
+        ui.removeCallbacks(tick)
+        super.onPause()
     }
 
     private fun pickVideo() {
@@ -232,6 +335,10 @@ class MainActivity : Activity() {
         if (requestCode == REQUEST_CUT && resultCode == RESULT_OK) {
             val ranges = data?.getStringExtra(CutActivity.EXTRA_RANGES) ?: return
             rangesText = ranges
+            return
+        }
+        if (requestCode == REQUEST_FILES && resultCode == RESULT_OK) {
+            data?.let { addRequirementFiles(it) }
             return
         }
         if (requestCode != REQUEST_PICK || resultCode != RESULT_OK) return
@@ -424,12 +531,15 @@ class MainActivity : Activity() {
     private companion object {
         const val REQUEST_PICK = 1002
         const val REQUEST_CUT = 1004
+        const val REQUEST_FILES = 1005
         const val REQUEST_NOTIF = 1003
         const val PREFS = "cukurmantep"
         const val KEY_GLOSSARY = "glossary"
         const val KEY_LANGUAGE = "video_language"
         const val KEY_VIDEO = "video_uri"
         const val KEY_RANGES = "cut_ranges"
+        const val KEY_REQUIREMENT = "campaign_requirement"
+        const val KEY_REQUIREMENT_FILES = "campaign_files"
         const val LONG_VIDEO_MS = 20L * 60 * 1000
 
         /** Nama di layar dan kode Whisper. */
