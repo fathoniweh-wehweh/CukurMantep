@@ -5,16 +5,19 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
+import android.text.Html
 import android.text.InputFilter
 import android.text.InputType
 import android.text.TextWatcher
@@ -33,14 +36,18 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import java.io.Reader
+import java.util.zip.ZipInputStream
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
+import dev.cukurmantep.plan.AssetKind
 import dev.cukurmantep.plan.AssetLayout
 import dev.cukurmantep.plan.Cut
 import dev.cukurmantep.plan.CutList
+import dev.cukurmantep.plan.DocText
 import dev.cukurmantep.plan.HeaderLayout
 import dev.cukurmantep.plan.PlanValidator
 
@@ -61,7 +68,7 @@ class CutActivity : Activity() {
     private lateinit var assetList: LinearLayout
     private lateinit var checkList: LinearLayout
     private lateinit var headerInput: EditText
-    private var logo: Bitmap? = null
+    private var placed: List<Ornaments.Placed> = emptyList()
     private var videoRatio = 0f
     private var drawnKey = ""
     private lateinit var body: LinearLayout
@@ -112,7 +119,7 @@ class CutActivity : Activity() {
                 if (r - l != or - ol || b - t != ob - ot) post { fitVideo() }
             }
         }
-        logo = Logo.load(this)
+        placed = Ornaments.load(this)
         player = ExoPlayer.Builder(this).build()
         player.setVideoTextureView(texture)
         player.addListener(object : Player.Listener {
@@ -192,11 +199,12 @@ class CutActivity : Activity() {
         val cutPanel = column(speeds, edges, manage, limits, textInput, apply)
         val assetPanel = buildAssetPanel()
         checkList = column()
-        val panels = listOf("Potong" to cutPanel, "Aset" to assetPanel, "Syarat" to checkList)
+        val panels = listOf("Potong" to cutPanel, "Aset" to assetPanel, "Persyaratan" to checkList)
         val tabs = ArrayList<Button>()
         fun show(index: Int) {
             panels.forEachIndexed { i, p -> p.second.visibility = if (i == index) View.VISIBLE else View.GONE }
             tabs.forEachIndexed { i, b -> Ui.style(b, main = i == index) }
+            if (index == 1) showAssets()
             if (index == 2) showChecklist()
         }
         panels.forEachIndexed { i, p -> tabs.add(button(p.first) { show(i) }) }
@@ -238,7 +246,6 @@ class CutActivity : Activity() {
             player.seekTo(cuts[0].startMs)
         }
         refresh()
-        showAssets()
     }
 
     /** Tegak: video di atas, tombol di bawah. Mendatar: video di kiri, tombol di kanan. */
@@ -287,40 +294,27 @@ class CutActivity : Activity() {
         }
         assetList = column()
         return column(
-            heading("Ditempel ke video"),
-            row(
-                button("Pilih logo") { pick("image/*", REQUEST_LOGO) },
-                button("Hapus logo") {
-                    Logo.remove(this)
-                    logo = null
-                    drawLayer()
-                },
-            ),
-            choice(AssetLayout.CORNERS.map { "Posisi logo: $it" }, Logo.KEY_CORNER, 0),
-            choice(AssetLayout.SIZES.map { "Ukuran logo: ${it.first}" }, Logo.KEY_SIZE, 1),
+            heading("Teks wajib di video"),
             headerInput,
-            heading("Bahan proyek"),
-            button("Tambah bahan") { pick("*/*", REQUEST_ASSET) },
+            button("Tambah aset") { pick(REQUEST_ASSET) },
             assetList,
         )
     }
 
-    private fun choice(items: List<String>, key: String, fallback: Int) = Spinner(this).apply {
+    private fun choice(items: List<String>, selectedItem: Int, onPick: (Int) -> Unit) = Spinner(this).apply {
         adapter = ArrayAdapter(this@CutActivity, android.R.layout.simple_spinner_dropdown_item, items)
-        setSelection(ProjectFiles.prefs(this@CutActivity).getInt(key, fallback))
+        setSelection(selectedItem.coerceIn(0, items.lastIndex))
         onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                ProjectFiles.prefs(this@CutActivity).edit().putInt(key, position).apply()
-                drawLayer()
-            }
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = onPick(position)
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         }
     }
 
-    private fun pick(type: String, request: Int) {
+    private fun pick(request: Int) {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            this.type = type
+            type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
         @Suppress("DEPRECATION")
         startActivityForResult(intent, request)
@@ -329,18 +323,18 @@ class CutActivity : Activity() {
     @Deprecated("Dipakai agar tetap ringan tanpa AndroidX")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        val uri = data?.data ?: return
-        if (resultCode != RESULT_OK) return
-        if (requestCode == REQUEST_LOGO) {
-            if (!Logo.save(this, uri)) return toast("File itu bukan gambar yang bisa dibaca.")
-            logo = Logo.load(this)
-            drawLayer()
+        if (resultCode != RESULT_OK || data == null) return
+        val many = data.clipData
+        val picked = if (many != null) (0 until many.itemCount).map { many.getItemAt(it).uri }
+        else listOfNotNull(data.data)
+        val toRequirement = requestCode == REQUEST_REQUIREMENT
+        for (uri in picked) {
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            ProjectFiles.move(this, uri, toRequirement)
         }
-        // Logo juga bahan proyek, jadi ikut disimpan ke folder.
-        runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        val all = (ProjectFiles.uris(this, ProjectFiles.KEY_ASSETS) + uri).distinct()
+        val all = (ProjectFiles.uris(this, ProjectFiles.KEY_ASSETS) + picked).distinct()
         ProjectFiles.prefs(this).edit().putString(ProjectFiles.KEY_ASSETS, all.joinToString("\n")).apply()
-        showAssets()
+        if (toRequirement) showChecklist() else showAssets()
         saveFiles()
     }
 
@@ -348,17 +342,89 @@ class CutActivity : Activity() {
         ui.post { toast("$n bahan gagal disimpan ke folder proyek.") }
     }
 
-    private fun projectUris() =
-        (ProjectFiles.uris(this, ProjectFiles.KEY_REQUIREMENT_FILES) +
-            ProjectFiles.uris(this, ProjectFiles.KEY_ASSETS)).distinct()
+    private fun nameOf(uri: Uri) = ProjectFiles.displayName(this, uri) ?: "(file tidak bisa dibuka)"
 
-    /** Daftar bahan; ketuk untuk melihat isinya. */
+    private fun kindOf(uri: Uri) =
+        AssetKind.kind(nameOf(uri), runCatching { contentResolver.getType(uri) }.getOrNull())
+
+    /** Semua aset kampanye, dikelompokkan menurut jenisnya. */
     private fun showAssets() {
         assetList.removeAllViews()
-        assetList.addView(label("Folder: ${ProjectFiles.folder(this)}"))
-        for (uri in projectUris()) {
-            val name = ProjectFiles.displayName(this, uri) ?: "(file tidak bisa dibuka)"
-            assetList.addView(button(name) { open(uri) })
+        val files = ProjectFiles.files(this, requirement = false)
+        val entries = Ornaments.list(this)
+        if (files.isEmpty() && entries.isEmpty()) {
+            assetList.addView(label("Belum ada aset. Tambahkan logo, ornamen, musik, atau teks dari pemilik kampanye."))
+        }
+        if (entries.any { it.uri == Ornaments.LEGACY }) {
+            assetList.addView(heading("Logo lama"))
+            addPlacement(Ornaments.LEGACY)
+        }
+        for ((kind, group) in files.groupBy { kindOf(it) }.toSortedMap()) {
+            assetList.addView(heading(kind.label))
+            for (uri in group) addAsset(uri, kind)
+        }
+    }
+
+    private fun addAsset(uri: Uri, kind: AssetKind.Kind) {
+        assetList.addView(label(nameOf(uri)))
+        val id = uri.toString()
+        val actions = arrayListOf<View>(
+            button("Buka") { open(uri) },
+            button("Ke persyaratan") {
+                Ornaments.remove(this, id)
+                redrawImages()
+                ProjectFiles.move(this, uri, true)
+                showAssets()
+            },
+        )
+        val used = Ornaments.list(this).any { it.uri == id }
+        if (kind == AssetKind.Kind.IMAGE && !used) actions.add(0, button("Pasang") { place(uri) })
+        if (kind == AssetKind.Kind.TEXT) actions.add(0, button("Jadi teks wajib") { useAsHeader(uri) })
+        assetList.addView(row(*actions.toTypedArray()))
+        if (used) addPlacement(id)
+        if (kind == AssetKind.Kind.AUDIO || kind == AssetKind.Kind.VIDEO || kind == AssetKind.Kind.FONT) {
+            assetList.addView(label("Disimpan di proyek, belum ikut dirender."))
+        }
+    }
+
+    /** Posisi, ukuran, dan tombol lepas untuk gambar yang sedang dipasang. */
+    private fun addPlacement(id: String) {
+        val entry = Ornaments.list(this).firstOrNull { it.uri == id } ?: return
+        var corner = entry.corner
+        var size = entry.size
+        fun apply() {
+            Ornaments.update(this, id, corner, size)
+            redrawImages()
+        }
+        assetList.addView(row(
+            choice(AssetLayout.CORNERS, corner) { corner = it; apply() },
+            choice(AssetLayout.SIZES.map { it.first }, size) { size = it; apply() },
+            button("Lepas") {
+                Ornaments.remove(this, id)
+                redrawImages()
+                showAssets()
+            },
+        ))
+    }
+
+    private fun place(uri: Uri) {
+        if (Ornaments.list(this).size >= Ornaments.MAX) return toast("Maksimal ${Ornaments.MAX} gambar di video.")
+        if (!Ornaments.add(this, uri)) return toast("File itu bukan gambar yang bisa dibaca.")
+        redrawImages()
+        showAssets()
+    }
+
+    private fun redrawImages() {
+        placed = Ornaments.load(this)
+        drawLayer()
+    }
+
+    private fun useAsHeader(uri: Uri) {
+        val text = readText(uri)?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }?.joinToString(" ")
+        if (text.isNullOrEmpty()) return toast("Teks tidak terbaca.")
+        headerInput.setText(text.take(HeaderLayout.MAX_PERSISTENT_CHARS))
+        if (text.length > HeaderLayout.MAX_PERSISTENT_CHARS) {
+            toast("Teks dipotong menjadi ${HeaderLayout.MAX_PERSISTENT_CHARS} huruf. Periksa lagi.")
         }
     }
 
@@ -370,28 +436,134 @@ class CutActivity : Activity() {
         runCatching { startActivity(view) }.onFailure { toast("Tidak ada aplikasi untuk membuka file ini.") }
     }
 
-    /** Syarat kampanye per baris, bisa dicentang sambil videonya tetap terlihat. */
+    /** File prosedur dari pemilik kampanye dan daftar centang, sambil videonya tetap terlihat. */
     private fun showChecklist() {
         val prefs = ProjectFiles.prefs(this)
         checkList.removeAllViews()
-        checkList.addView(heading("Status video"))
-        checkList.addView(label(if (logo != null) "Logo: terpasang" else "Logo: belum dipasang"))
+        checkList.addView(label("Gambar terpasang: ${placed.size}"))
         checkList.addView(label(if (headerInput.text.isBlank()) "Teks wajib: kosong" else "Teks wajib: terisi"))
-        checkList.addView(heading("Syarat kampanye"))
-        val lines = prefs.getString(ProjectFiles.KEY_REQUIREMENT, "").orEmpty()
-            .lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        if (lines.isEmpty()) checkList.addView(label("Belum ada syarat berupa teks. Cek file syarat di tab Aset."))
-        val checked = HashSet(prefs.getStringSet(KEY_CHECKED, emptySet()).orEmpty())
-        for (line in lines) {
-            checkList.addView(CheckBox(this).apply {
-                text = line
-                isChecked = line in checked
+
+        val typed = prefs.getString(ProjectFiles.KEY_REQUIREMENT, "").orEmpty()
+        if (typed.isNotBlank()) {
+            checkList.addView(heading("Catatan persyaratan"))
+            addChecks(checkList, typed)
+        }
+        checkList.addView(heading("File prosedur"))
+        checkList.addView(button("Tambah file") { pick(REQUEST_REQUIREMENT) })
+        val files = ProjectFiles.files(this, requirement = true)
+        if (files.isEmpty()) checkList.addView(label("Belum ada file prosedur."))
+        for (uri in files) {
+            val content = column()
+            checkList.addView(label(nameOf(uri)))
+            checkList.addView(row(
+                button("Isi") {
+                    if (content.childCount > 0) content.removeAllViews() else showContent(uri, content)
+                },
+                button("Buka") { open(uri) },
+                button("Ke aset") {
+                    ProjectFiles.move(this, uri, false)
+                    showChecklist()
+                },
+            ))
+            checkList.addView(content)
+        }
+    }
+
+    private fun addChecks(target: LinearLayout, text: String) {
+        val prefs = ProjectFiles.prefs(this)
+        for (line in text.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(MAX_LINES)) {
+            target.addView(CheckBox(this).apply {
+                this.text = line
+                isChecked = line in prefs.getStringSet(KEY_CHECKED, emptySet()).orEmpty()
                 setOnCheckedChangeListener { _, on ->
-                    if (on) checked.add(line) else checked.remove(line)
-                    prefs.edit().putStringSet(KEY_CHECKED, HashSet(checked)).apply()
+                    val old = prefs.getStringSet(KEY_CHECKED, emptySet()).orEmpty()
+                    prefs.edit().putStringSet(KEY_CHECKED, if (on) old + line else old - line).apply()
                 }
             })
         }
+    }
+
+    /** Teks jadi daftar centang; PDF dan gambar ditampilkan. Dibaca hanya saat diminta. */
+    private fun showContent(uri: Uri, target: LinearLayout) {
+        target.addView(label("Membuka..."))
+        val kind = kindOf(uri)
+        val pdf = nameOf(uri).endsWith(".pdf", true) || contentResolver.getType(uri) == "application/pdf"
+        val width = target.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        Thread {
+            val pages = when {
+                pdf -> renderPdf(uri, width)
+                kind == AssetKind.Kind.IMAGE -> listOfNotNull(readImage(uri, width))
+                else -> emptyList()
+            }
+            val text = if (pdf || kind == AssetKind.Kind.IMAGE) null else readText(uri)
+            ui.post {
+                if (isDestroyed) return@post
+                target.removeAllViews()
+                for (page in pages) {
+                    target.addView(ImageView(this).apply {
+                        adjustViewBounds = true
+                        setImageBitmap(page)
+                    }, LinearLayout.LayoutParams(-1, -2))
+                }
+                if (!text.isNullOrBlank()) addChecks(target, text)
+                if (target.childCount == 0) target.addView(label("Isinya tidak bisa ditampilkan di sini. Tekan Buka."))
+            }
+        }.start()
+    }
+
+    private fun renderPdf(uri: Uri, width: Int): List<Bitmap> = runCatching {
+        contentResolver.openFileDescriptor(uri, "r")!!.use { fd ->
+            PdfRenderer(fd).use { pdf ->
+                (0 until minOf(pdf.pageCount, MAX_PAGES)).map { i ->
+                    pdf.openPage(i).use { page ->
+                        val height = width * page.height / page.width
+                        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+                            it.eraseColor(Color.WHITE)
+                            page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        }
+                    }
+                }
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    private fun readImage(uri: Uri, width: Int): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        while (bounds.outWidth / sample > width * 2 || bounds.outHeight / sample > 4096) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, options) }
+    }.getOrNull()
+
+    /** Teks dari file .txt, .html, atau .docx; null bila jenisnya tidak didukung. */
+    private fun readText(uri: Uri): String? = runCatching {
+        val name = nameOf(uri).lowercase()
+        val kind = kindOf(uri)
+        contentResolver.openInputStream(uri)!!.use { input ->
+            when {
+                name.endsWith(".docx") -> {
+                    val zip = ZipInputStream(input)
+                    generateSequence { zip.nextEntry }.firstOrNull { it.name == "word/document.xml" }
+                        ?.let { DocText.fromXml(zip.reader().readLimited()) }
+                }
+                name.endsWith(".html") || name.endsWith(".htm") ->
+                    Html.fromHtml(input.reader().readLimited(), Html.FROM_HTML_MODE_LEGACY).toString()
+                kind == AssetKind.Kind.TEXT -> input.reader().readLimited()
+                else -> null
+            }
+        }
+    }.getOrNull()
+
+    private fun Reader.readLimited(): String {
+        val buffer = CharArray(MAX_CHARS)
+        var total = 0
+        while (total < buffer.size) {
+            val n = read(buffer, total, buffer.size - total)
+            if (n < 0) break
+            total += n
+        }
+        return String(buffer, 0, total)
     }
 
     private fun fitVideo() {
@@ -404,20 +576,21 @@ class CutActivity : Activity() {
         drawLayer(w, h)
     }
 
-    /** Pratinjau teks atas dan logo di atas video, dengan ukuran dan letak seperti hasil potong. */
+    /** Pratinjau gambar dan teks atas di atas video, dengan ukuran dan letak seperti hasil potong. */
     private fun drawLayer(w: Int = layer.width, h: Int = layer.height) {
         if (w <= 0 || h <= 0 || !::headerInput.isInitialized) return
         val title = cuts.getOrNull(selected)?.title.orEmpty().take(PlanValidator.MAX_CONTEXT_CHARS)
         val lines = HeaderLayout.lines(headerInput.text.toString(), title)
         val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
+        for (item in placed) {
+            val box = Ornaments.box(item, w, h)
+            val target = Rect(box.left, box.top, box.left + box.width, box.top + box.height)
+            canvas.drawBitmap(item.bitmap, null, target, Paint(Paint.FILTER_BITMAP_FLAG))
+        }
         if (lines.isNotEmpty()) {
             val text = HeaderOverlay.render(this, lines, w, h)
             canvas.drawBitmap(text, (w - text.width) / 2f, h * HeaderOverlay.TOP, null)
-        }
-        logo?.let {
-            val box = Logo.box(this, it, w, h)
-            canvas.drawBitmap(it, null, Rect(box.left, box.top, box.left + box.width, box.top + box.height), Paint(Paint.FILTER_BITMAP_FLAG))
         }
         layer.setImageBitmap(result)
     }
@@ -605,8 +778,11 @@ class CutActivity : Activity() {
         const val EXTRA_DURATION = "duration"
         const val EXTRA_CUT_NOW = "cut_now"
         const val KEY_CHECKED = "requirement_checked"
-        private const val REQUEST_LOGO = 2001
+        private const val REQUEST_REQUIREMENT = 2001
         private const val REQUEST_ASSET = 2002
+        private const val MAX_PAGES = 8
+        private const val MAX_LINES = 200
+        private const val MAX_CHARS = 60_000
         private const val KEY_MIN = "cut_min_sec"
         private const val KEY_MAX = "cut_max_sec"
     }

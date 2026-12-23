@@ -117,9 +117,9 @@ class MainActivity : Activity() {
         // 1) Proyek dan prasyarat
         nameInput = input("Nama project", KEY_PROJECT)
         requirementInput = input("Syarat kampanye: tempel teks atau link (boleh kosong)", KEY_REQUIREMENT, multi = true)
-        fileButton = button("Upload file syarat dan bahan") { pickRequirementFiles() }
+        fileButton = button("Upload file persyaratan dan aset") { pickRequirementFiles() }
         fileInfo = TextView(this)
-        clearFilesButton = button("Hapus file syarat") {
+        clearFilesButton = button("Hapus semua file") {
             requirementFiles.clear()
             saveRequirementFiles()
         }
@@ -401,8 +401,9 @@ class MainActivity : Activity() {
                 TranscribeState.text = ""
                 prefs().edit().remove(KEY_VIDEO).apply()
                 HeaderText.save(this, "")
-                Logo.remove(this)
-                prefs().edit().remove(ProjectFiles.KEY_ASSETS).remove(CutActivity.KEY_CHECKED).apply()
+                Ornaments.clear(this)
+                prefs().edit().remove(ProjectFiles.KEY_AS_REQUIREMENT).remove(ProjectFiles.KEY_AS_ASSET)
+                    .remove(ProjectFiles.KEY_ASSETS).remove(CutActivity.KEY_CHECKED).apply()
                 saveInputs()
                 showPreview()
                 render()
@@ -465,7 +466,8 @@ class MainActivity : Activity() {
         if (length < 0 && seconds <= 0) return toast("Isi detik per klip.")
         val requirements = requirementInput.text.toString().trim()
         saveInputs()
-        if (!confirmed && requirements.isEmpty() && requirementFiles.isEmpty()) {
+        val files = ProjectFiles.files(this, requirement = true)
+        if (!confirmed && requirements.isEmpty() && files.isEmpty()) {
             AlertDialog.Builder(this)
                 .setTitle("Belum ada syarat kampanye")
                 .setMessage("AI akan memilih momen tanpa aturan dari pemilik kampanye.")
@@ -474,7 +476,7 @@ class MainActivity : Activity() {
                 .show()
             return
         }
-        val names = requirementFiles.map { displayName(it) }
+        val names = files.map { displayName(it) }
         if (names.any { it == null }) {
             return toast("Ada file syarat yang tidak bisa dibuka. Hapus lalu tambahkan lagi.")
         }
@@ -483,15 +485,15 @@ class MainActivity : Activity() {
         val clip = ClipData.newPlainText("Permintaan momen", prompt)
         (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
 
-        val send = if (requirementFiles.isEmpty()) {
+        val send = if (files.isEmpty()) {
             Intent(Intent.ACTION_SEND).apply { type = "text/plain" }
         } else {
             Intent(Intent.ACTION_SEND_MULTIPLE).apply {
                 type = "*/*"
-                putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(requirementFiles))
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(files))
                 // ClipData diperlukan supaya izin baca ikut diteruskan ke aplikasi AI.
-                val grant = ClipData.newRawUri("Syarat", requirementFiles[0])
-                requirementFiles.drop(1).forEach { grant.addItem(ClipData.Item(it)) }
+                val grant = ClipData.newRawUri("Syarat", files[0])
+                files.drop(1).forEach { grant.addItem(ClipData.Item(it)) }
                 clipData = grant
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }

@@ -173,13 +173,14 @@ class ExportService : Service() {
             val edited = EditedMediaItem.Builder(item)
             val header = HeaderLayout.lines(HeaderText.load(this), clip.contextText)
             val overlays = ArrayList<TextureOverlay>()
+            // Gambar paling bawah, supaya teks dan subtitle tidak tertutup.
+            Ornaments.load(this).forEach { overlays += OrnamentOverlay(it) }
             if (clip.subtitles.isNotEmpty()) {
                 val style = SubtitleStyle.load(this)
                 val position = HeaderLayout.subtitlePosition(style.position, header.isNotEmpty())
                 overlays += SubtitleOverlay(this, clip, style.copy(position = position))
             }
             if (header.isNotEmpty()) overlays += HeaderOverlay(this, header)
-            Logo.load(this)?.let { overlays += LogoOverlay(this, it) }
             if (overlays.isNotEmpty()) {
                 edited.setEffects(Effects(emptyList(), listOf(OverlayEffect(overlays))))
             }

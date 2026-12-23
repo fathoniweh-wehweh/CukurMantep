@@ -6,6 +6,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import dev.cukurmantep.plan.AssetKind
 import dev.cukurmantep.plan.ProjectFolder
 import java.io.ByteArrayInputStream
 import java.util.concurrent.Executors
@@ -21,6 +22,9 @@ object ProjectFiles {
     const val KEY_REQUIREMENT_FILES = "campaign_files"
     const val KEY_LINK = "video_link"
     const val KEY_ASSETS = "project_assets"
+
+    const val KEY_AS_REQUIREMENT = "files_as_requirement"
+    const val KEY_AS_ASSET = "files_as_asset"
 
     private val LINK = Regex("https?://\\S+")
     // Satu antrean, supaya dua penyalinan tidak membuat file kembar.
@@ -39,6 +43,31 @@ object ProjectFiles {
             if (it.moveToFirst()) it.getString(0) else null
         }
     }.getOrNull()
+
+    private fun isRequirement(context: Context, uri: Uri): Boolean {
+        val p = prefs(context)
+        val id = uri.toString()
+        if (id in p.getStringSet(KEY_AS_REQUIREMENT, emptySet()).orEmpty()) return true
+        if (id in p.getStringSet(KEY_AS_ASSET, emptySet()).orEmpty()) return false
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        return AssetKind.isRequirement(displayName(context, uri).orEmpty(), mime)
+    }
+
+    /** File kampanye untuk satu bagian editor: persyaratan atau aset. */
+    fun files(context: Context, requirement: Boolean): List<Uri> =
+        (uris(context, KEY_REQUIREMENT_FILES) + uris(context, KEY_ASSETS)).distinct()
+            .filter { isRequirement(context, it) == requirement }
+
+    fun move(context: Context, uri: Uri, toRequirement: Boolean) {
+        val p = prefs(context)
+        val id = uri.toString()
+        val yes = p.getStringSet(KEY_AS_REQUIREMENT, emptySet()).orEmpty()
+        val no = p.getStringSet(KEY_AS_ASSET, emptySet()).orEmpty()
+        p.edit()
+            .putStringSet(KEY_AS_REQUIREMENT, if (toRequirement) yes + id else yes - id)
+            .putStringSet(KEY_AS_ASSET, if (toRequirement) no - id else no + id)
+            .apply()
+    }
 
     /** Samakan isi folder proyek dengan isian terbaru. [onFailed] dipanggil dari thread latar. */
     fun sync(context: Context, onFailed: (Int) -> Unit = {}) {

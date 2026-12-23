@@ -1,8 +1,10 @@
 package dev.cukurmantep.plan
 
-/** Letak logo di dalam gambar video, dipakai sama persis oleh pratinjau dan hasil potong. Kotlin murni. */
+/** Letak gambar (logo, ornamen) di dalam gambar video, dipakai sama persis oleh pratinjau dan hasil potong. Kotlin murni. */
 object AssetLayout {
-    val CORNERS = listOf("Kanan atas", "Kiri atas", "Kanan bawah", "Kiri bawah")
+    val CORNERS = listOf("Kanan atas", "Kiri atas", "Kanan bawah", "Kiri bawah", "Tengah", "Bingkai penuh")
+    private const val CENTER = 4
+    private const val FULL = 5
     val SIZES = listOf("Kecil" to 0.14f, "Sedang" to 0.22f, "Besar" to 0.32f)
     private const val MARGIN = 0.04f
     /** Logo yang tinggi tidak boleh memenuhi layar. */
@@ -12,15 +14,18 @@ object AssetLayout {
 
     fun logo(videoWidth: Int, videoHeight: Int, logoWidth: Int, logoHeight: Int, corner: Int, size: Int): Box {
         val fraction = SIZES[size.coerceIn(0, SIZES.lastIndex)].second
+        // Bingkai penuh mengisi video sebesar mungkin tanpa mengubah perbandingan gambar.
+        val full = corner == FULL
         val scale = minOf(
-            videoWidth * fraction / logoWidth.coerceAtLeast(1),
-            videoHeight * MAX_HEIGHT / logoHeight.coerceAtLeast(1),
+            videoWidth * (if (full) 1f else fraction) / logoWidth.coerceAtLeast(1),
+            videoHeight * (if (full) 1f else MAX_HEIGHT) / logoHeight.coerceAtLeast(1),
         )
         val w = (logoWidth * scale).toInt().coerceAtLeast(1)
         val h = (logoHeight * scale).toInt().coerceAtLeast(1)
         val margin = (minOf(videoWidth, videoHeight) * MARGIN).toInt()
         val left = if (corner == 1 || corner == 3) margin else videoWidth - w - margin
         val top = if (corner >= 2) videoHeight - h - margin else margin
+        if (corner == CENTER || full) return Box((videoWidth - w) / 2, (videoHeight - h) / 2, w, h)
         return Box(left, top, w, h)
     }
 }
