@@ -21,7 +21,7 @@ Model suara Whisper (sekitar 60 MB) diunduh terpisah saat pertama dipakai.
 
 1. **Potong dulu, transkrip paling akhir.** Transkripsi adalah bagian paling lama dan paling panas, jadi hanya momen terpilih yang diproses.
    Contoh: video 48 menit, 8 klip @1 menit ditambah jeda 3 detik di awal dan akhir = sekitar 9 menit audio, kurang dari seperlima video.
-2. **"Potong" berarti menandai rentang waktu.** Video baru di-render sekali di akhir, sehingga kualitas tidak turun dua kali dan HP tidak bekerja dua kali.
+2. **Klip digandakan dulu, baru diolah.** Potongan dirender menjadi file pendek (bingkai dan gambar), lalu transkrip dan render final bekerja dari file itu, bukan dari video panjang.
 3. **Satu pekerjaan berat dalam satu waktu** (RAM 4 GB).
 4. **Manusia yang memutuskan.** AI hanya membantu. Momen dan tata letak bersifat semi-manual: saran AI boleh dipakai, digeser, atau dibuang lalu diatur sendiri. Semua langkah harus bisa selesai **tanpa AI**.
 5. **Syarat kampanye adalah sumber aturan.** Durasi, teks, logo, tata letak, dan larangan diambil dari situ, bukan ditebak.
@@ -32,16 +32,18 @@ Model suara Whisper (sekitar 60 MB) diunduh terpisah saat pertama dipakai.
 |---|---|---|---|
 | 1 | **Proyek** | Nama, video, link, file syarat, momen dari AI atau potong rata | ringan |
 | 2 | **Tata letak** | Bingkai, logo, teks wajib, posisi subtitle (pratinjau saja) | ringan |
-| 3 | **Potong** | Geser atau ketik waktu, tambah/hapus klip | sedang |
-| 4 | **Transkrip** | Satu klip setiap kali (maks 3 menit), periksa teks | **berat** |
-| 5 | **Render** | Render klip satu per satu sambil menonton video sumber | **berat** |
+| 3 | **Potong** | Pilih atau loncat ke clip, geser tepinya, render satu clip ke `siap-transkrip` | **berat** |
+| 4 | **Transkrip** | Satu klip jadi setiap kali (maks 3 menit), periksa teks | **berat** |
+| 5 | **Render** | Render final: teks wajib, teks konteks, dan subtitle, hasil ke `siap-upload` | **berat** |
+
+Area yang sudah dirender ditandai kuning di garis waktu. Klip baru boleh memakai ulang paling banyak separuhnya.
 
 Kelima langkah ada di kepala aplikasi dan bisa diketuk langsung. Menjalankan transkripsi dan render bersamaan boleh, tetapi muncul peringatan dulu.
 
 Catatan:
 
 - Bila syarat **melarang editing dengan AI**, peringatan harus muncul di layar Proyek, sebelum AI dipakai.
-- Kecepatan 1x-5x hanya untuk **memeriksa**. Video hasil tetap kecepatan normal.
+- Tombol `<` `||` `>` (lambat 5x, normal, cepat 5x) hanya untuk **memeriksa**. Video hasil tetap kecepatan normal.
 - Momen yang sudah disetujui di langkah 3 **tidak boleh diubah diam-diam** oleh AI di langkah berikutnya.
 - File di HP harus versi yang sama dengan link. Cocokkan durasinya.
 - Link harus publik. Waktu dari AI bisa meleset, jadi selalu diputar dulu.
@@ -109,8 +111,8 @@ Download/CukurMantep/<nama proyek>/
   video-asli/   video sumber + link.txt
   aset/         logo, ornamen, musik, teks_wajib.txt
   syarat/       file prosedur + syarat.txt
-  potongan/     potongan mentah tanpa tempelan (boleh dihapus)
-  hasil/        klip siap upload + caption
+  siap-transkrip/  klip berbingkai dari langkah 3 (boleh dihapus setelah upload)
+  siap-upload/     klip final + caption
 ```
 
 ## Status

@@ -60,7 +60,7 @@ class TranscribeActivity : Activity() {
         val prefs = ProjectFiles.prefs(this)
         val saved = prefs.getString(ProjectFiles.KEY_VIDEO, null) ?: return finish()
         videoUri = Uri.parse(saved)
-        cuts = CutList.parse(prefs.getString(KEY_RANGES, "").orEmpty()).orEmpty()
+        cuts = ClipStore.cuts(this)
         videoMs = Nav.duration(this, videoUri)
         if (cuts.isEmpty() || videoMs <= 0) return finish()
 
@@ -184,12 +184,16 @@ class TranscribeActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIF)
         }
         saveInputs()
+        val clip = ClipStore.available(this).firstOrNull { it.startMs == cut.startMs && it.endMs == cut.endMs }
+            ?: return toast("File klip sudah tidak ada. Render ulang di 3 Potong.")
         TranscribeState.begin()
         val service = Intent(this, TranscribeService::class.java).apply {
             data = videoUri
             putExtra(TranscribeService.EXTRA_GLOSSARY, glossaryInput.text.toString())
             putExtra(TranscribeService.EXTRA_LANGUAGE, LANGUAGES[languageSpinner.selectedItemPosition].second)
             putExtra(TranscribeService.EXTRA_RANGES, CutList.format(listOf(cut)))
+            putExtra(TranscribeService.EXTRA_CLIP_FILE, clip.file)
+            putExtra(TranscribeService.EXTRA_OFFSET, clip.startMs)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         startForegroundService(service)
@@ -212,7 +216,6 @@ class TranscribeActivity : Activity() {
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
     private companion object {
-        const val KEY_RANGES = "cut_ranges"
         const val KEY_GLOSSARY = "glossary"
         const val KEY_LANGUAGE = "video_language"
         const val REQUEST_NOTIF = 1003

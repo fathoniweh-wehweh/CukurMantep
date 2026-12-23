@@ -19,6 +19,8 @@ class TimelineView(context: Context, private val draggable: Boolean) : View(cont
     var cuts: List<Cut> = emptyList()
     var selected = -1
     var playhead = 0L
+    /** Rentang yang sudah dirender jadi klip, ditandai kuning. */
+    var used: List<LongRange> = emptyList()
 
     var onSeek: (Long) -> Unit = {}
     var onEdge: (start: Boolean, ms: Long) -> Unit = { _, _ -> }
@@ -45,11 +47,24 @@ class TimelineView(context: Context, private val draggable: Boolean) : View(cont
                 else -> "#5F8F86"
             })
             canvas.drawRect(left, h * 0.2f, maxOf(right, left + 2 * density), h * 0.8f, paint)
+        }
+        paint.color = Color.parseColor("#FBC02D")
+        for (r in used) canvas.drawRect(x(r.first), h * 0.2f, x(r.last), h * 0.8f, paint)
+        cuts.forEachIndexed { i, c ->
+            val left = x(c.startMs)
+            val right = x(c.endMs)
+            val yellow = used.any { minOf(it.last, c.endMs) - maxOf(it.first, c.startMs) > (c.endMs - c.startMs) / 2 }
+            // Garis bawah gelap supaya klip terpilih tetap terlihat walau sudah kuning.
+            if (i == selected) {
+                paint.color = Color.parseColor("#004D40")
+                canvas.drawRect(left, h * 0.68f, right, h * 0.8f, paint)
+            }
             // Sekat antar potongan.
             paint.color = Color.WHITE
             canvas.drawRect(left, h * 0.2f, left + density, h * 0.8f, paint)
             val label = if (draggable) "Clip ${i + 1}" else "${i + 1}"
             if (right - left > paint.measureText(label)) {
+                paint.color = if (yellow) Color.BLACK else Color.WHITE
                 canvas.drawText(label, (left + right) / 2, h / 2 + 4 * density, paint)
             }
             if (draggable && i == selected) {

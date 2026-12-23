@@ -82,7 +82,11 @@ object PlanValidator {
         }
 
         plan.clips.sortedBy { it.startMs }.zipWithNext().forEach { (a, b) ->
-            if (b.startMs < a.endMs) errors += "klip ${a.id} dan klip ${b.id} tumpang tindih"
+            // Boleh berbagi sedikit, tetapi tidak lebih dari separuh klip terpendek (sama dengan upload ulang).
+            val shared = minOf(a.endMs, b.endMs) - b.startMs
+            if (shared * 2 > minOf(a.endMs - a.startMs, b.endMs - b.startMs)) {
+                errors += "klip ${a.id} dan klip ${b.id} tumpang tindih"
+            }
         }
 
         return if (errors.isEmpty()) ValidationResult.Ok else ValidationResult.Rejected(errors)

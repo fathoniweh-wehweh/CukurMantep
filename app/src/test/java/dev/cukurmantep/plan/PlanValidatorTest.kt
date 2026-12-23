@@ -42,7 +42,7 @@ class PlanValidatorTest {
     @Test
     fun klipTumpangTindihDitolak() {
         val plan = validPlan()
-        val bad = plan.copy(clips = listOf(plan.clips[0], plan.clips[1].copy(startMs = 4_000)))
+        val bad = plan.copy(clips = listOf(plan.clips[0], plan.clips[1].copy(startMs = 1_500)))
         assertTrue(errorsOf(bad).any { "tumpang tindih" in it })
     }
 

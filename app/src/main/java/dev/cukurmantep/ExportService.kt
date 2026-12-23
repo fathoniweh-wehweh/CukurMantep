@@ -30,6 +30,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import dev.cukurmantep.plan.CaptionText
+import dev.cukurmantep.plan.CutList
 import dev.cukurmantep.plan.Clip
 import dev.cukurmantep.plan.DecodeResult
 import dev.cukurmantep.plan.Framing
@@ -39,6 +40,7 @@ import dev.cukurmantep.plan.PlanJson
 import dev.cukurmantep.plan.PlanValidator
 import dev.cukurmantep.plan.PlannerInputStore
 import dev.cukurmantep.plan.ProjectFolder
+import dev.cukurmantep.plan.RenderedClip
 import dev.cukurmantep.plan.ValidationResult
 import java.io.File
 import java.text.SimpleDateFormat
@@ -46,23 +48,37 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Eksekutor M5: memotong klip sesuai Plan, satu per satu, ke Download/CukurMantep.
+ * Eksekutor, dua tahap. Potong: satu klip dari video sumber, dibingkai dan diberi gambar,
+ * ke folder siap-transkrip. Final: teks dan subtitle ditempel ke file klip itu, ke siap-upload.
  * Transformer wajib dipakai dari satu thread (di sini main thread); kerja beratnya
  * dilakukan di thread internal Media3. Hanya penyalinan ke galeri yang dipindah
  * ke thread sendiri.
  */
 class ExportService : Service() {
 
+    /** Satu pekerjaan render. [cut] terisi pada tahap potong, [clip] pada tahap final. */
+    private class Job(
+        val input: Uri,
+        val startMs: Long,
+        /** null = seluruh file [input] dipakai. */
+        val trim: LongRange?,
+        val clip: Clip? = null,
+        val cut: RenderedClip? = null,
+        val done: String = "",
+    )
+
     private val ui = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private var transformer: Transformer? = null
-    private var clips: List<Clip> = emptyList()
+    private var jobs: List<Job> = emptyList()
+    private var replaced: Set<String> = emptySet()
     private var captionText = ""
     private var folder = ""
+    private var sub = ProjectFolder.FINAL
     private var index = 0
-    private var keepRaw = true
-    private var rawSaved = false
     private var done = 0
+    private var skipped = 0
+    private var cutting = false
     private var active = false
     private lateinit var source: Uri
     private var stamp = ""
@@ -100,24 +116,20 @@ class ExportService : Service() {
         active = true
         index = 0
         done = 0
-        rawSaved = false
-        keepRaw = ProjectFiles.prefs(this).getBoolean(CutActivity.KEY_KEEP_RAW, true)
+        skipped = 0
+        captionText = ""
+        replaced = emptySet()
+        cutting = intent?.hasExtra(EXTRA_CUT_START) == true
+        sub = if (cutting) ProjectFolder.READY else ProjectFolder.FINAL
+        folder = ProjectFiles.folder(this)
 
-        // Baca ulang dan validasi lagi: eksekutor tidak menebak.
-        val session = PlannerInputStore.loadInput(File(filesDir, PlannerInputStore.INPUT_FILE))
-        val planFile = File(filesDir, PlannerInputStore.PLAN_FILE)
-        val plan = if (planFile.isFile) (PlanJson.decode(planFile.readText()) as? DecodeResult.Ok)?.plan else null
-        if (session == null || session.videoUri.isEmpty() || plan == null ||
-            PlanValidator.validate(plan, session.videoDurationMs) != ValidationResult.Ok
-        ) {
-            finish("Gagal: Plan atau video sumber tidak ditemukan.")
+        val error = if (intent == null) "Gagal: perintah render kosong." else if (cutting) prepareCut(intent)
+        else prepareFinal(intent.getBooleanExtra(EXTRA_REDO, false))
+        if (error != null) {
+            finish(error)
             return START_NOT_STICKY
         }
 
-        source = Uri.parse(session.videoUri)
-        clips = plan.clips.sortedBy { it.startMs }
-        captionText = CaptionText.file(plan)
-        folder = ProjectFiles.folder(this)
         ProjectFiles.sync(this)
         stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         startedAt = SystemClock.elapsedRealtime()
@@ -128,6 +140,61 @@ class ExportService : Service() {
         exportNext()
         ui.post(tick)
         return START_NOT_STICKY
+    }
+
+    /** null bila siap; selain itu pesan gagalnya. */
+    private fun prepareCut(intent: Intent): String? {
+        val video = ProjectFiles.prefs(this).getString(ProjectFiles.KEY_VIDEO, null)
+            ?: return "Gagal: video sumber tidak ditemukan."
+        source = Uri.parse(video)
+        val start = intent.getLongExtra(EXTRA_CUT_START, 0L)
+        val end = intent.getLongExtra(EXTRA_CUT_END, 0L)
+        if (end <= start) return "Gagal: waktu klip tidak benar."
+        replaced = intent.getStringArrayExtra(EXTRA_REPLACED).orEmpty().toSet()
+        val record = RenderedClip(
+            ClipStore.videoKey(this, source), start, end, intent.getStringExtra(EXTRA_CUT_TITLE).orEmpty(),
+        )
+        jobs = listOf(Job(source, start, start..end, cut = record))
+        return null
+    }
+
+    private fun prepareFinal(redo: Boolean): String? {
+        // Baca ulang dan validasi lagi: eksekutor tidak menebak.
+        val session = PlannerInputStore.loadInput(File(filesDir, PlannerInputStore.INPUT_FILE))
+        val planFile = File(filesDir, PlannerInputStore.PLAN_FILE)
+        val plan = if (planFile.isFile) (PlanJson.decode(planFile.readText()) as? DecodeResult.Ok)?.plan else null
+        if (session == null || session.videoUri.isEmpty() || plan == null ||
+            PlanValidator.validate(plan, session.videoDurationMs) != ValidationResult.Ok
+        ) {
+            return "Gagal: rencana render tidak ditemukan."
+        }
+        source = Uri.parse(session.videoUri)
+        captionText = CaptionText.file(plan)
+        val files = ClipStore.available(this)
+        val header = HeaderText.load(this)
+        var ready = 0
+        jobs = plan.clips.sortedBy { it.startMs }.mapNotNull { clip ->
+            val file = files.firstOrNull { it.startMs == clip.startMs && it.endMs == clip.endMs }
+                ?: files.firstOrNull { clip.startMs >= it.startMs && clip.endMs <= it.endMs }
+            if (file == null) {
+                skipped++
+                return@mapNotNull null
+            }
+            val mark = "${clip.startMs},${clip.endMs},${clip.contextText},${clip.subtitles},$header".hashCode().toString()
+            if (!redo && file.done == mark) {
+                ready++
+                return@mapNotNull null
+            }
+            val whole = clip.startMs == file.startMs && clip.endMs == file.endMs
+            Job(
+                Uri.parse(file.file), clip.startMs,
+                if (whole) null else (clip.startMs - file.startMs)..(clip.endMs - file.startMs),
+                clip = clip, done = mark,
+            )
+        }
+        if (jobs.isNotEmpty()) return null
+        return if (ready > 0) "Semua klip sudah dirender final. Centang \"Render ulang\" bila ingin mengulang."
+        else "Gagal: file klip tidak ditemukan. Render dulu di 3 Potong."
     }
 
     override fun onDestroy() {
@@ -143,33 +210,32 @@ class ExportService : Service() {
     private fun exportNext() {
         if (!active) return
         if (ExportState.cancelRequested) return finish("Dibatalkan.")
-        if (index >= clips.size) {
+        if (index >= jobs.size) {
             val seconds = (SystemClock.elapsedRealtime() - startedAt) / 1000
-            val note = if (captionText.isNotEmpty() && !saveCaption()) " caption.txt gagal disimpan." else ""
+            var note = if (captionText.isNotEmpty() && !saveCaption()) " caption.txt gagal disimpan." else ""
+            if (skipped > 0) note += " $skipped klip dilewati karena belum dirender di 3 Potong."
             return finish("Selesai dalam $seconds dtk.$note")
         }
-        val clip = clips[index]
+        val job = jobs[index]
         val temp = tempFile()
         temp.delete()
         report(-1)
 
-        // Putaran pertama: potongan mentah, tanpa tempelan apa pun.
-        val raw = keepRaw && !rawSaved
         try {
-            val item = MediaItem.Builder()
-                .setUri(source)
-                .setClippingConfiguration(
+            val builder = MediaItem.Builder().setUri(job.input)
+            job.trim?.let {
+                builder.setClippingConfiguration(
                     MediaItem.ClippingConfiguration.Builder()
-                        .setStartPositionMs(clip.startMs)
-                        .setEndPositionMs(clip.endMs)
+                        .setStartPositionMs(it.first)
+                        .setEndPositionMs(it.last)
                         .build(),
                 )
-                .build()
+            }
             val t = Transformer.Builder(this)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                         transformer = null
-                        save(temp, clip, raw)
+                        save(temp, job)
                     }
 
                     override fun onError(
@@ -178,35 +244,38 @@ class ExportService : Service() {
                         exportException: ExportException,
                     ) {
                         transformer = null
-                        finish("Gagal pada klip ${clip.id}: ${exportException.errorCodeName}")
+                        finish("Gagal merender: ${exportException.errorCodeName}")
                     }
                 })
                 .build()
             transformer = t
-            val edited = EditedMediaItem.Builder(item)
-            val header = HeaderLayout.lines(HeaderText.load(this), clip.contextText)
+            val edited = EditedMediaItem.Builder(builder.build())
+            val effects = ArrayList<Effect>()
             val overlays = ArrayList<TextureOverlay>()
-            // Gambar paling bawah, supaya teks dan subtitle tidak tertutup.
-            Ornaments.load(this).forEach { overlays += OrnamentOverlay(it) }
-            if (clip.subtitles.isNotEmpty()) {
-                val style = SubtitleStyle.load(this)
-                val position = HeaderLayout.subtitlePosition(
-                    style.position,
-                    header.isNotEmpty() && SubtitleStyle.load(this, SubtitleStyle.HEADER).position == Placement.TOP,
-                )
-                overlays += SubtitleOverlay(this, clip, style.copy(position = position))
+            val clip = job.clip
+            if (clip == null) {
+                // Tahap potong: bingkai dulu, baru gambar, supaya letaknya dihitung dari video hasil.
+                effects.addAll(frameEffects())
+                Ornaments.load(this).forEach { overlays += OrnamentOverlay(it) }
+            } else {
+                // Tahap final: bingkai dan gambar sudah ada di file klip.
+                val header = HeaderLayout.lines(HeaderText.load(this), clip.contextText)
+                if (clip.subtitles.isNotEmpty()) {
+                    val style = SubtitleStyle.load(this)
+                    val position = HeaderLayout.subtitlePosition(
+                        style.position,
+                        header.isNotEmpty() && SubtitleStyle.load(this, SubtitleStyle.HEADER).position == Placement.TOP,
+                    )
+                    overlays += SubtitleOverlay(this, clip, style.copy(position = position))
+                }
+                if (header.isNotEmpty()) overlays += HeaderOverlay(this, header)
             }
-            if (header.isNotEmpty()) overlays += HeaderOverlay(this, header)
-            if (!raw) {
-                // Bingkai dulu, baru tempelan, supaya letak tempelan dihitung dari video hasil.
-                val effects = ArrayList<Effect>(frameEffects())
-                if (overlays.isNotEmpty()) effects += OverlayEffect(overlays)
-                if (effects.isNotEmpty()) edited.setEffects(Effects(emptyList(), effects))
-            }
+            if (overlays.isNotEmpty()) effects += OverlayEffect(overlays)
+            if (effects.isNotEmpty()) edited.setEffects(Effects(emptyList(), effects))
             t.start(edited.build(), temp.absolutePath)
         } catch (e: Exception) {
             transformer = null
-            finish("Gagal pada klip ${clip.id}: ${e.message ?: e.javaClass.simpleName}")
+            finish("Gagal merender: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
@@ -239,27 +308,28 @@ class ExportService : Service() {
     }
 
     /** Salin hasil ke galeri di thread terpisah, lalu lanjut ke klip berikutnya. */
-    private fun save(temp: File, clip: Clip, raw: Boolean) {
+    private fun save(temp: File, job: Job) {
         Thread {
-            val ok = if (raw) copyToGallery(temp, "potongan_${stamp}_${clip.id}.mp4", ProjectFolder.RAW)
-            else copyToGallery(temp, "klip_${stamp}_${clip.id}.mp4", ProjectFolder.FINAL)
+            val range = "${fileTime(job.startMs)}-${fileTime(job.cut?.endMs ?: job.clip!!.endMs)}"
+            val prefix = if (job.cut != null) "potongan" else "klip"
+            val saved = copyToGallery(temp, "${prefix}_${range}_$stamp.mp4")
             temp.delete()
             ui.post {
                 if (!active) return@post
-                if (!ok) return@post finish("Gagal menyimpan klip ${clip.id}. Cek ruang penyimpanan.")
-                if (raw) {
-                    rawSaved = true
-                } else {
-                    rawSaved = false
-                    done++
-                    index++
-                }
+                val recorded = saved != null &&
+                    (job.cut == null || ClipStore.add(this, job.cut.copy(file = saved.toString()), replaced))
+                if (!recorded) return@post finish("Gagal menyimpan klip. Cek ruang penyimpanan.")
+                if (job.cut == null) ClipStore.markDone(this, job.input.toString(), job.done)
+                done++
+                index++
                 exportNext()
             }
         }.start()
     }
 
-    private fun copyToGallery(file: File, name: String, sub: String): Boolean {
+    private fun fileTime(ms: Long) = CutList.time(ms).replace(':', '.')
+
+    private fun copyToGallery(file: File, name: String): Uri? {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
@@ -269,15 +339,15 @@ class ExportService : Service() {
         var target: Uri? = null
         return try {
             val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            val uri = contentResolver.insert(collection, values) ?: return false
+            val uri = contentResolver.insert(collection, values) ?: return null
             target = uri
             val output = contentResolver.openOutputStream(uri) ?: error("tidak bisa menulis")
             output.use { out -> file.inputStream().use { it.copyTo(out) } }
             contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-            true
+            uri
         } catch (e: Exception) {
             target?.let { runCatching { contentResolver.delete(it, null, null) } }
-            false
+            null
         }
     }
 
@@ -298,11 +368,11 @@ class ExportService : Service() {
     }
 
     private fun report(percent: Int) {
-        if (index >= clips.size) return
+        if (index >= jobs.size) return
         val suffix = if (percent >= 0) " $percent%" else ""
-        val text = "Memotong klip ${index + 1}/${clips.size}...$suffix"
+        val text = if (cutting) "Memotong klip...$suffix" else "Render final ${index + 1}/${jobs.size}...$suffix"
         ExportState.text = text
-        ExportState.percent = (index * 100 + percent.coerceAtLeast(0)) / clips.size
+        ExportState.percent = (index * 100 + percent.coerceAtLeast(0)) / jobs.size
         manager().notify(NOTIF_ID, progressNotification(text, percent))
     }
 
@@ -312,7 +382,7 @@ class ExportService : Service() {
         ui.removeCallbacks(tick)
         transformer = null
         tempFile().delete()
-        val text = if (done > 0) "$message $done klip tersimpan di $folder/${ProjectFolder.FINAL}." else message
+        val text = if (done > 0) "$message $done klip tersimpan di $folder/$sub." else message
         ExportState.text = text
         ExportState.running = false
         releaseWakeLock()
@@ -333,14 +403,15 @@ class ExportService : Service() {
     private fun openScreen(): PendingIntent = PendingIntent.getActivity(
         this,
         1,
-        Intent(this, RenderActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        // Kembali ke layar yang terakhir dibuka.
+        packageManager.getLaunchIntentForPackage(packageName)!!,
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
     private fun progressNotification(text: String, percent: Int): Notification =
         Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("CukurMantep sedang memotong")
+            .setContentTitle("CukurMantep sedang merender")
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -357,10 +428,15 @@ class ExportService : Service() {
             .setContentIntent(openScreen())
             .build()
 
-    private companion object {
-        const val CHANNEL_ID = "proses"
-        const val NOTIF_ID = 3
-        const val DONE_ID = 4
-        const val MAX_WAKE_MS = 2L * 60 * 60 * 1000
+    companion object {
+        const val EXTRA_CUT_START = "cut_start"
+        const val EXTRA_CUT_END = "cut_end"
+        const val EXTRA_CUT_TITLE = "cut_title"
+        const val EXTRA_REPLACED = "replaced"
+        const val EXTRA_REDO = "redo"
+        private const val CHANNEL_ID = "proses"
+        private const val NOTIF_ID = 3
+        private const val DONE_ID = 4
+        private const val MAX_WAKE_MS = 2L * 60 * 60 * 1000
     }
 }

@@ -72,13 +72,16 @@ class TranscribeService : Service() {
         val language = intent?.getStringExtra(EXTRA_LANGUAGE) ?: "id"
         val rangesRaw = intent?.getStringExtra(EXTRA_RANGES) ?: ""
 
+        val clipUri = intent?.getStringExtra(EXTRA_CLIP_FILE)?.let { Uri.parse(it) }
+        val offset = intent?.getLongExtra(EXTRA_OFFSET, 0L) ?: 0L
+
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cukurmantep:transcribe")
             .apply { acquire(MAX_WAKE_MS) }
 
         worker = Thread({
             try {
-                process(uri, glossaryRaw, language, rangesRaw)
+                process(uri, clipUri, offset, glossaryRaw, language, rangesRaw)
             } catch (t: Throwable) {
                 TranscribeState.ready = false
                 TranscribeState.text = "Gagal: ${t.message ?: t.javaClass.simpleName}"
@@ -96,7 +99,9 @@ class TranscribeService : Service() {
     }
 
     /** Alur yang sama dengan uji M3 sebelumnya, hanya dipindah ke service. */
-    private fun process(uri: Uri, glossaryRaw: String, language: String, rangesRaw: String) {
+    private fun process(
+        uri: Uri, clipUri: Uri?, offset: Long, glossaryRaw: String, language: String, rangesRaw: String,
+    ) {
         val glossary = WhisperPrompts.parseGlossary(glossaryRaw)
         val cancelled = { TranscribeState.cancelRequested }
         val wav = File(cacheDir, "audio16k.wav")
@@ -111,7 +116,13 @@ class TranscribeService : Service() {
         if (rawRanges.isEmpty() || rawRanges.any { it.last - it.first > TranscriptMerge.MAX_CLIP_MS }) {
             return finish("Transkrip hanya untuk klip, paling panjang 3 menit.")
         }
-        val ranges = ClipRanges.prepare(rawRanges, durationMs)
+        // Suara dibaca dari file klip (ringan), waktunya tetap memakai hitungan video asli.
+        val audioUri = clipUri ?: uri
+        val shift = if (clipUri != null) offset else 0L
+        val audioMs = if (clipUri != null) videoDurationMs(clipUri) else durationMs
+        if (audioMs <= 0) return finish("File klip tidak bisa dibaca. Render ulang di 3 Potong.")
+        val local = rawRanges.map { maxOf(0L, it.first - shift)..(it.last - shift) }
+        val ranges = ClipRanges.prepare(local, audioMs)
         if (ranges.isEmpty()) {
             return finish("Semua rentang klip berada di luar durasi video.")
         }
@@ -121,7 +132,7 @@ class TranscribeService : Service() {
         report("Langkah 1 dari 3: mengambil suara... 0%", 0)
         val extracted = AudioExtractor().extract(
             context = this,
-            source = uri,
+            source = audioUri,
             output = wav,
             ranges = ranges,
             onProgress = { p -> report("Langkah 1 dari 3: mengambil suara... $p%", p) },
@@ -181,7 +192,7 @@ class TranscribeService : Service() {
         val timed = transcript.copy(
             segments = transcript.segments.map {
                 val t = map.toVideo(it.startMs, it.endMs)
-                it.copy(startMs = t.first, endMs = t.last)
+                it.copy(startMs = t.first + shift, endMs = t.last + shift)
             },
         )
         val clean = TranscriptNormalizer.normalize(timed, durationMs)
@@ -201,6 +212,7 @@ class TranscribeService : Service() {
         // Plan milik video lain jangan sampai dipakai. Plan video ini dibiarkan, supaya
         // penggantiannya ditanyakan dulu.
         if (saved && old == null) File(filesDir, PlannerInputStore.PLAN_FILE).delete()
+        else if (saved) rawRanges.forEach { RenderPlan.forget(this, it) }
 
         val mem = Debug.MemoryInfo()
         Debug.getMemoryInfo(mem)
@@ -302,6 +314,8 @@ class TranscribeService : Service() {
         const val EXTRA_GLOSSARY = "glossary"
         const val EXTRA_LANGUAGE = "language"
         const val EXTRA_RANGES = "ranges"
+        const val EXTRA_CLIP_FILE = "clip_file"
+        const val EXTRA_OFFSET = "clip_offset"
         private const val CHANNEL_ID = "proses"
         private const val NOTIF_ID = 1
         private const val DONE_ID = 2

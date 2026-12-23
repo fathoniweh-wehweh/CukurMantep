@@ -14,7 +14,6 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import dev.cukurmantep.plan.CutList
 
 /** Lima langkah di kepala aplikasi. Setiap langkah bisa diketuk, tanpa tombol kembali atau lanjut. */
 object Nav {
@@ -65,7 +64,8 @@ object Nav {
                 tabs.forEachIndexed { i, tab ->
                     val percent = when {
                         i + 1 == TRANSCRIBE && TranscribeState.running -> TranscribeState.percent
-                        i + 1 == RENDER && ExportState.running -> ExportState.percent
+                        i + 1 == CUT && ExportState.running && ExportState.cutting >= 0 -> ExportState.percent
+                        i + 1 == RENDER && ExportState.running && ExportState.cutting < 0 -> ExportState.percent
                         else -> null
                     }
                     val suffix = when {
@@ -115,8 +115,8 @@ object Nav {
         val video = prefs.getString(ProjectFiles.KEY_VIDEO, null)?.let { Uri.parse(it) }
         val ranges = prefs.getString(RenderPlan.KEY_RANGES, "").orEmpty()
         if (step != PROJECT && video == null) return toast(activity, "Pilih video dulu di 1 Proyek.")
-        if (step >= TRANSCRIBE && CutList.parse(ranges).isNullOrEmpty()) {
-            return toast(activity, "Belum ada potongan. Tandai klip di 3 Potong atau setujui di 1 Proyek.")
+        if (step >= TRANSCRIBE && ClipStore.available(activity).isEmpty()) {
+            return toast(activity, "Belum ada klip jadi. Render dulu di 3 Potong.")
         }
         // Render membaca tata letak klip demi klip, jadi tidak boleh berubah di tengah jalan.
         if (step == LAYOUT && ExportState.running) {

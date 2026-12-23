@@ -9,7 +9,11 @@ object ExportState {
     /** Kemajuan seluruh klip 0..100, -1 bila belum bisa dihitung. */
     @Volatile var percent: Int = -1
 
-    fun begin() {
+    /** Awal klip yang sedang dipotong di layar Potong; -1 = render final. */
+    @Volatile var cutting: Long = -1L
+
+    fun begin(cutStartMs: Long = -1L) {
+        cutting = cutStartMs
         percent = -1
         running = true
         cancelRequested = false

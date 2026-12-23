@@ -32,7 +32,7 @@ class ManualPlanTest {
     }
 
     @Test fun tumpangTindihDanKosongDitolak() {
-        assertTrue(ManualPlan.build(listOf(Cut(0, 20_000), Cut(10_000, 30_000)), 60_000) is ManualPlan.Result.Error)
+        assertTrue(ManualPlan.build(listOf(Cut(0, 20_000), Cut(5_000, 25_000)), 60_000) is ManualPlan.Result.Error)
         assertTrue(ManualPlan.build(emptyList(), 60_000) is ManualPlan.Result.Error)
     }
 }

@@ -6,8 +6,9 @@ object ProjectFolder {
     const val SOURCE = "video-asli"
     const val ASSETS = "aset"
     const val RULES = "syarat"
-    const val RAW = "potongan"
-    const val FINAL = "hasil"
+    /** Render pertama: klip yang sudah dibingkai, menunggu transkrip. */
+    const val READY = "siap-transkrip"
+    const val FINAL = "siap-upload"
     private const val MAX_NAME = 40
     private val FORBIDDEN = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]+")
 

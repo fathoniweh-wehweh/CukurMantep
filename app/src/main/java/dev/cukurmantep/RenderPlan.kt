@@ -9,6 +9,7 @@ import dev.cukurmantep.plan.CutList
 import dev.cukurmantep.plan.DecodeResult
 import dev.cukurmantep.plan.ManualPlan
 import dev.cukurmantep.plan.Plan
+import dev.cukurmantep.plan.PlanCarry
 import dev.cukurmantep.plan.PlanJson
 import dev.cukurmantep.plan.PlanValidator
 import dev.cukurmantep.plan.PlannerInputStore
@@ -25,6 +26,7 @@ import java.io.File
 object RenderPlan {
     const val KEY_RANGES = "cut_ranges"
     private const val KEY_SOURCE = "plan_source"
+    private const val KEY_PLAN_VIDEO = "plan_video"
 
     fun session(context: Context, videoUri: String): SavedSession? =
         PlannerInputStore.loadInput(File(context.filesDir, PlannerInputStore.INPUT_FILE))
@@ -46,19 +48,33 @@ object RenderPlan {
         val prefs = ProjectFiles.prefs(context)
         val video = prefs.getString(ProjectFiles.KEY_VIDEO, "").orEmpty()
         val text = session(context, video)?.transcript?.segments.orEmpty()
-        return "$video|${prefs.getString(KEY_RANGES, "")}|${text.hashCode()}"
+        return "$video|${CutList.format(ClipStore.cuts(context))}|${text.hashCode()}"
     }
 
     /** Tandai bahwa rencana tersimpan cocok dengan potongan dan teks saat ini. */
     fun remember(context: Context) {
-        ProjectFiles.prefs(context).edit().putString(KEY_SOURCE, sourceKey(context)).apply()
+        val prefs = ProjectFiles.prefs(context)
+        prefs.edit().putString(KEY_SOURCE, sourceKey(context))
+            .putString(KEY_PLAN_VIDEO, prefs.getString(ProjectFiles.KEY_VIDEO, "")).apply()
+    }
+
+    /** Klip yang baru ditranskrip ulang disusun lagi dari teks barunya; klip lain tetap. */
+    fun forget(context: Context, range: LongRange) {
+        val file = File(context.filesDir, PlannerInputStore.PLAN_FILE)
+        if (!file.isFile) return
+        val plan = (PlanJson.decode(file.readText()) as? DecodeResult.Ok)?.plan ?: return
+        val kept = plan.clips.filterNot { it.startMs >= range.first && it.endMs <= range.last }
+        if (kept.size == plan.clips.size) return
+        if (kept.isEmpty() && plan.campaign == null) file.delete()
+        else PlannerInputStore.writeAtomic(file, PlanJson.encode(plan.copy(clips = kept)))
+        ProjectFiles.prefs(context).edit().remove(KEY_SOURCE).apply()
     }
 
     /** Pastikan rencana tersimpan sesuai dengan potongan sekarang, lalu jalankan [then]. */
     fun ensure(activity: Activity, videoMs: Long, language: String, confirmed: Boolean = false, then: () -> Unit) {
         val prefs = ProjectFiles.prefs(activity)
         val video = prefs.getString(ProjectFiles.KEY_VIDEO, "").orEmpty()
-        val cuts = CutList.parse(prefs.getString(KEY_RANGES, "").orEmpty()).orEmpty()
+        val cuts = ClipStore.cuts(activity)
         val old = session(activity, video)
         if (prefs.getString(KEY_SOURCE, null) == sourceKey(activity) && load(activity, videoMs) != null) return then()
         if (ExportState.running) return toast(activity, "Tunggu render selesai dulu.")
@@ -75,10 +91,15 @@ object RenderPlan {
             }
         }
 
-        // Jangan diam-diam membuang hasil edit, atau membuat subtitle bolong.
         val planFile = File(activity.filesDir, PlannerInputStore.PLAN_FILE)
+        // Hasil edit klip lama dari video yang sama dipertahankan.
+        val before = if (planFile.isFile && prefs.getString(KEY_PLAN_VIDEO, null) == video) {
+            (PlanJson.decode(planFile.readText()) as? DecodeResult.Ok)?.plan
+        } else {
+            null
+        }
+        val merged = PlanCarry.merge(plan, before)
         val warnings = ArrayList<String>()
-        if (planFile.isFile) warnings += "Potongan atau teks berubah. Rencana dan hasil edit subtitle lama akan diganti."
         val missing = cuts.indices.filterNot { transcribed(old, cuts[it]) }
         if (missing.isNotEmpty() && missing.size < cuts.size) {
             warnings += "Klip ${missing.joinToString { "${it + 1}" }} belum ditranskrip, jadi subtitlenya tidak lengkap."
@@ -99,7 +120,7 @@ object RenderPlan {
             videoUri = video,
         )
         val saved = PlannerInputStore.saveInput(File(activity.filesDir, PlannerInputStore.INPUT_FILE), session) &&
-            PlannerInputStore.writeAtomic(planFile, PlanJson.encode(plan))
+            PlannerInputStore.writeAtomic(planFile, PlanJson.encode(merged))
         if (!saved) return toast(activity, "Gagal menyimpan. Cek ruang penyimpanan.")
         remember(activity)
         ExportState.text = ""

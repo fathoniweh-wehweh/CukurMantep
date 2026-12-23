@@ -1,56 +1,56 @@
 package dev.cukurmantep
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.pdf.PdfRenderer
-import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.text.Html
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.ArrayAdapter
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
-import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
+import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
-import java.io.Reader
-import java.util.zip.ZipInputStream
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
-import dev.cukurmantep.plan.AssetKind
 import dev.cukurmantep.plan.Cut
 import dev.cukurmantep.plan.CutList
-import dev.cukurmantep.plan.DocText
 import dev.cukurmantep.plan.PlanValidator
+import dev.cukurmantep.plan.RenderedClip
+import dev.cukurmantep.plan.TranscriptMerge
+import dev.cukurmantep.plan.UsedAreas
 
-/** Layar potong: memeriksa dan menggeser momen sebelum transkripsi. Tidak membuat file video. */
+/** Layar potong: pilih momen, lalu render satu klip ke folder siap-transkrip. */
 class CutActivity : Activity() {
 
     private lateinit var player: ExoPlayer
     private lateinit var overview: TimelineView
     private lateinit var detail: TimelineView
     private lateinit var info: TextView
-    private lateinit var textInput: EditText
-    private lateinit var minInput: EditText
-    private lateinit var maxInput: EditText
     private lateinit var playButton: Button
+    private lateinit var renderButton: Button
+    private lateinit var status: TextView
+    private lateinit var count: TextView
+    private lateinit var jumpInput: EditText
+    private lateinit var list: ListView
+    private lateinit var rows: ArrayAdapter<String>
     private lateinit var screen: VideoPreview
-    private lateinit var checkList: LinearLayout
     private var drawnKey = ""
     private lateinit var body: LinearLayout
     private lateinit var topPane: LinearLayout
@@ -59,10 +59,14 @@ class CutActivity : Activity() {
     private var fullHeight = 0
 
     private val cuts = ArrayList<Cut>()
+    private var rendered: List<RenderedClip> = emptyList()
     private var selected = -1
+    private var listed = -1
     private var durationMs = 0L
     private var stopAt = 0L
-    private var writtenText = ""
+    private var speed = 1f
+    private var wasRendering = false
+    private val speedButtons = ArrayList<Pair<Float, Button>>()
     private val ui = Handler(Looper.getMainLooper())
 
     private val tick = object : Runnable {
@@ -71,6 +75,13 @@ class CutActivity : Activity() {
             if (stopAt > 0 && now >= stopAt) {
                 player.pause()
                 stopAt = 0L
+            } else if (stopAt == 0L && player.isPlaying) {
+                // Klip yang sedang diputar otomatis terpilih, jadi tombol render mengikutinya.
+                val i = cuts.indexOfFirst { now >= it.startMs && now < it.endMs }
+                if (i >= 0 && i != selected) {
+                    selected = i
+                    refresh()
+                }
             }
             overview.playhead = now
             detail.playhead = now
@@ -78,6 +89,7 @@ class CutActivity : Activity() {
             detail.invalidate()
             playButton.text = if (player.playWhenReady) "Jeda" else "Putar"
             showInfo()
+            showRender()
             ui.postDelayed(this, 200)
         }
     }
@@ -85,7 +97,7 @@ class CutActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         title = "Potong klip"
-        Nav.attach(this, Nav.CUT) { _, go -> checkThen(go) }
+        Nav.attach(this, Nav.CUT) { _, go -> saveThen(go) }
         val uri = intent.data ?: return finish()
         durationMs = intent.getLongExtra(EXTRA_DURATION, 0L)
         val raw = intent.getStringExtra(EXTRA_RANGES) ?: ""
@@ -145,54 +157,62 @@ class CutActivity : Activity() {
             playButton,
             button("+5 dtk") { player.seekTo(player.currentPosition + 5000) },
         )
-        val speeds = row(*(1..5).map { s -> button("${s}x") { player.setPlaybackSpeed(s.toFloat()) } }.toTypedArray())
-        val edges = row(
-            button("Awal = sini") { moveEdge(true, player.currentPosition); refresh() },
-            button("Akhir = sini") { moveEdge(false, player.currentPosition); refresh() },
-        )
+        for ((label, value) in listOf("<" to 0.2f, "||" to 1f, ">" to 5f)) {
+            speedButtons.add(value to button(label) { setSpeed(value) })
+        }
+        val speeds = row(*speedButtons.map { it.second }.toTypedArray())
         val manage = row(
             button("Putar clip") { playSelected() },
             button("+ Clip") { addCut() },
             button("Hapus") { removeCut() },
         )
+        renderButton = button("Render clip") { renderTapped() }
+        status = TextView(this)
 
-        val prefs = ProjectFiles.prefs(this)
-        minInput = number(prefs.getInt(KEY_MIN, 0))
-        maxInput = number(prefs.getInt(KEY_MAX, 0))
-        val limits = row(label("Min dtk (0 = bebas)"), minInput, label("Maks dtk (0 = bebas)"), maxInput)
-
-        textInput = EditText(this).apply {
-            hint = "Tempel momen dari AI atau ketik: Clip 1 02:10-03:05 | judul"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            minLines = 3
+        count = TextView(this).apply {
+            textSize = 16f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
         }
-        val apply = button("Terapkan teks") { applyText() }
-
-        val cutPanel = column(speeds, edges, manage, limits, textInput, apply)
-        checkList = column()
-        val panels = listOf("Potong" to cutPanel, "Persyaratan" to checkList)
-        val tabs = ArrayList<Button>()
-        fun show(index: Int) {
-            panels.forEachIndexed { i, p -> p.second.visibility = if (i == index) View.VISIBLE else View.GONE }
-            tabs.forEachIndexed { i, b ->
-                Ui.style(b, main = i == index)
-                b.textSize = 14f
+        jumpInput = EditText(this).apply {
+            hint = "Loncat ke clip..."
+            inputType = InputType.TYPE_CLASS_NUMBER
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setOnEditorActionListener { _, _, _ ->
+                jump()
+                true
             }
-            if (index == 1) showChecklist()
         }
-        panels.forEachIndexed { i, p -> tabs.add(button(p.first) { show(i) }) }
-
+        val jumpRow = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(jumpInput, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(button("Loncat") { jump() }, LinearLayout.LayoutParams(-2, -2))
+        }
+        // ListView memakai ulang barisnya, jadi ratusan klip tetap ringan.
+        rows = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                super.getView(position, convertView, parent).apply {
+                    val cut = cuts.getOrNull(position)
+                    setBackgroundColor(
+                        when {
+                            position == selected -> Color.parseColor("#B2DFDB")
+                            cut != null && usedShare(cut) > 0.5 -> Color.parseColor("#FFE082")
+                            else -> Color.TRANSPARENT
+                        },
+                    )
+                }
+        }
+        list = ListView(this).apply {
+            adapter = rows
+            setOnItemClickListener { _, _, position, _ -> goTo(position) }
+        }
         // Bagian atas tidak ikut digulir, jadi video selalu terlihat.
         val timelines = column(info, overview, detail, transport)
         overview.layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(this, 32))
         detail.layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(this, 48)).apply { topMargin = Ui.dp(this@CutActivity, 6) }
         this.timelines = timelines
         topPane = column(screen, timelines)
-        sidePane = column(
-            row(*tabs.toTypedArray()),
-            ScrollView(this).apply { addView(column(cutPanel, checkList)) },
-        )
-        sidePane.getChildAt(1).layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        sidePane = column(speeds, manage, renderButton, status, count, jumpRow, list)
+        list.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         body = LinearLayout(this).apply {
             fitsSystemWindows = true
             val pad = Ui.dp(this@CutActivity, 10)
@@ -208,11 +228,12 @@ class CutActivity : Activity() {
         }
         arrange(resources.configuration)
         setContentView(body)
-        show(0)
         if (cuts.isNotEmpty()) {
             selected = 0
             player.seekTo(cuts[0].startMs)
         }
+        rendered = ClipStore.forVideo(this)
+        setSpeed(1f)
         refresh()
     }
 
@@ -241,194 +262,8 @@ class CutActivity : Activity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (!::body.isInitialized) return
-        Nav.attach(this, Nav.CUT) { _, go -> checkThen(go) }
+        Nav.attach(this, Nav.CUT) { _, go -> saveThen(go) }
         arrange(newConfig)
-    }
-
-    private fun pick(request: Int) {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
-            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        }
-        @Suppress("DEPRECATION")
-        startActivityForResult(intent, request)
-    }
-
-    @Deprecated("Dipakai agar tetap ringan tanpa AndroidX")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (resultCode != RESULT_OK || data == null) return
-        val many = data.clipData
-        val picked = if (many != null) (0 until many.itemCount).map { many.getItemAt(it).uri }
-        else listOfNotNull(data.data)
-        val toRequirement = requestCode == REQUEST_REQUIREMENT
-        for (uri in picked) {
-            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            ProjectFiles.move(this, uri, toRequirement)
-        }
-        val all = (ProjectFiles.uris(this, ProjectFiles.KEY_ASSETS) + picked).distinct()
-        ProjectFiles.prefs(this).edit().putString(ProjectFiles.KEY_ASSETS, all.joinToString("\n")).apply()
-        showChecklist()
-        saveFiles()
-    }
-
-    private fun saveFiles() = ProjectFiles.sync(this) { n ->
-        ui.post { toast("$n bahan gagal disimpan ke folder proyek.") }
-    }
-
-    private fun nameOf(uri: Uri) = ProjectFiles.displayName(this, uri) ?: "(file tidak bisa dibuka)"
-
-    private fun kindOf(uri: Uri) =
-        AssetKind.kind(nameOf(uri), runCatching { contentResolver.getType(uri) }.getOrNull())
-
-    private fun mark(kind: AssetKind.Kind) = when (kind) {
-        AssetKind.Kind.IMAGE -> "IMG"
-        AssetKind.Kind.AUDIO -> "\u266B"
-        AssetKind.Kind.VIDEO -> "\u25B6"
-        AssetKind.Kind.TEXT -> "Aa"
-        AssetKind.Kind.FONT -> "Ff"
-        AssetKind.Kind.DOCUMENT -> "DOC"
-        AssetKind.Kind.OTHER -> "?"
-    }
-
-    private fun open(uri: Uri) {
-        val view = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, contentResolver.getType(uri))
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        runCatching { startActivity(view) }.onFailure { toast("Tidak ada aplikasi untuk membuka file ini.") }
-    }
-
-    /** File prosedur dari pemilik kampanye dan daftar centang, sambil videonya tetap terlihat. */
-    private fun showChecklist() {
-        val prefs = ProjectFiles.prefs(this)
-        checkList.removeAllViews()
-        checkList.addView(label("Gambar terpasang: ${Ornaments.list(this).size}"))
-        checkList.addView(label(if (HeaderText.load(this).isBlank()) "Teks wajib: kosong" else "Teks wajib: terisi"))
-
-        val typed = prefs.getString(ProjectFiles.KEY_REQUIREMENT, "").orEmpty()
-        if (typed.isNotBlank()) {
-            checkList.addView(heading("Catatan persyaratan"))
-            addChecks(checkList, typed)
-        }
-        checkList.addView(heading("File prosedur"))
-        checkList.addView(button("Tambah file") { pick(REQUEST_REQUIREMENT) })
-        val files = ProjectFiles.files(this, requirement = true)
-        if (files.isEmpty()) checkList.addView(label("Belum ada file prosedur."))
-        for (uri in files) {
-            val content = column()
-            val tile = AssetViews.tile(this, nameOf(uri), mark(kindOf(uri)), uri, null, null, false) { open(uri) }
-            checkList.addView(tile, LinearLayout.LayoutParams(Ui.dp(this, 120), -2))
-            checkList.addView(row(
-                button("Isi") {
-                    if (content.childCount > 0) content.removeAllViews() else showContent(uri, content)
-                },
-                button("Buka") { open(uri) },
-                button("Ke aset") {
-                    ProjectFiles.move(this, uri, false)
-                    showChecklist()
-                },
-            ))
-            checkList.addView(content)
-        }
-    }
-
-    private fun addChecks(target: LinearLayout, text: String) {
-        val prefs = ProjectFiles.prefs(this)
-        for (line in text.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(MAX_LINES)) {
-            target.addView(CheckBox(this).apply {
-                this.text = line
-                isChecked = line in prefs.getStringSet(KEY_CHECKED, emptySet()).orEmpty()
-                setOnCheckedChangeListener { _, on ->
-                    val old = prefs.getStringSet(KEY_CHECKED, emptySet()).orEmpty()
-                    prefs.edit().putStringSet(KEY_CHECKED, if (on) old + line else old - line).apply()
-                }
-            })
-        }
-    }
-
-    /** Teks jadi daftar centang; PDF dan gambar ditampilkan. Dibaca hanya saat diminta. */
-    private fun showContent(uri: Uri, target: LinearLayout) {
-        target.addView(label("Membuka..."))
-        val kind = kindOf(uri)
-        val pdf = nameOf(uri).endsWith(".pdf", true) || contentResolver.getType(uri) == "application/pdf"
-        val width = target.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-        Thread {
-            val pages = when {
-                pdf -> renderPdf(uri, width)
-                kind == AssetKind.Kind.IMAGE -> listOfNotNull(readImage(uri, width))
-                else -> emptyList()
-            }
-            val text = if (pdf || kind == AssetKind.Kind.IMAGE) null else readText(uri)
-            ui.post {
-                if (isDestroyed) return@post
-                target.removeAllViews()
-                for (page in pages) {
-                    target.addView(ImageView(this).apply {
-                        adjustViewBounds = true
-                        setImageBitmap(page)
-                    }, LinearLayout.LayoutParams(-1, -2))
-                }
-                if (!text.isNullOrBlank()) addChecks(target, text)
-                if (target.childCount == 0) target.addView(label("Isinya tidak bisa ditampilkan di sini. Tekan Buka."))
-            }
-        }.start()
-    }
-
-    private fun renderPdf(uri: Uri, width: Int): List<Bitmap> = runCatching {
-        contentResolver.openFileDescriptor(uri, "r")!!.use { fd ->
-            PdfRenderer(fd).use { pdf ->
-                (0 until minOf(pdf.pageCount, MAX_PAGES)).map { i ->
-                    pdf.openPage(i).use { page ->
-                        val height = width * page.height / page.width
-                        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
-                            it.eraseColor(Color.WHITE)
-                            page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        }
-                    }
-                }
-            }
-        }
-    }.getOrDefault(emptyList())
-
-    private fun readImage(uri: Uri, width: Int): Bitmap? = runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, bounds) }
-        var sample = 1
-        while (bounds.outWidth / sample > width * 2 || bounds.outHeight / sample > 4096) sample *= 2
-        val options = BitmapFactory.Options().apply { inSampleSize = sample }
-        contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, options) }
-    }.getOrNull()
-
-    /** Teks dari file .txt, .html, atau .docx; null bila jenisnya tidak didukung. */
-    private fun readText(uri: Uri): String? = runCatching {
-        val name = nameOf(uri).lowercase()
-        val kind = kindOf(uri)
-        contentResolver.openInputStream(uri)!!.use { input ->
-            when {
-                name.endsWith(".docx") -> {
-                    val zip = ZipInputStream(input)
-                    generateSequence { zip.nextEntry }.firstOrNull { it.name == "word/document.xml" }
-                        ?.let { DocText.fromXml(zip.reader().readLimited()) }
-                }
-                name.endsWith(".html") || name.endsWith(".htm") ->
-                    Html.fromHtml(input.reader().readLimited(), Html.FROM_HTML_MODE_LEGACY).toString()
-                kind == AssetKind.Kind.TEXT -> input.reader().readLimited()
-                else -> null
-            }
-        }
-    }.getOrNull()
-
-    private fun Reader.readLimited(): String {
-        val buffer = CharArray(MAX_CHARS)
-        var total = 0
-        while (total < buffer.size) {
-            val n = read(buffer, total, buffer.size - total)
-            if (n < 0) break
-            total += n
-        }
-        return String(buffer, 0, total)
     }
 
     /** Teks konteks klip terpilih ikut tampil di pratinjau. */
@@ -436,16 +271,36 @@ class CutActivity : Activity() {
         screen.show(cuts.getOrNull(selected)?.title.orEmpty().take(PlanValidator.MAX_CONTEXT_CHARS))
     }
 
-    private fun heading(value: String) = TextView(this).apply {
-        text = value
-        textSize = 16f
-        typeface = Typeface.DEFAULT_BOLD
-        setPadding(0, Ui.dp(this@CutActivity, 10), 0, 0)
-    }
-
     private fun column(vararg views: View) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         for (v in views) addView(v)
+    }
+
+    private fun setSpeed(value: Float) {
+        speed = value
+        player.setPlaybackSpeed(value)
+        for ((v, button) in speedButtons) {
+            Ui.style(button, main = v == speed)
+            button.textSize = 14f
+        }
+    }
+
+    private fun goTo(index: Int) {
+        val c = cuts.getOrNull(index) ?: return
+        selected = index
+        stopAt = 0L
+        player.seekTo(c.startMs)
+        refresh()
+    }
+
+    private fun jump() {
+        val number = jumpInput.text.toString().toIntOrNull()
+        if (number == null || number !in 1..cuts.size) return toast("Isi nomor clip 1 sampai ${cuts.size}.")
+        goTo(number - 1)
+        list.setSelection(number - 1)
+        jumpInput.setText("")
+        jumpInput.clearFocus()
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(jumpInput.windowToken, 0)
     }
 
     private fun moveEdge(start: Boolean, ms: Long) {
@@ -482,6 +337,9 @@ class CutActivity : Activity() {
         player.play()
     }
 
+    private fun usedShare(c: Cut) =
+        UsedAreas.fraction(c.startMs, c.endMs, rendered.map { it.startMs..it.endMs })
+
     /** [keepWindow]: saat tepi digeser, skala tampilan dekat tidak boleh ikut bergerak. */
     private fun refresh(keepWindow: Boolean = false) {
         if (!keepWindow) {
@@ -499,11 +357,11 @@ class CutActivity : Activity() {
         }
         for (t in listOf(overview, detail)) {
             t.cuts = cuts.toList()
+            t.used = rendered.map { it.startMs..it.endMs }
             t.selected = selected
             t.invalidate()
         }
-        writtenText = CutList.format(cuts)
-        textInput.setText(writtenText)
+        showList()
         showInfo()
         // Judul klip ikut tampil di video; gambar ulang hanya bila berganti.
         val title = cuts.getOrNull(selected)?.title.orEmpty()
@@ -513,61 +371,121 @@ class CutActivity : Activity() {
         }
     }
 
+    private fun showList() {
+        count.text = "Hasil potongan: ${cuts.size} clip"
+        rows.setNotifyOnChange(false)
+        rows.clear()
+        cuts.forEachIndexed { i, c ->
+            val mark = if (usedShare(c) > 0.5) "  \u2713 sudah dirender" else ""
+            val title = if (c.title.isEmpty()) "" else "\n${c.title}"
+            rows.add("Clip ${i + 1}   ${CutList.time(c.startMs)}-${CutList.time(c.endMs)}$mark$title")
+        }
+        rows.notifyDataSetChanged()
+        // Daftar hanya digulir bila pilihan berganti, supaya tidak melawan jari.
+        if (selected != listed && selected >= 0) list.smoothScrollToPosition(selected)
+        listed = selected
+    }
+
     private fun showInfo() {
         val now = CutList.time(player.currentPosition)
         val c = cuts.getOrNull(selected)
-        info.text = if (c == null) "Posisi $now. Belum ada clip dipilih." else {
-            val sec = (c.endMs - c.startMs) / 1000
-            "Posisi $now. Clip ${selected + 1}: ${sec} dtk${warning(sec)}"
+        val rate = if (speed == 1f) "" else if (speed > 1f) " (5x cepat)" else " (5x lambat)"
+        info.text = if (c == null) "Posisi $now$rate. Belum ada clip dipilih." else {
+            val long = if (c.endMs - c.startMs > TranscriptMerge.MAX_CLIP_MS) " (lebih dari 3 menit: tidak bisa ditranskrip)" else ""
+            "Posisi $now$rate. Clip ${selected + 1}: ${(c.endMs - c.startMs) / 1000} dtk$long"
         }
     }
 
-    private fun warning(sec: Long): String {
-        val min = minInput.text.toString().toIntOrNull() ?: 0
-        val max = maxInput.text.toString().toIntOrNull() ?: 0
-        return when {
-            sec < min -> " (terlalu pendek)"
-            max > 0 && sec > max -> " (terlalu panjang)"
-            else -> ""
+    private fun showRender() {
+        val running = ExportState.running
+        if (running != wasRendering) {
+            wasRendering = running
+            // Render baru selesai: tandai areanya kuning.
+            if (!running) {
+                rendered = ClipStore.forVideo(this)
+                refresh(keepWindow = true)
+            }
         }
+        val percent = if (ExportState.percent >= 0) " ${ExportState.percent}%" else ""
+        renderButton.text = when {
+            running && ExportState.cutting >= 0 -> "Batalkan render$percent"
+            running -> "Render final sedang berjalan$percent"
+            else -> "Render clip ${if (selected >= 0) (selected + 1).toString() else ""}"
+        }
+        renderButton.isEnabled = running && ExportState.cutting >= 0 || !running && selected >= 0
+        Ui.style(renderButton, main = true)
+        if (status.text.toString() != ExportState.text) status.text = ExportState.text
+        status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
     }
 
-    private fun applyText(): Boolean {
-        val parsed = CutList.parse(textInput.text.toString())
-        if (parsed == null || (durationMs > 0 && parsed.any { it.endMs > durationMs })) {
-            toast("Waktu tidak terbaca atau melewati durasi video.")
-            return false
+    private fun renderTapped() {
+        if (ExportState.running) {
+            ExportState.cancelRequested = true
+            return
         }
-        cuts.clear()
-        cuts.addAll(parsed)
-        selected = if (cuts.isEmpty()) -1 else selected.coerceIn(0, cuts.size - 1)
-        refresh()
-        return true
+        val cut = cuts.getOrNull(selected) ?: return
+        // Disamakan dengan teks potongan, yang hanya sampai detik.
+        val start = cut.startMs / 1000 * 1000
+        val end = cut.endMs / 1000 * 1000
+        if (end - start < 1000) return toast("Clip terlalu pendek.")
+        if (!TranscribeState.running) return checkUsed(cut.copy(startMs = start, endMs = end))
+        AlertDialog.Builder(this)
+            .setTitle("Transkripsi masih berjalan")
+            .setMessage("Render bersamaan bisa membuat HP panas, macet, atau aplikasi ditutup karena RAM penuh.")
+            .setPositiveButton("Tetap render") { _, _ -> checkUsed(cut.copy(startMs = start, endMs = end)) }
+            .setNegativeButton("Tunggu dulu", null)
+            .show()
     }
 
-    /** Sebelum pindah langkah: teks yang diketik diterapkan dan durasi diperiksa. */
-    private fun checkThen(go: () -> Unit) {
-        if (textInput.text.toString() != writtenText && !applyText()) return
+    /** Area yang sebagian besar sudah jadi klip hanya boleh mengganti hasil lama, bukan menambah. */
+    private fun checkUsed(cut: Cut) {
+        rendered = ClipStore.forVideo(this)
+        val old = UsedAreas.conflicts(cut.startMs, cut.endMs, rendered)
+        if (old.isEmpty()) return startRender(cut, emptyList())
+        val names = old.joinToString { "${CutList.time(it.startMs)}-${CutList.time(it.endMs)}" }
+        AlertDialog.Builder(this)
+            .setTitle("Area ini sudah dipakai")
+            .setMessage(
+                "Sebagian besar bagian ini sudah jadi klip ($names). Membuat klip baru sama dengan " +
+                    "upload ulang.\n\nKalau hasil lama belum diupload, kamu bisa menggantinya.",
+            )
+            .setPositiveButton("Ganti hasil lama") { _, _ -> startRender(cut, old.map { it.file }) }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun startRender(cut: Cut, replaced: List<String>) {
+        if (ExportState.running) return
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1003)
+        }
+        // Pemutar dijeda supaya codec dan RAM dipakai render.
+        player.pause()
+        stopAt = 0L
+        save()
+        ExportState.begin(cut.startMs)
+        startForegroundService(
+            Intent(this, ExportService::class.java)
+                .putExtra(ExportService.EXTRA_CUT_START, cut.startMs)
+                .putExtra(ExportService.EXTRA_CUT_END, cut.endMs)
+                .putExtra(ExportService.EXTRA_CUT_TITLE, cut.title.take(PlanValidator.MAX_CONTEXT_CHARS))
+                .putExtra(ExportService.EXTRA_REPLACED, replaced.toTypedArray()),
+        )
+        wasRendering = true
+        showRender()
+    }
+
+    private fun saveThen(go: () -> Unit) {
         // Simpan dulu: langkah tujuan membaca potongan dari simpanan.
         save()
-        val bad = cuts.indices.filter { warning((cuts[it].endMs - cuts[it].startMs) / 1000).isNotEmpty() }
-        if (bad.isEmpty()) return go()
-        AlertDialog.Builder(this)
-            .setTitle("Durasi di luar batas")
-            .setMessage("Periksa clip ${bad.joinToString { "${it + 1}" }}.")
-            .setNegativeButton("Perbaiki", null)
-            .setPositiveButton("Tetap pakai") { _, _ -> go() }
-            .show()
+        go()
     }
 
     /** Potongan tersimpan otomatis setiap kali layar ditinggalkan. */
     private fun save() {
-        if (textInput.text.toString() != writtenText) applyText()
-        ProjectFiles.prefs(this).edit()
-            .putString(RenderPlan.KEY_RANGES, CutList.format(cuts))
-            .putInt(KEY_MIN, minInput.text.toString().toIntOrNull() ?: 0)
-            .putInt(KEY_MAX, maxInput.text.toString().toIntOrNull() ?: 0)
-            .apply()
+        ProjectFiles.prefs(this).edit().putString(RenderPlan.KEY_RANGES, CutList.format(cuts)).apply()
     }
 
     override fun onResume() {
@@ -575,6 +493,8 @@ class CutActivity : Activity() {
         if (::screen.isInitialized) {
             screen.reload()
             drawLayer()
+            rendered = ClipStore.forVideo(this)
+            refresh(keepWindow = true)
         }
         ui.post(tick)
     }
@@ -583,7 +503,7 @@ class CutActivity : Activity() {
         ui.removeCallbacks(tick)
         player.pause()
         save()
-        saveFiles()
+        ProjectFiles.sync(this)
         super.onPause()
     }
 
@@ -614,32 +534,13 @@ class CutActivity : Activity() {
         minimumWidth = 0
     }
 
-    private fun label(value: String) = TextView(this).apply { text = value }
-
-    private fun number(value: Int) = EditText(this).apply {
-        inputType = InputType.TYPE_CLASS_NUMBER
-        setText(value.toString())
-    }
-
     private fun row(vararg views: View) = LinearLayout(this).apply {
-        gravity = Gravity.CENTER_VERTICAL
         setPadding(0, Ui.dp(this@CutActivity, 6), 0, 0)
-        for (v in views) {
-            val weight = if (v is TextView && v !is Button && v !is EditText) 0f else 1f
-            addView(v, LinearLayout.LayoutParams(if (weight > 0) 0 else -2, -2, weight))
-        }
+        for (v in views) addView(v, LinearLayout.LayoutParams(0, -2, 1f))
     }
 
     companion object {
         const val EXTRA_RANGES = "ranges"
         const val EXTRA_DURATION = "duration"
-        const val KEY_KEEP_RAW = "keep_raw"
-        const val KEY_CHECKED = "requirement_checked"
-        private const val REQUEST_REQUIREMENT = 2001
-        private const val MAX_PAGES = 8
-        private const val MAX_LINES = 200
-        private const val MAX_CHARS = 60_000
-        private const val KEY_MIN = "cut_min_sec"
-        private const val KEY_MAX = "cut_max_sec"
     }
 }

@@ -53,6 +53,7 @@ class RenderActivity : Activity() {
     private var selected = 0
     private var stopAt = 0L
     private var hasCampaign = false
+    private lateinit var redo: CheckBox
     private val ui = Handler(Looper.getMainLooper())
 
     private val tick = object : Runnable {
@@ -78,7 +79,7 @@ class RenderActivity : Activity() {
         val prefs = ProjectFiles.prefs(this)
         val saved = prefs.getString(ProjectFiles.KEY_VIDEO, null) ?: return finish()
         val uri = Uri.parse(saved)
-        cuts = CutList.parse(prefs.getString(RenderPlan.KEY_RANGES, "").orEmpty()).orEmpty()
+        cuts = ClipStore.cuts(this)
         videoMs = Nav.duration(this, uri)
         if (cuts.isEmpty() || videoMs <= 0) return finish()
         Nav.attach(this, Nav.RENDER)
@@ -123,14 +124,10 @@ class RenderActivity : Activity() {
             button("+30 dtk") { player.seekTo(player.currentPosition + 30_000) },
         )
 
-        renderButton = button("Mulai render") { toggleRender() }
+        renderButton = button("Render final") { toggleRender() }
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
         status = TextView(this).apply { setTextIsSelectable(true) }
-        val keepRaw = CheckBox(this).apply {
-            text = "Simpan juga potongan mentah (lebih lama)"
-            isChecked = prefs.getBoolean(CutActivity.KEY_KEEP_RAW, true)
-            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(CutActivity.KEY_KEEP_RAW, on).apply() }
-        }
+        redo = CheckBox(this).apply { text = "Render ulang juga klip yang sudah jadi" }
         editButton = button("Edit subtitle") {
             RenderPlan.ensure(this, videoMs, language()) {
                 startActivity(Intent(this, SubtitleEditorActivity::class.java))
@@ -153,7 +150,7 @@ class RenderActivity : Activity() {
         timeline.layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(this, 36))
         sidePane = ScrollView(this).apply {
             addView(column(
-                Ui.card(this@RenderActivity, "Render", keepRaw, renderButton, progress, status, editButton, captionButton),
+                Ui.card(this@RenderActivity, "Render final (tempel teks dan subtitle)", redo, renderButton, progress, status, editButton, captionButton),
                 Ui.card(this@RenderActivity, "Klip", clips),
             ))
         }
@@ -240,7 +237,9 @@ class RenderActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1003)
         }
         ExportState.begin()
-        startForegroundService(Intent(this, ExportService::class.java))
+        startForegroundService(
+            Intent(this, ExportService::class.java).putExtra(ExportService.EXTRA_REDO, redo.isChecked),
+        )
         showState()
     }
 
@@ -253,7 +252,7 @@ class RenderActivity : Activity() {
 
     private fun showState() {
         val running = ExportState.running
-        renderButton.text = if (running) "Batalkan render" else "Mulai render"
+        renderButton.text = if (running) "Batalkan render" else "Render final"
         Ui.style(renderButton, main = !running)
         editButton.isEnabled = !running
         captionButton.visibility = if (hasCampaign) View.VISIBLE else View.GONE

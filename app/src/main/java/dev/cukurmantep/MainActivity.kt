@@ -347,8 +347,6 @@ class MainActivity : Activity() {
             return
         }
         rangesText = text
-        // Batas min/maks lama di editor tidak berlaku untuk potongan baru.
-        prefs().edit().remove("cut_min_sec").remove("cut_max_sec").apply()
         saveInputs()
         archiveFiles()
         render()
@@ -376,7 +374,7 @@ class MainActivity : Activity() {
                 Ornaments.clear(this)
                 FrameSettings.clear(this)
                 prefs().edit().remove(ProjectFiles.KEY_AS_REQUIREMENT).remove(ProjectFiles.KEY_AS_ASSET)
-                    .remove(ProjectFiles.KEY_ASSETS).remove(CutActivity.KEY_CHECKED).apply()
+                    .remove(ProjectFiles.KEY_ASSETS).apply()
                 saveInputs()
                 showPreview()
                 render()
