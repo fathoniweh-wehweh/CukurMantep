@@ -10,27 +10,22 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
-import android.text.InputFilter
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
-import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Spinner
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import dev.cukurmantep.plan.CaptionText
-import dev.cukurmantep.plan.ClipLength
 import dev.cukurmantep.plan.ClipOptions
 import dev.cukurmantep.plan.DecodeResult
-import dev.cukurmantep.plan.HeaderLayout
 import dev.cukurmantep.plan.Plan
 import dev.cukurmantep.plan.PlanJson
 import dev.cukurmantep.plan.PlanRequest
@@ -71,21 +66,15 @@ class PlannerActivity : Activity() {
 
     private var hasPlan = false
     private var hasCampaign = false
-    private var options = ClipOptions()
-    private lateinit var lengthSpinner: Spinner
-    private lateinit var countInfo: TextView
     private lateinit var translateSpinner: Spinner
     private lateinit var videoInfo: TextView
     private lateinit var editButton: Button
     private lateinit var scroll: ScrollView
     private lateinit var subtitleCard: LinearLayout
-    private lateinit var customRow: LinearLayout
     private lateinit var urlInput: EditText
-    private lateinit var styleBox: LinearLayout
     private lateinit var wishInput: EditText
     private lateinit var campaignCheck: CheckBox
     private lateinit var captionButton: Button
-    private lateinit var persistentInput: EditText
     private val ui = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
@@ -103,48 +92,10 @@ class PlannerActivity : Activity() {
         val data = saved
 
         requestInfo = TextView(this).apply { textSize = 14f }
-        options = loadOptions()
-        val preset = ClipLength.PRESETS.indexOf(options.length)
-        val minInput = secondsField("Minimal (detik)", savedSeconds(KEY_MIN, 60))
-        val maxInput = secondsField("Maksimal (detik)", savedSeconds(KEY_MAX, 90))
-        val watcher = object : TextWatcher {
-            override fun afterTextChanged(s: Editable?) {
-                val min = minInput.text.toString().toIntOrNull() ?: return
-                val max = maxInput.text.toString().toIntOrNull() ?: return
-                if (min !in ClipLength.CUSTOM_SECONDS || max !in ClipLength.CUSTOM_SECONDS || min > max) return
-                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(KEY_MIN, min).putInt(KEY_MAX, max).apply()
-                if (customRow.visibility == View.VISIBLE) changeOptions(options.copy(length = ClipLength.custom(min, max)))
-            }
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-        }
-        minInput.addTextChangedListener(watcher)
-        maxInput.addTextChangedListener(watcher)
-        val fields = LinearLayout(this).apply {
-            val half = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            addView(minInput, half)
-            addView(maxInput, half)
-        }
-        customRow = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(fields)
-            addView(TextView(this@PlannerActivity).apply {
-                text = "Isi sama untuk durasi pas (mis. 120 dan 120)."
-            })
-            visibility = if (preset < 0) View.VISIBLE else View.GONE
-        }
-        val lengths = listOf("15-30 detik", "30-60 detik", "60-90 detik", "Atur sendiri")
-        lengthSpinner = spinner(lengths.map { "Panjang klip: $it" }, if (preset < 0) ClipLength.PRESETS.size else preset) {
-            val custom = it == ClipLength.PRESETS.size
-            customRow.visibility = if (custom) View.VISIBLE else View.GONE
-            val length = if (custom) savedCustom() else ClipLength.PRESETS[it]
-            changeOptions(options.copy(length = length))
-        }
         videoInfo = TextView(this).apply {
             textSize = 16f
             text = "Panjang video: " + (data?.let { PlanSummary.clock(it.videoDurationMs) } ?: "-")
         }
-        countInfo = TextView(this).apply { textSize = 16f }
         sendButton = Button(this).apply {
             text = "Kirim ke AI"
             setOnClickListener { sendRequest(copyOnly = false) }
@@ -173,7 +124,7 @@ class PlannerActivity : Activity() {
         translateSpinner = spinner(
             listOf("Subtitle: sesuai ucapan", "Subtitle: terjemahkan ke Indonesia"),
             if (sameVideo && prefs.getBoolean(KEY_TRANSLATE, false)) 1 else 0,
-        ) {}
+        )
         answerInput = EditText(this).apply {
             hint = "Jawaban AI: salin dari AI lalu kembali ke sini (terisi otomatis), atau tempel manual"
             minLines = 6
@@ -207,15 +158,6 @@ class PlannerActivity : Activity() {
             setOnClickListener { openEditor() }
         }
 
-        styleBox = buildStyleBox()
-        styleBox.visibility = View.GONE
-        val styleButton = Button(this).apply {
-            text = "Gaya subtitle & teks atas"
-            setOnClickListener {
-                if (ExportState.running) return@setOnClickListener toast("Gaya dikunci selama render.")
-                styleBox.visibility = if (styleBox.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-            }
-        }
         campaignCheck = CheckBox(this).apply {
             text = "Ada syarat kampanye (lampirkan file di chat AI)"
             isChecked = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_CAMPAIGN, false)
@@ -249,7 +191,7 @@ class PlannerActivity : Activity() {
             }
         }
 
-        subtitleCard = Ui.card(this, "Hasil", styleButton, styleBox, captionButton, editButton)
+        subtitleCard = Ui.card(this, "Hasil", captionButton, editButton)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val pad = Ui.dp(this@PlannerActivity, 12)
@@ -259,12 +201,11 @@ class PlannerActivity : Activity() {
             if (data != null && data.transcript.segments.isEmpty()) {
                 addView(Ui.card(this@PlannerActivity, "Potongan", videoInfo, resultView))
             } else {
-                addView(Ui.card(this@PlannerActivity, "Pengaturan klip", videoInfo, lengthSpinner, customRow, countInfo, requestInfo))
-                addView(Ui.card(this@PlannerActivity, "Kirim ke AI", campaignCheck, translateSpinner, advancedButton, advanced, sendButton, copyButton))
+                addView(Ui.card(this@PlannerActivity, "Kirim ke AI", requestInfo, campaignCheck, translateSpinner, advancedButton, advanced, sendButton, copyButton))
                 addView(Ui.card(this@PlannerActivity, "Jawaban AI", answerInput, checkButton, correctionButton, resetButton, resultView))
             }
         }
-        for (b in listOf(sendButton, copyButton, checkButton, correctionButton, resetButton, editButton, advancedButton, styleButton, captionButton)) {
+        for (b in listOf(sendButton, copyButton, checkButton, correctionButton, resetButton, editButton, advancedButton, captionButton)) {
             Ui.style(b, main = false)
         }
         scroll = ScrollView(this).apply {
@@ -279,7 +220,6 @@ class PlannerActivity : Activity() {
                 "lalu tekan \"Lanjut: buat klip\"."
             sendButton.isEnabled = false
             checkButton.isEnabled = false
-            countInfo.text = "Jumlah klip: -"
             return
         }
 
@@ -344,7 +284,7 @@ class PlannerActivity : Activity() {
     private fun prepareRequest(data: SavedSession) {
         val schema = assets.open(SCHEMA_ASSET).bufferedReader().use { it.readText() }
         val req = PlanRequestBuilder.build(
-            data.transcript, data.videoDurationMs, data.glossary, schema, options,
+            data.transcript, data.videoDurationMs, data.glossary, schema, optionsFor(data),
             urlInput.text.toString(), wishInput.text.toString(),
             translateToIndonesian = translateSpinner.selectedItemPosition == 1,
             hasCampaign = campaignCheck.isChecked,
@@ -359,20 +299,22 @@ class PlannerActivity : Activity() {
         }
         requestInfo.visibility = if (requestInfo.text.isEmpty()) View.GONE else View.VISIBLE
         sendButton.isEnabled = !req.tooLargeToCopy
-        if (!hasPlan) showEstimate()
     }
 
+    /** Panjang klip sudah diatur di 1 Proyek dan 3 Potong; batas bawaan hanya untuk data tanpa rentang. */
+    private fun optionsFor(data: SavedSession) = if (data.ranges.isEmpty()) ClipOptions() else null
+
     private fun newSession(data: SavedSession) =
-        PlanSession(data.videoDurationMs, options = options, requireCampaign = campaignCheck.isChecked, ranges = data.ranges)
+        PlanSession(data.videoDurationMs, options = optionsFor(data), requireCampaign = campaignCheck.isChecked, ranges = data.ranges)
 
     /** Teks wajib dari kampanye mengisi kolom teks atas; dibersihkan lagi untuk video tanpa kampanye. */
     private fun applyCampaignText(plan: Plan) {
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val campaign = plan.campaign
         if (campaign != null) {
-            persistentInput.setText(campaign.persistentText)
+            HeaderText.save(this, campaign.persistentText)
         } else if (prefs.getBoolean(KEY_TEXT_FROM_CAMPAIGN, false)) {
-            persistentInput.setText("")
+            HeaderText.save(this, "")
         }
         prefs.edit().putBoolean(KEY_TEXT_FROM_CAMPAIGN, campaign != null).apply()
     }
@@ -395,60 +337,16 @@ class PlannerActivity : Activity() {
         toast("Rencana tersimpan. Buka 5 Render di atas.")
     }
 
-    private fun showEstimate() {
-        val data = saved ?: return
-        val range = options.countRange(data.videoDurationMs)
-        val estimate = if (range.first == range.last) "${range.last}" else "${range.first}-${range.last}"
-        countInfo.text = "Jumlah klip: otomatis, perkiraan $estimate"
-    }
-
     private fun showPlan(plan: Plan, note: String = "Rencana tersimpan.") {
         hasCampaign = plan.campaign != null
-        countInfo.text = "Jumlah klip: ${plan.clips.size} (hasil dari AI)"
         resultView.text = note + "\n\n" + PlanSummary.describe(plan)
     }
 
     private fun openEditor() = startActivity(Intent(this, SubtitleEditorActivity::class.java))
 
-    private fun spinner(items: List<String>, selected: Int, onPick: (Int) -> Unit) = Spinner(this).apply {
+    private fun spinner(items: List<String>, selected: Int) = Spinner(this).apply {
         adapter = ArrayAdapter(this@PlannerActivity, android.R.layout.simple_spinner_dropdown_item, items)
         setSelection(selected.coerceAtLeast(0))
-        onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = onPick(position)
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-        }
-    }
-
-    /** Pilihan berubah: rakit permintaan baru. Rencana tersimpan baru dibuang saat "Kirim ke AI". */
-    private fun changeOptions(new: ClipOptions) {
-        if (new == options) return
-        options = new
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-            .putInt(KEY_LENGTH, ClipLength.PRESETS.indexOf(new.length))
-            .apply()
-        val data = saved ?: return
-        if (!hasPlan) resetSession()
-        prepareRequest(data)
-    }
-
-    private fun savedSeconds(key: String, fallback: Int): Int =
-        getSharedPreferences(PREFS, MODE_PRIVATE).getInt(key, fallback)
-
-    private fun savedCustom() = ClipLength.custom(savedSeconds(KEY_MIN, 60), savedSeconds(KEY_MAX, 90))
-
-    /** Kolom angka kecil; label tetap terlihat sebagai hint saat kosong. */
-    private fun secondsField(label: String, value: Int) = EditText(this).apply {
-        hint = label
-        inputType = InputType.TYPE_CLASS_NUMBER
-        setText(value.toString())
-    }
-
-    private fun loadOptions(): ClipOptions {
-        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        // -1 = atur sendiri. Kunci baru, supaya pilihan versi lama tidak salah baca.
-        val preset = prefs.getInt(KEY_LENGTH, 1)
-        val length = ClipLength.PRESETS.getOrNull(preset) ?: savedCustom()
-        return ClipOptions(length)
     }
 
     override fun onResume() {
@@ -474,6 +372,8 @@ class PlannerActivity : Activity() {
     private fun showState() {
         editButton.visibility = if (!ExportState.running && hasPlan) View.VISIBLE else View.GONE
         captionButton.visibility = if (hasPlan && hasCampaign) View.VISIBLE else View.GONE
+        subtitleCard.visibility =
+            if (editButton.visibility == View.VISIBLE || captionButton.visibility == View.VISIBLE) View.VISIBLE else View.GONE
         highlightNextStep()
     }
 
@@ -486,46 +386,6 @@ class PlannerActivity : Activity() {
             else -> sendButton
         }
         for (b in listOf(sendButton, checkButton, correctionButton)) Ui.style(b, b === next)
-    }
-
-    /** Pilihan font, warna, dan efek subtitle, dengan contoh di atas latar abu-abu. */
-    private fun buildStyleBox(): LinearLayout {
-        var style = SubtitleStyle.load(this)
-        val preview = ImageView(this).apply {
-            setBackgroundColor(0xFF808080.toInt())
-            adjustViewBounds = true
-        }
-        fun show() = preview.setImageBitmap(style.draw(this, "Contoh subtitle klip kamu", 640, 48f))
-        fun change(new: SubtitleStyle) {
-            style = new
-            style.save(this)
-            show()
-        }
-        show()
-        persistentInput = EditText(this).apply {
-            hint = "Teks wajib di atas video (boleh kosong)"
-            filters = arrayOf(InputFilter.LengthFilter(HeaderLayout.MAX_PERSISTENT_CHARS))
-            setText(HeaderText.load(this@PlannerActivity))
-            addTextChangedListener(object : TextWatcher {
-                override fun afterTextChanged(s: Editable?) = HeaderText.save(this@PlannerActivity, s.toString())
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            })
-        }
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(persistentInput)
-            addView(TextView(this@PlannerActivity).apply {
-                text = "Tampil dari awal sampai akhir tiap klip. Bila ada teks di atas, " +
-                    "subtitle posisi \"Atas\" dipindah ke bawah."
-            })
-            addView(spinner(SubtitleStyle.FONTS.map { "Font: ${it.label}" }, style.font) { change(style.copy(font = it)) })
-            addView(spinner(SubtitleStyle.COLORS.map { "Warna: ${it.first}" }, style.color) { change(style.copy(color = it)) })
-            addView(spinner(SubtitleStyle.EFFECTS.map { "Efek: $it" }, style.effect) { change(style.copy(effect = it)) })
-            addView(spinner(SubtitleStyle.SIZES.map { "Ukuran: ${it.first}" }, style.size) { change(style.copy(size = it)) })
-            addView(spinner(SubtitleStyle.POSITIONS.map { "Posisi: $it" }, style.position) { change(style.copy(position = it)) })
-            addView(preview)
-        }
     }
 
     /** Saat pengguna kembali dari aplikasi AI, isi kolom jawaban dari clipboard (bila terlihat seperti JSON). */
@@ -614,7 +474,6 @@ class PlannerActivity : Activity() {
         correctionButton.visibility = View.GONE
         resetButton.visibility = View.GONE
         lastCorrection = ""
-        showEstimate()
     }
 
     private fun clipboard() = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -645,9 +504,6 @@ class PlannerActivity : Activity() {
     companion object {
         const val KEY_TEXT_FROM_CAMPAIGN = "text_from_campaign"
         private const val PREFS = "cukurmantep"
-        private const val KEY_LENGTH = "clip_preset"
-        private const val KEY_MIN = "clip_min_seconds"
-        private const val KEY_MAX = "clip_max_seconds"
         private const val KEY_URL = "video_url"
         private const val KEY_URL_VIDEO = "video_url_for"
         private const val KEY_WISH = "ai_wish"

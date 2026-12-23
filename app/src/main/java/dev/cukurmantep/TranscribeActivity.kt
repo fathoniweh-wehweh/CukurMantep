@@ -13,13 +13,11 @@ import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
 import android.view.View
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import dev.cukurmantep.plan.Cut
@@ -30,7 +28,6 @@ import dev.cukurmantep.plan.TranscriptMerge
 /** Langkah 4: transkrip per klip (opsional) dan periksa teks. */
 class TranscribeActivity : Activity() {
 
-    private lateinit var languageSpinner: Spinner
     private lateinit var glossaryInput: EditText
     private lateinit var clipList: ClipList
     private lateinit var emptyInfo: TextView
@@ -70,15 +67,6 @@ class TranscribeActivity : Activity() {
         videoMs = Nav.duration(this, videoUri)
         if (cuts.isEmpty() || videoMs <= 0) return finish()
 
-        val savedLanguage = prefs.getString(KEY_LANGUAGE, "id")
-        languageSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@TranscribeActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                LANGUAGES.map { "Bahasa video: ${it.first}" },
-            )
-            setSelection(LANGUAGES.indexOfFirst { it.second == savedLanguage }.coerceAtLeast(0))
-        }
         glossaryInput = EditText(this).apply {
             hint = "Glosarium: nama dan istilah khusus, pisahkan dengan koma (opsional)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -103,12 +91,13 @@ class TranscribeActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             val pad = Ui.dp(this@TranscribeActivity, 12)
             setPadding(pad, pad, pad, pad)
+            addView(Ui.card(this@TranscribeActivity, "Glosarium", glossaryInput))
             addView(Ui.card(
                 this@TranscribeActivity, "Siap transkrip",
                 clipList, emptyInfo, transcribeButton, reviewButton, sendButton,
                 progress, elapsed, cancelButton, status,
             ))
-            addView(Ui.card(this@TranscribeActivity, "Pengaturan", languageSpinner, glossaryInput, aiButton))
+            addView(aiButton)
         }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
@@ -135,7 +124,7 @@ class TranscribeActivity : Activity() {
     private fun saveInputs() {
         ProjectFiles.prefs(this).edit()
             .putString(KEY_GLOSSARY, glossaryInput.text.toString())
-            .putString(KEY_LANGUAGE, LANGUAGES[languageSpinner.selectedItemPosition].second)
+            .putString(KEY_LANGUAGE, LANGUAGE)
             .apply()
     }
 
@@ -181,7 +170,7 @@ class TranscribeActivity : Activity() {
     private fun review() {
         val clip = picked() ?: return
         saveInputs()
-        RenderPlan.ensure(this, videoMs, LANGUAGES[languageSpinner.selectedItemPosition].second) {
+        RenderPlan.ensure(this, videoMs, LANGUAGE) {
             startActivity(
                 Intent(this, SubtitleEditorActivity::class.java)
                     .putExtra(SubtitleEditorActivity.EXTRA_START, clip.startMs)
@@ -202,7 +191,7 @@ class TranscribeActivity : Activity() {
             return
         }
         saveInputs()
-        RenderPlan.ensure(this, videoMs, LANGUAGES[languageSpinner.selectedItemPosition].second) {
+        RenderPlan.ensure(this, videoMs, LANGUAGE) {
             ClipStore.setApproved(this, clip.file, true)
             showClips()
             toast("Masuk daftar siap render.")
@@ -225,7 +214,7 @@ class TranscribeActivity : Activity() {
         elapsed.text = "Sudah berjalan %d:%02d".format(seconds / 60, seconds % 60)
         status.text = TranscribeState.text
         status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
-        for (v in listOf(languageSpinner, glossaryInput, aiButton)) v.isEnabled = !running
+        for (v in listOf(glossaryInput, aiButton)) v.isEnabled = !running
     }
 
     private fun start(cut: Cut) {
@@ -245,7 +234,7 @@ class TranscribeActivity : Activity() {
         val service = Intent(this, TranscribeService::class.java).apply {
             data = videoUri
             putExtra(TranscribeService.EXTRA_GLOSSARY, glossaryInput.text.toString())
-            putExtra(TranscribeService.EXTRA_LANGUAGE, LANGUAGES[languageSpinner.selectedItemPosition].second)
+            putExtra(TranscribeService.EXTRA_LANGUAGE, LANGUAGE)
             putExtra(TranscribeService.EXTRA_RANGES, CutList.format(listOf(cut)))
             putExtra(TranscribeService.EXTRA_CLIP_FILE, clip.file)
             putExtra(TranscribeService.EXTRA_OFFSET, clip.startMs)
@@ -257,7 +246,7 @@ class TranscribeActivity : Activity() {
 
     private fun openWithPlan(target: Class<*>) {
         saveInputs()
-        RenderPlan.ensure(this, videoMs, LANGUAGES[languageSpinner.selectedItemPosition].second) {
+        RenderPlan.ensure(this, videoMs, LANGUAGE) {
             startActivity(Intent(this, target))
         }
     }
@@ -274,8 +263,6 @@ class TranscribeActivity : Activity() {
         const val KEY_GLOSSARY = "glossary"
         const val KEY_LANGUAGE = "video_language"
         const val REQUEST_NOTIF = 1003
-
-        /** Nama di layar dan kode Whisper. */
-        val LANGUAGES = listOf("Indonesia" to "id", "Inggris" to "en", "Deteksi otomatis" to "auto")
+        const val LANGUAGE = "id"
     }
 }

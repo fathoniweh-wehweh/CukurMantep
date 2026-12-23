@@ -4,9 +4,9 @@ import dev.cukurmantep.audio.PcmConverter
 import kotlin.math.sqrt
 
 /**
- * Membetulkan waktu mulai kalimat pertama. Whisper hampir selalu memberi kalimat pertama
+ * Membetulkan waktu mulai potongan subtitle. Whisper hampir selalu memberi kalimat pertama
  * waktu mulai 0, walaupun ucapannya baru terdengar beberapa detik kemudian (jeda awal klip,
- * intro musik). Kalimat berikutnya tidak disentuh. Kotlin murni, tanpa model tambahan.
+ * intro musik). Kalimat berikutnya hanya digeser melewati jeda hening. Kotlin murni, tanpa model tambahan.
  *
  * 1. Bagian hening di awal dilewati, dilihat dari keras suaranya.
  * 2. Bila kalimatnya masih jauh lebih lama dari yang wajar untuk panjang teksnya (awalnya
@@ -17,6 +17,7 @@ object SpeechOnset {
     private const val FRAME_MS = 30
     private const val PRE_ROLL_MS = 150L
     private const val MIN_SHOW_MS = 500L
+    private const val MIN_SHIFT_MS = 200L
     private const val MIN_LEVEL = 0.01f
 
     // Perkiraan lama mengucapkan teks, sengaja longgar untuk pembicara yang pelan.
@@ -27,13 +28,14 @@ object SpeechOnset {
     private val ANNOTATION = Regex("\\[[^\\]]*]|\\([^)]*\\)|\\*[^*]*\\*")
 
     /** [segments] relatif terhadap awal [samples] (16 kHz mono, [count] sample terpakai). */
-    fun fixFirst(segments: List<Segment>, samples: FloatArray, count: Int): List<Segment> {
+    fun fix(segments: List<Segment>, samples: FloatArray, count: Int): List<Segment> {
+        val trimmed = skipSilence(segments, samples, count)
         // Anotasi seperti [Musik] bukan ucapan, jadi dilewati.
-        val i = segments.indexOfFirst { s -> s.text.replace(ANNOTATION, " ").any { it.isLetterOrDigit() } }
-        if (i < 0) return segments
-        val s = segments[i]
+        val i = trimmed.indexOfFirst { s -> s.text.replace(ANNOTATION, " ").any { it.isLetterOrDigit() } }
+        if (i < 0) return trimmed
+        val s = trimmed[i]
         val latest = s.endMs - MIN_SHOW_MS
-        if (latest <= s.startMs) return segments
+        if (latest <= s.startMs) return trimmed
 
         var start = s.startMs
         val onset = onsetMs(samples, count, s.startMs, s.endMs)
@@ -42,8 +44,17 @@ object SpeechOnset {
         val expected = BASE_MS + s.text.trim().length * MS_PER_CHAR
         if (s.endMs - start > expected + SLACK_MS) start = s.endMs - expected
 
-        if (start == s.startMs) return segments
-        return segments.toMutableList().also { it[i] = s.copy(startMs = start) }
+        if (start == s.startMs) return trimmed
+        return trimmed.toMutableList().also { it[i] = s.copy(startMs = start) }
+    }
+
+    /** Tiap potongan yang diawali jeda hening baru muncul saat suaranya terdengar. */
+    private fun skipSilence(segments: List<Segment>, samples: FloatArray, count: Int) = segments.map { s ->
+        val latest = s.endMs - MIN_SHOW_MS
+        val onset = if (latest > s.startMs) onsetMs(samples, count, s.startMs, s.endMs) else null
+        val start = onset?.let { (it - PRE_ROLL_MS).coerceIn(s.startMs, latest) } ?: s.startMs
+        // Geseran kecil diabaikan supaya waktu dari Whisper tidak bergetar.
+        if (start - s.startMs < MIN_SHIFT_MS) s else s.copy(startMs = start)
     }
 
     /** Waktu pertama suara terdengar cukup keras di antara [fromMs] dan [toMs]; null bila tidak ada. */

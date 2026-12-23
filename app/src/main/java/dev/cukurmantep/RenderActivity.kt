@@ -129,7 +129,7 @@ class RenderActivity : Activity() {
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
         status = TextView(this).apply { setTextIsSelectable(true) }
         clipList = ClipList(this) { pick(it) }
-        emptyInfo = TextView(this).apply { text = "Belum ada clip. Kirim dari 4 AI Transkripsi." }
+        emptyInfo = TextView(this).apply { text = "Belum ada clip. Kirim dari 4 Transkripsi." }
         backButton = button("Kembalikan ke transkrip") {
             clips.getOrNull(selected)?.let {
                 ClipStore.setApproved(this, it.file, false)

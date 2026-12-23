@@ -23,7 +23,7 @@ object Nav {
     const val TRANSCRIBE = 4
     const val RENDER = 5
 
-    private val NAMES = listOf("Proyek", "Tata letak", "Potong", "AI Transkripsi Proses", "Render")
+    private val NAMES = listOf("Proyek", "Tata letak", "Potong", "Transkripsi", "Render")
 
     /**
      * [subPage]: layar anak (mis. editor subtitle), jadi langkahnya sendiri tetap bisa diketuk.
@@ -42,7 +42,7 @@ object Nav {
             val step = i + 1
             TextView(activity).apply {
                 gravity = Gravity.CENTER
-                maxLines = if (step == TRANSCRIBE) 3 else 2
+                maxLines = 2
                 textSize = if (wide) 15f else 11f
                 setTextColor(Color.WHITE)
                 if (step == current) {
@@ -73,9 +73,7 @@ object Nav {
                         percent < 0 -> " \u2026"
                         else -> " $percent%"
                     }
-                    // Di layar sempit, nama panjang dipecah: "4 AI" / "Transkripsi" / "Proses".
-                    val name = if (!wide && i + 1 == TRANSCRIBE) " " + NAMES[i].replace(' ', '\n')
-                    else (if (wide) " " else "\n") + NAMES[i]
+                    val name = (if (wide) " " else "\n") + NAMES[i]
                     val label = "${i + 1}$name$suffix"
                     if (tab.text.toString() != label) tab.text = label
                 }

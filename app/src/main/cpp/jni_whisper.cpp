@@ -124,6 +124,11 @@ Java_dev_cukurmantep_transcribe_WhisperNative_nativeTranscribe(
     params.print_realtime = false;
     params.print_timestamps = false;
     params.print_special = false;
+    // Potongan pendek (kira-kira satu baris subtitle) dengan waktu dari tiap kata,
+    // bukan satu kalimat panjang yang waktunya kasar.
+    params.token_timestamps = true;
+    params.max_len = 42;
+    params.split_on_word = true;
     params.suppress_blank = true;
     params.suppress_nst = true;
     params.abort_callback = abort_cb;
