@@ -49,9 +49,16 @@ class WhisperTranscriberTest {
     private fun transcriber(engine: WhisperEngine, chunkSeconds: Int = 1) =
         WhisperTranscriber("base-q5_1", { engine }, language = "id", chunkSeconds = chunkSeconds)
 
+    /**
+     * Untuk tes offset: segmennya terlalu pendek untuk digeser [SpeechOnset] (hanya 500 ms),
+     * jadi waktu yang diperiksa murni hasil penambahan offset potongan.
+     */
+    private fun shortSegmentEngine() =
+        FakeEngine(result = { WhisperEngine.Result.Success(listOf(Segment(100, 600, " halo "))) })
+
     @Test
     fun hanyaRentangYangDiprosesDenganWaktuAsli() {
-        val engine = FakeEngine()
+        val engine = shortSegmentEngine()
         val t = WhisperTranscriber(
             "base-q5_1", { engine }, language = "id", chunkSeconds = 1,
             ranges = listOf(1_000L..2_500L),
@@ -64,14 +71,14 @@ class WhisperTranscriberTest {
 
     @Test
     fun offsetTiapPotonganDitambahkanKeTimestamp() {
-        val engine = FakeEngine()
+        val engine = shortSegmentEngine()
         val r = transcriber(engine).transcribe(wav(40_000)) // 2,5 dtk -> potongan 1 dtk, 1 dtk, 0,5 dtk
 
         assertTrue(r is Transcriber.Result.Success)
         val t = (r as Transcriber.Result.Success).transcript
         assertEquals(listOf(16_000, 16_000, 8_000), engine.counts)
         assertEquals(
-            listOf(Segment(100, 900, " halo "), Segment(1_100, 1_900, " halo "), Segment(2_100, 2_900, " halo ")),
+            listOf(Segment(100, 600, " halo "), Segment(1_100, 1_600, " halo "), Segment(2_100, 2_600, " halo ")),
             t.segments,
         )
         assertEquals("id", t.language)
