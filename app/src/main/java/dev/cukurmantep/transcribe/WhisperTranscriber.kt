@@ -66,7 +66,7 @@ class WhisperTranscriber(
                         }
                         when (result) {
                             is WhisperEngine.Result.Success ->
-                                result.segments.mapTo(segments) {
+                                SpeechOnset.fixFirst(result.segments, buffer, n).mapTo(segments) {
                                     it.copy(startMs = it.startMs + offsetMs, endMs = it.endMs + offsetMs)
                                 }
                             is WhisperEngine.Result.Failure -> return Transcriber.Result.Failure(result.reason)

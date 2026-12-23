@@ -97,7 +97,7 @@ class TranscribeActivity : Activity() {
         elapsed = TextView(this)
         status = TextView(this).apply { setTextIsSelectable(true) }
         reviewButton = button("Periksa teks clip ini") { review() }
-        aiButton = button("Rapikan dengan AI (opsional)") { openWithPlan(PlannerActivity::class.java) }
+        aiButton = button("Opsi bantuan pake AI (jika subtitle terlalu banyak yang salah)") { openWithPlan(PlannerActivity::class.java) }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
