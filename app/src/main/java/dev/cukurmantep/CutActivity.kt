@@ -308,6 +308,8 @@ class CutActivity : Activity() {
         super.onDestroy()
     }
 
+    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+
     private fun button(label: String, action: () -> Unit) = Button(this).apply {
         text = label
         setOnClickListener { action() }
