@@ -147,6 +147,8 @@ class ExportService : Service() {
         temp.delete()
         report(-1)
 
+        // Putaran pertama: potongan mentah, tanpa tempelan apa pun.
+        val raw = keepRaw && !rawSaved
         try {
             val item = MediaItem.Builder()
                 .setUri(source)
@@ -176,8 +178,6 @@ class ExportService : Service() {
                 .build()
             transformer = t
             val edited = EditedMediaItem.Builder(item)
-            // Putaran pertama: potongan mentah, tanpa tempelan apa pun.
-            val raw = keepRaw && !rawSaved
             val header = HeaderLayout.lines(HeaderText.load(this), clip.contextText)
             val overlays = ArrayList<TextureOverlay>()
             // Gambar paling bawah, supaya teks dan subtitle tidak tertutup.
