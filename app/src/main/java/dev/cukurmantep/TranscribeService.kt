@@ -7,12 +7,14 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Debug
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
 import dev.cukurmantep.audio.AudioExtractor
+import dev.cukurmantep.audio.RangeMap
 import dev.cukurmantep.audio.WavInfo
 import dev.cukurmantep.plan.ClipRanges
 import dev.cukurmantep.plan.PlannerInputStore
@@ -99,12 +101,24 @@ class TranscribeService : Service() {
         val wav = File(cacheDir, "audio16k.wav")
         val timeStart = SystemClock.elapsedRealtime()
 
+        // Rentang dihitung dulu, supaya hanya suara di potongan yang dibaca.
+        val durationMs = videoDurationMs(uri)
+        if (durationMs <= 0) return finish("Durasi video tidak terbaca.")
+        val rawRanges = ClipRanges.parse(rangesRaw)
+            ?: return finish("Rentang klip tidak terbaca. Contoh: 02:10-03:40")
+        val ranges = ClipRanges.prepare(rawRanges, durationMs)
+        if (rawRanges.isNotEmpty() && ranges.isEmpty()) {
+            return finish("Semua rentang klip berada di luar durasi video.")
+        }
+        val map = if (ranges.isEmpty()) null else RangeMap(ranges)
+
         // 1) Audio
         report("Langkah 1 dari 3: mengambil suara... 0%", 0)
         val extracted = AudioExtractor().extract(
             context = this,
             source = uri,
             output = wav,
+            ranges = ranges,
             onProgress = { p -> report("Langkah 1 dari 3: mengambil suara... $p%", p) },
             isCancelled = cancelled,
         )
@@ -114,13 +128,6 @@ class TranscribeService : Service() {
             is AudioExtractor.Result.Success -> Unit
         }
         val audioSec = WavInfo.durationMs(wav) / 1000.0
-
-        val rawRanges = ClipRanges.parse(rangesRaw)
-            ?: return finish("Rentang klip tidak terbaca. Contoh: 02:10-03:40")
-        val ranges = ClipRanges.prepare(rawRanges, WavInfo.durationMs(wav))
-        if (rawRanges.isNotEmpty() && ranges.isEmpty()) {
-            return finish("Semua rentang klip berada di luar durasi video.")
-        }
 
         // 2) Model
         val spec = WhisperModels.DEFAULT
@@ -153,7 +160,7 @@ class TranscribeService : Service() {
             engineFactory = { NativeWhisperEngine(modelFile, applicationInfo.nativeLibraryDir, beamSize = BEAM_SIZE, glossary = glossary) },
             language = language,
             chunkSeconds = CHUNK_SECONDS,
-            ranges = ranges,
+            ranges = map?.windows.orEmpty(),
         ).transcribe(
             wav,
             onProgress = { p -> report("Langkah 3 dari 3: menulis ucapan jadi teks... $p%", p) },
@@ -166,8 +173,13 @@ class TranscribeService : Service() {
         }
         val afterTranscribe = SystemClock.elapsedRealtime()
 
-        val durationMs = WavInfo.durationMs(wav)
-        val clean = TranscriptNormalizer.normalize(transcript, durationMs)
+        val timed = if (map == null) transcript else transcript.copy(
+            segments = transcript.segments.map {
+                val t = map.toVideo(it.startMs, it.endMs)
+                it.copy(startMs = t.first, endMs = t.last)
+            },
+        )
+        val clean = TranscriptNormalizer.normalize(timed, durationMs)
         val validation = TranscriptValidator.validate(clean, durationMs)
 
         val saved = validation == ValidationResult.Ok && PlannerInputStore.saveInput(
@@ -197,11 +209,23 @@ class TranscribeService : Service() {
         }
         if (clean.segments.size > MAX_SHOWN_SEGMENTS) sb.append("...\n")
         // Info teknis tetap ada, untuk mengukur kinerja di HP (M8).
-        sb.append("\nInfo teknis: video ${"%.0f".format(audioSec)} dtk, proses ")
+        sb.append("\nInfo teknis: suara diproses ${"%.0f".format(audioSec)} dtk, proses ")
         sb.append("${"%.0f".format((afterTranscribe - timeStart) / 1000.0)} dtk (teks ${"%.0f".format(transcribeSec)} dtk), ")
         sb.append("memori ${mem.totalPss / 1024} MB")
         sb.append("\nCPU: ").append(WhisperNative.nativeSystemInfo())
         finish(sb.toString(), ready = saved)
+    }
+
+    private fun videoDurationMs(uri: Uri): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(this, uri)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (_: Exception) {
+            0L
+        } finally {
+            retriever.release()
+        }
     }
 
     private fun finish(text: String, ready: Boolean = false) {

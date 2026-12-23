@@ -12,6 +12,7 @@ import java.nio.ByteOrder
 /**
  * Mengambil trek audio dari video, mendekode dengan MediaCodec (hardware/bawaan Android),
  * lalu menulis WAV 16 kHz mono 16-bit. Semuanya streaming, tanpa FFmpeg.
+ * Bila diberi rentang, hanya bagian itu yang dibaca dan disambung rapat (lihat [RangeMap]).
  */
 class AudioExtractor {
 
@@ -25,6 +26,7 @@ class AudioExtractor {
         context: Context,
         source: Uri,
         output: File,
+        ranges: List<LongRange> = emptyList(),
         onProgress: (Int) -> Unit = {},
         isCancelled: () -> Boolean = { false },
     ): Result {
@@ -46,10 +48,8 @@ class AudioExtractor {
             val totalUs =
                 if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else 0L
 
-            var converter = PcmConverter(
-                format.getInteger(MediaFormat.KEY_SAMPLE_RATE),
-                format.getInteger(MediaFormat.KEY_CHANNEL_COUNT),
-            )
+            var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
 
             val decoder = MediaCodec.createDecoderByType(mime)
             codec = decoder
@@ -62,78 +62,109 @@ class AudioExtractor {
             val info = MediaCodec.BufferInfo()
             var inBuf = ShortArray(8192)
             var outBuf = ShortArray(8192)
-            var inputDone = false
-            var outputDone = false
             var lastPercent = -1
+            val whole = ranges.isEmpty()
+            val windows = if (whole) listOf(0L..Long.MAX_VALUE / 1000) else ranges
+            val selectedUs = if (whole) totalUs else ranges.sumOf { it.last - it.first } * 1000
+            var doneMs = 0L
 
-            while (!outputDone) {
-                if (isCancelled()) return Result.Cancelled
+            for ((index, window) in windows.withIndex()) {
+                val startUs = window.first * 1000
+                val endUs = window.last * 1000
+                // Panjang tiap potongan di WAV harus tepat, supaya waktunya bisa dikembalikan.
+                val target = if (whole) Long.MAX_VALUE
+                else (doneMs + window.last - window.first) * PcmConverter.TARGET_RATE / 1000
+                if (index > 0) decoder.flush()
+                if (!whole) extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                var converter = PcmConverter(rate, channels)
+                var inputDone = false
+                var windowDone = false
 
-                if (!inputDone) {
-                    val inIndex = decoder.dequeueInputBuffer(TIMEOUT_US)
-                    if (inIndex >= 0) {
-                        val inputBuffer = decoder.getInputBuffer(inIndex)!!
-                        val size = extractor.readSampleData(inputBuffer, 0)
-                        if (size < 0) {
-                            decoder.queueInputBuffer(
-                                inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM,
-                            )
-                            inputDone = true
-                        } else {
-                            decoder.queueInputBuffer(inIndex, 0, size, extractor.sampleTime, 0)
-                            extractor.advance()
-                        }
-                    }
-                }
+                while (!windowDone) {
+                    if (isCancelled()) return Result.Cancelled
 
-                val outIndex = decoder.dequeueOutputBuffer(info, TIMEOUT_US)
-                when {
-                    outIndex >= 0 -> {
-                        val buf = decoder.getOutputBuffer(outIndex)
-                        if (buf != null && info.size > 0) {
-                            buf.position(info.offset)
-                            buf.limit(info.offset + info.size)
-                            val shorts = buf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                            val n = shorts.remaining()
-                            if (inBuf.size < n) inBuf = ShortArray(n)
-                            shorts.get(inBuf, 0, n)
-
-                            val needed = converter.maxOutputSize(n / converter.channels)
-                            if (outBuf.size < needed) outBuf = ShortArray(needed)
-                            val produced = converter.feed(inBuf, n, outBuf)
-                            w.write(outBuf, produced)
-                        }
-                        decoder.releaseOutputBuffer(outIndex, false)
-
-                        if (totalUs > 0 && info.presentationTimeUs >= 0) {
-                            val p = (info.presentationTimeUs * 100 / totalUs).toInt().coerceIn(0, 100)
-                            if (p != lastPercent) {
-                                lastPercent = p
-                                onProgress(p)
+                    if (!inputDone) {
+                        val inIndex = decoder.dequeueInputBuffer(TIMEOUT_US)
+                        if (inIndex >= 0) {
+                            val inputBuffer = decoder.getInputBuffer(inIndex)!!
+                            val size = extractor.readSampleData(inputBuffer, 0)
+                            if (size < 0) {
+                                decoder.queueInputBuffer(
+                                    inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM,
+                                )
+                                inputDone = true
+                            } else {
+                                decoder.queueInputBuffer(inIndex, 0, size, extractor.sampleTime, 0)
+                                extractor.advance()
                             }
                         }
-                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
-                            outputDone = true
-                        }
                     }
 
-                    outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        val f = decoder.outputFormat
-                        if (f.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
-                            f.getInteger(MediaFormat.KEY_PCM_ENCODING) != AudioFormat.ENCODING_PCM_16BIT
-                        ) {
-                            return Result.Failure("Decoder menghasilkan PCM selain 16-bit")
+                    val outIndex = decoder.dequeueOutputBuffer(info, TIMEOUT_US)
+                    when {
+                        outIndex >= 0 -> {
+                            val buf = decoder.getOutputBuffer(outIndex)
+                            if (buf != null && info.size > 0) {
+                                buf.position(info.offset)
+                                buf.limit(info.offset + info.size)
+                                val shorts = buf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                                val frames = shorts.remaining() / channels
+                                // Buang bagian di luar rentang.
+                                val pts = info.presentationTimeUs
+                                val from = if (whole) 0L
+                                else ((startUs - pts) * rate / 1_000_000).coerceIn(0L, frames.toLong())
+                                val to = if (whole) frames.toLong()
+                                else ((endUs - pts) * rate / 1_000_000).coerceIn(from, frames.toLong())
+                                val n = ((to - from) * channels).toInt()
+                                if (n > 0) {
+                                    if (inBuf.size < n) inBuf = ShortArray(n)
+                                    shorts.position((from * channels).toInt())
+                                    shorts.get(inBuf, 0, n)
+                                    val needed = converter.maxOutputSize(n / channels)
+                                    if (outBuf.size < needed) outBuf = ShortArray(needed)
+                                    val produced = converter.feed(inBuf, n, outBuf)
+                                    w.write(outBuf, minOf(produced.toLong(), target - w.samplesWritten).toInt())
+                                }
+                                if (pts >= endUs) windowDone = true
+
+                                if (selectedUs > 0 && pts >= 0) {
+                                    val inWindow = (pts - startUs).coerceIn(0L, endUs - startUs)
+                                    val p = ((doneMs * 1000 + inWindow) * 100 / selectedUs).toInt().coerceIn(0, 100)
+                                    if (p != lastPercent) {
+                                        lastPercent = p
+                                        onProgress(p)
+                                    }
+                                }
+                            }
+                            decoder.releaseOutputBuffer(outIndex, false)
+                            if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) windowDone = true
                         }
-                        converter = PcmConverter(
-                            f.getInteger(MediaFormat.KEY_SAMPLE_RATE),
-                            f.getInteger(MediaFormat.KEY_CHANNEL_COUNT),
-                        )
+
+                        outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            val f = decoder.outputFormat
+                            if (f.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
+                                f.getInteger(MediaFormat.KEY_PCM_ENCODING) != AudioFormat.ENCODING_PCM_16BIT
+                            ) {
+                                return Result.Failure("Decoder menghasilkan PCM selain 16-bit")
+                            }
+                            rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                            channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                            converter = PcmConverter(rate, channels)
+                        }
                     }
                 }
-            }
 
-            val tail = converter.flush(outBuf)
-            w.write(outBuf, tail)
+                val tail = converter.flush(outBuf)
+                w.write(outBuf, minOf(tail.toLong(), target - w.samplesWritten).toInt())
+                if (!whole) {
+                    // Bila suara lebih pendek dari rentang, sisanya diisi hening.
+                    val silence = ShortArray(4096)
+                    while (w.samplesWritten < target) {
+                        w.write(silence, minOf(silence.size.toLong(), target - w.samplesWritten).toInt())
+                    }
+                    doneMs += window.last - window.first
+                }
+            }
             onProgress(100)
 
             finished = true

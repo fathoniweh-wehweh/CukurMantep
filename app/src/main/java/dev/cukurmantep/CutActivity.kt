@@ -24,8 +24,6 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.TextureView
 import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -33,7 +31,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import java.io.Reader
@@ -71,6 +68,7 @@ class CutActivity : Activity() {
     private var placed: List<Ornaments.Placed> = emptyList()
     private var videoRatio = 0f
     private var drawnKey = ""
+    private var opened: String? = null
     private lateinit var body: LinearLayout
     private lateinit var topPane: LinearLayout
     private lateinit var sidePane: LinearLayout
@@ -196,14 +194,22 @@ class CutActivity : Activity() {
         }
         val apply = button("Terapkan teks") { applyText() }
 
-        val cutPanel = column(speeds, edges, manage, limits, textInput, apply)
+        val keepRaw = CheckBox(this).apply {
+            text = "Simpan juga potongan mentah (lebih lama)"
+            isChecked = prefs.getBoolean(KEY_KEEP_RAW, true)
+            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(KEY_KEEP_RAW, on).apply() }
+        }
+        val cutPanel = column(speeds, edges, manage, limits, keepRaw, textInput, apply)
         val assetPanel = buildAssetPanel()
         checkList = column()
         val panels = listOf("Potong" to cutPanel, "Aset" to assetPanel, "Persyaratan" to checkList)
         val tabs = ArrayList<Button>()
         fun show(index: Int) {
             panels.forEachIndexed { i, p -> p.second.visibility = if (i == index) View.VISIBLE else View.GONE }
-            tabs.forEachIndexed { i, b -> Ui.style(b, main = i == index) }
+            tabs.forEachIndexed { i, b ->
+                Ui.style(b, main = i == index)
+                b.textSize = 14f
+            }
             if (index == 1) showAssets()
             if (index == 2) showChecklist()
         }
@@ -272,7 +278,9 @@ class CutActivity : Activity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (::body.isInitialized) arrange(newConfig)
+        if (!::body.isInitialized) return
+        arrange(newConfig)
+        body.post { showAssets() }
     }
 
     private fun buildAssetPanel(): LinearLayout {
@@ -296,18 +304,8 @@ class CutActivity : Activity() {
         return column(
             heading("Teks wajib di video"),
             headerInput,
-            button("Tambah aset") { pick(REQUEST_ASSET) },
             assetList,
         )
-    }
-
-    private fun choice(items: List<String>, selectedItem: Int, onPick: (Int) -> Unit) = Spinner(this).apply {
-        adapter = ArrayAdapter(this@CutActivity, android.R.layout.simple_spinner_dropdown_item, items)
-        setSelection(selectedItem.coerceIn(0, items.lastIndex))
-        onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = onPick(position)
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-        }
     }
 
     private fun pick(request: Int) {
@@ -347,64 +345,120 @@ class CutActivity : Activity() {
     private fun kindOf(uri: Uri) =
         AssetKind.kind(nameOf(uri), runCatching { contentResolver.getType(uri) }.getOrNull())
 
-    /** Semua aset kampanye, dikelompokkan menurut jenisnya. */
+    private class Item(val id: String, val uri: Uri?, val name: String, val kind: AssetKind.Kind)
+
+    /** Galeri aset: ketuk satu kotak, pengaturannya muncul di bawah barisnya. */
     private fun showAssets() {
+        // Lebar baru diketahui setelah panel tampil.
+        if (assetList.width == 0) {
+            assetList.post { if (assetList.width > 0) showAssets() }
+            return
+        }
         assetList.removeAllViews()
-        val files = ProjectFiles.files(this, requirement = false)
-        val entries = Ornaments.list(this)
-        if (files.isEmpty() && entries.isEmpty()) {
-            assetList.addView(label("Belum ada aset. Tambahkan logo, ornamen, musik, atau teks dari pemilik kampanye."))
+        val items = ArrayList<Item>()
+        if (Ornaments.list(this).any { it.uri == Ornaments.LEGACY }) {
+            items.add(Item(Ornaments.LEGACY, null, "Logo lama", AssetKind.Kind.IMAGE))
         }
-        if (entries.any { it.uri == Ornaments.LEGACY }) {
-            assetList.addView(heading("Logo lama"))
-            addPlacement(Ornaments.LEGACY)
+        for (uri in ProjectFiles.files(this, requirement = false)) {
+            items.add(Item(uri.toString(), uri, nameOf(uri), kindOf(uri)))
         }
-        for ((kind, group) in files.groupBy { kindOf(it) }.toSortedMap()) {
-            assetList.addView(heading(kind.label))
-            for (uri in group) addAsset(uri, kind)
+        val used = Ornaments.list(this).map { it.uri }.toSet()
+        val columns = (assetList.width / Ui.dp(this, 112)).coerceIn(2, 5)
+
+        // Kotak pertama selalu tombol tambah.
+        val tiles = ArrayList<Pair<Item?, View>>()
+        tiles.add(null to AssetViews.tile(this, "Tambah aset", "+", null, null, null, false) { pick(REQUEST_ASSET) })
+        for (item in items.sortedBy { it.kind }) {
+            val bitmap = if (item.uri == null) placed.firstOrNull()?.bitmap else null
+            val badge = if (item.id in used) "Dipakai" else null
+            tiles.add(item to AssetViews.tile(
+                this, item.name, mark(item.kind), item.uri, bitmap, badge, item.id == opened,
+            ) {
+                opened = if (opened == item.id) null else item.id
+                showAssets()
+            })
         }
+        val gap = Ui.dp(this, 3)
+        for (line in tiles.chunked(columns)) {
+            val row = LinearLayout(this)
+            for (i in 0 until columns) {
+                val view = line.getOrNull(i)?.second ?: View(this)
+                row.addView(view, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(gap, gap, gap, gap) })
+            }
+            assetList.addView(row)
+            line.mapNotNull { it.first }.firstOrNull { it.id == opened }?.let { addDetail(it) }
+        }
+        if (items.isEmpty()) assetList.addView(label("Tambahkan logo, ornamen, musik, atau teks dari pemilik kampanye."))
     }
 
-    private fun addAsset(uri: Uri, kind: AssetKind.Kind) {
-        assetList.addView(label(nameOf(uri)))
-        val id = uri.toString()
-        val actions = arrayListOf<View>(
-            button("Buka") { open(uri) },
-            button("Ke persyaratan") {
-                Ornaments.remove(this, id)
+    private fun mark(kind: AssetKind.Kind) = when (kind) {
+        AssetKind.Kind.IMAGE -> "IMG"
+        AssetKind.Kind.AUDIO -> "\u266B"
+        AssetKind.Kind.VIDEO -> "\u25B6"
+        AssetKind.Kind.TEXT -> "Aa"
+        AssetKind.Kind.FONT -> "Ff"
+        AssetKind.Kind.DOCUMENT -> "DOC"
+        AssetKind.Kind.OTHER -> "?"
+    }
+
+    private fun addDetail(item: Item) {
+        val panel = Ui.panel(this)
+        val entry = Ornaments.list(this).firstOrNull { it.uri == item.id }
+        panel.addView(label(item.name))
+        if (entry != null) {
+            panel.addView(label("Posisi"))
+            for (line in AssetLayout.CORNERS.indices.chunked(3)) {
+                panel.addView(row(*line.map { i ->
+                    chip(AssetLayout.CORNERS[i], i == entry.corner) { change(item.id, i, entry.size) }
+                }.toTypedArray()))
+            }
+            // Bingkai penuh tidak memakai ukuran.
+            if (AssetLayout.CORNERS[entry.corner] != "Bingkai penuh") {
+                panel.addView(label("Ukuran"))
+                panel.addView(row(*AssetLayout.SIZES.indices.map { i ->
+                    chip(AssetLayout.SIZES[i].first, i == entry.size) { change(item.id, entry.corner, i) }
+                }.toTypedArray()))
+            }
+        }
+        val actions = ArrayList<View>()
+        val uri = item.uri
+        if (entry != null) {
+            actions.add(button("Lepas") {
+                Ornaments.remove(this, item.id)
+                redrawImages()
+                showAssets()
+            })
+        } else if (uri != null && item.kind == AssetKind.Kind.IMAGE) {
+            actions.add(chip("Pasang ke video", true) { place(uri) })
+        }
+        if (uri != null) {
+            if (item.kind == AssetKind.Kind.TEXT) actions.add(button("Jadi teks wajib") { useAsHeader(uri) })
+            actions.add(button("Buka") { open(uri) })
+            actions.add(button("Pindahkan") {
+                Ornaments.remove(this, item.id)
                 redrawImages()
                 ProjectFiles.move(this, uri, true)
+                opened = null
                 showAssets()
-            },
-        )
-        val used = Ornaments.list(this).any { it.uri == id }
-        if (kind == AssetKind.Kind.IMAGE && !used) actions.add(0, button("Pasang") { place(uri) })
-        if (kind == AssetKind.Kind.TEXT) actions.add(0, button("Jadi teks wajib") { useAsHeader(uri) })
-        assetList.addView(row(*actions.toTypedArray()))
-        if (used) addPlacement(id)
-        if (kind == AssetKind.Kind.AUDIO || kind == AssetKind.Kind.VIDEO || kind == AssetKind.Kind.FONT) {
-            assetList.addView(label("Disimpan di proyek, belum ikut dirender."))
+                toast("Dipindahkan ke Persyaratan.")
+            })
         }
+        panel.addView(row(*actions.toTypedArray()))
+        if (item.kind == AssetKind.Kind.AUDIO || item.kind == AssetKind.Kind.VIDEO || item.kind == AssetKind.Kind.FONT) {
+            panel.addView(label("Disimpan di proyek, belum ikut dirender."))
+        }
+        assetList.addView(panel, LinearLayout.LayoutParams(-1, -2))
     }
 
-    /** Posisi, ukuran, dan tombol lepas untuk gambar yang sedang dipasang. */
-    private fun addPlacement(id: String) {
-        val entry = Ornaments.list(this).firstOrNull { it.uri == id } ?: return
-        var corner = entry.corner
-        var size = entry.size
-        fun apply() {
-            Ornaments.update(this, id, corner, size)
-            redrawImages()
-        }
-        assetList.addView(row(
-            choice(AssetLayout.CORNERS, corner) { corner = it; apply() },
-            choice(AssetLayout.SIZES.map { it.first }, size) { size = it; apply() },
-            button("Lepas") {
-                Ornaments.remove(this, id)
-                redrawImages()
-                showAssets()
-            },
-        ))
+    private fun chip(text: String, on: Boolean, action: () -> Unit) = button(text, action).also {
+        Ui.style(it, main = on)
+        it.textSize = 13f
+    }
+
+    private fun change(id: String, corner: Int, size: Int) {
+        Ornaments.update(this, id, corner, size)
+        redrawImages()
+        showAssets()
     }
 
     private fun place(uri: Uri) {
@@ -454,7 +508,8 @@ class CutActivity : Activity() {
         if (files.isEmpty()) checkList.addView(label("Belum ada file prosedur."))
         for (uri in files) {
             val content = column()
-            checkList.addView(label(nameOf(uri)))
+            val tile = AssetViews.tile(this, nameOf(uri), mark(kindOf(uri)), uri, null, null, false) { open(uri) }
+            checkList.addView(tile, LinearLayout.LayoutParams(Ui.dp(this, 120), -2))
             checkList.addView(row(
                 button("Isi") {
                     if (content.childCount > 0) content.removeAllViews() else showContent(uri, content)
@@ -777,6 +832,7 @@ class CutActivity : Activity() {
         const val EXTRA_RANGES = "ranges"
         const val EXTRA_DURATION = "duration"
         const val EXTRA_CUT_NOW = "cut_now"
+        const val KEY_KEEP_RAW = "keep_raw"
         const val KEY_CHECKED = "requirement_checked"
         private const val REQUEST_REQUIREMENT = 2001
         private const val REQUEST_ASSET = 2002

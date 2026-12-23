@@ -3,6 +3,11 @@ package dev.cukurmantep.plan
 /** Folder khusus satu proyek di penyimpanan HP. Kotlin murni. */
 object ProjectFolder {
     const val ROOT = "Download/CukurMantep"
+    const val SOURCE = "video-asli"
+    const val ASSETS = "aset"
+    const val RULES = "syarat"
+    const val RAW = "potongan"
+    const val FINAL = "hasil"
     private const val MAX_NAME = 40
     private val FORBIDDEN = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]+")
 

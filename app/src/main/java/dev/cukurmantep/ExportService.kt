@@ -32,6 +32,7 @@ import dev.cukurmantep.plan.HeaderLayout
 import dev.cukurmantep.plan.PlanJson
 import dev.cukurmantep.plan.PlanValidator
 import dev.cukurmantep.plan.PlannerInputStore
+import dev.cukurmantep.plan.ProjectFolder
 import dev.cukurmantep.plan.ValidationResult
 import java.io.File
 import java.text.SimpleDateFormat
@@ -53,6 +54,8 @@ class ExportService : Service() {
     private var captionText = ""
     private var folder = ""
     private var index = 0
+    private var keepRaw = true
+    private var rawSaved = false
     private var done = 0
     private var active = false
     private lateinit var source: Uri
@@ -91,6 +94,8 @@ class ExportService : Service() {
         active = true
         index = 0
         done = 0
+        rawSaved = false
+        keepRaw = ProjectFiles.prefs(this).getBoolean(CutActivity.KEY_KEEP_RAW, true)
 
         // Baca ulang dan validasi lagi: eksekutor tidak menebak.
         val session = PlannerInputStore.loadInput(File(filesDir, PlannerInputStore.INPUT_FILE))
@@ -156,7 +161,7 @@ class ExportService : Service() {
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                         transformer = null
-                        save(temp, clip)
+                        save(temp, clip, raw)
                     }
 
                     override fun onError(
@@ -171,6 +176,8 @@ class ExportService : Service() {
                 .build()
             transformer = t
             val edited = EditedMediaItem.Builder(item)
+            // Putaran pertama: potongan mentah, tanpa tempelan apa pun.
+            val raw = keepRaw && !rawSaved
             val header = HeaderLayout.lines(HeaderText.load(this), clip.contextText)
             val overlays = ArrayList<TextureOverlay>()
             // Gambar paling bawah, supaya teks dan subtitle tidak tertutup.
@@ -181,7 +188,7 @@ class ExportService : Service() {
                 overlays += SubtitleOverlay(this, clip, style.copy(position = position))
             }
             if (header.isNotEmpty()) overlays += HeaderOverlay(this, header)
-            if (overlays.isNotEmpty()) {
+            if (!raw && overlays.isNotEmpty()) {
                 edited.setEffects(Effects(emptyList(), listOf(OverlayEffect(overlays))))
             }
             t.start(edited.build(), temp.absolutePath)
@@ -192,25 +199,31 @@ class ExportService : Service() {
     }
 
     /** Salin hasil ke galeri di thread terpisah, lalu lanjut ke klip berikutnya. */
-    private fun save(temp: File, clip: Clip) {
+    private fun save(temp: File, clip: Clip, raw: Boolean) {
         Thread {
-            val ok = copyToGallery(temp, "klip_${stamp}_${clip.id}.mp4")
+            val ok = if (raw) copyToGallery(temp, "potongan_${stamp}_${clip.id}.mp4", ProjectFolder.RAW)
+            else copyToGallery(temp, "klip_${stamp}_${clip.id}.mp4", ProjectFolder.FINAL)
             temp.delete()
             ui.post {
                 if (!active) return@post
                 if (!ok) return@post finish("Gagal menyimpan klip ${clip.id}. Cek ruang penyimpanan.")
-                done++
-                index++
+                if (raw) {
+                    rawSaved = true
+                } else {
+                    rawSaved = false
+                    done++
+                    index++
+                }
                 exportNext()
             }
         }.start()
     }
 
-    private fun copyToGallery(file: File, name: String): Boolean {
+    private fun copyToGallery(file: File, name: String, sub: String): Boolean {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/$sub")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         var target: Uri? = null
@@ -233,7 +246,7 @@ class ExportService : Service() {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "caption_$stamp.txt")
             put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/${ProjectFolder.FINAL}")
         }
         val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val uri = contentResolver.insert(collection, values) ?: error("tidak bisa membuat berkas")
@@ -259,7 +272,7 @@ class ExportService : Service() {
         ui.removeCallbacks(tick)
         transformer = null
         tempFile().delete()
-        val text = if (done > 0) "$message $done klip tersimpan di $folder." else message
+        val text = if (done > 0) "$message $done klip tersimpan di $folder/${ProjectFolder.FINAL}." else message
         ExportState.text = text
         ExportState.running = false
         releaseWakeLock()

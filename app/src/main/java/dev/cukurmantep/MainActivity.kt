@@ -770,7 +770,7 @@ class MainActivity : Activity() {
         private const val PREFS = "cukurmantep"
         private const val KEY_GLOSSARY = "glossary"
         private const val KEY_LANGUAGE = "video_language"
-        private const val KEY_VIDEO = "video_uri"
+        private const val KEY_VIDEO = ProjectFiles.KEY_VIDEO
         private const val KEY_RANGES = "cut_ranges"
         private const val KEY_REQUIREMENT = "campaign_requirement"
         private const val KEY_REQUIREMENT_FILES = "campaign_files"

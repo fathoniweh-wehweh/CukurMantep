@@ -4,6 +4,7 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import dev.cukurmantep.plan.AssetKind
@@ -22,10 +23,12 @@ object ProjectFiles {
     const val KEY_REQUIREMENT_FILES = "campaign_files"
     const val KEY_LINK = "video_link"
     const val KEY_ASSETS = "project_assets"
+    const val KEY_VIDEO = "video_uri"
 
     const val KEY_AS_REQUIREMENT = "files_as_requirement"
     const val KEY_AS_ASSET = "files_as_asset"
 
+    private const val SPARE_BYTES = 500L * 1024 * 1024
     private val LINK = Regex("https?://\\S+")
     // Satu antrean, supaya dua penyalinan tidak membuat file kembar.
     private val queue = Executors.newSingleThreadExecutor()
@@ -79,34 +82,49 @@ object ProjectFiles {
         val mandatory = HeaderText.load(app).trim()
         val links = (listOf(link) + LINK.findAll(requirement).map { it.value }.toList())
             .filter { it.isNotEmpty() }.distinct().joinToString("\n")
-        val files = (uris(app, KEY_REQUIREMENT_FILES) + uris(app, KEY_ASSETS)).distinct()
+        val all = (uris(app, KEY_REQUIREMENT_FILES) + uris(app, KEY_ASSETS)).distinct()
+        val video = p.getString(KEY_VIDEO, null)?.let { Uri.parse(it) }
         queue.execute {
             var failed = 0
-            for ((name, text) in listOf("syarat.txt" to requirement, "link.txt" to links, "teks_wajib.txt" to mandatory)) {
+            val texts = listOf(
+                Triple(ProjectFolder.RULES, "syarat.txt", requirement),
+                Triple(ProjectFolder.SOURCE, "link.txt", links),
+                Triple(ProjectFolder.ASSETS, "teks_wajib.txt", mandatory),
+            )
+            for ((sub, name, text) in texts) {
+                val dir = "$folder/$sub"
                 val ok = runCatching {
                     if (text.isEmpty()) {
-                        find(app, folder, name)?.let { app.contentResolver.delete(it.first, null, null) }
+                        find(app, dir, name)?.let { app.contentResolver.delete(it.first, null, null) }
                     } else {
-                        write(app, folder, name, "text/plain") { ByteArrayInputStream(text.toByteArray()) }
+                        write(app, dir, name, "text/plain") { ByteArrayInputStream(text.toByteArray()) }
                     }
                 }.isSuccess
                 if (!ok) failed++
             }
-            for (uri in files) {
-                val ok = runCatching {
-                    val name = displayName(app, uri) ?: error("tidak bisa dibuka")
-                    val size = app.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
-                    // Bahan besar yang sudah tersalin tidak disalin ulang.
-                    if (size >= 0 && find(app, folder, name)?.second == size) return@runCatching
-                    write(app, folder, name, app.contentResolver.getType(uri)) {
-                        app.contentResolver.openInputStream(uri) ?: error("tidak bisa dibaca")
-                    }
-                }.isSuccess
-                if (!ok) failed++
+            val targets = all.map {
+                it to if (isRequirement(app, it)) ProjectFolder.RULES else ProjectFolder.ASSETS
+            } + listOfNotNull(video?.let { it to ProjectFolder.SOURCE })
+            for ((uri, sub) in targets) {
+                if (!copy(app, uri, "$folder/$sub")) failed++
             }
             if (failed > 0) onFailed(failed)
         }
     }
+
+    private fun copy(context: Context, uri: Uri, dir: String): Boolean = runCatching {
+        val name = displayName(context, uri) ?: error("tidak bisa dibuka")
+        val size = context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
+        val old = find(context, dir, name)
+        // Yang sudah tersalin utuh tidak disalin ulang.
+        if (old != null && (size < 0 || old.second == size)) return@runCatching
+        // Video panjang bisa berukuran besar: jangan sampai penyimpanan habis.
+        val free = Environment.getExternalStorageDirectory().usableSpace
+        if (size > 0 && size + SPARE_BYTES > free) error("penyimpanan tidak cukup")
+        write(context, dir, name, context.contentResolver.getType(uri)) {
+            context.contentResolver.openInputStream(uri) ?: error("tidak bisa dibaca")
+        }
+    }.isSuccess
 
     private val collection: Uri
         get() = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)

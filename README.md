@@ -110,15 +110,16 @@ Teks wajib dan teks konteks **bukan** subtitle. Ketiganya tidak boleh saling men
 
 Satu tata letak berlaku untuk semua klip dalam proyek, dan bisa diubah per klip bila perlu.
 
-## Folder hasil
+## Folder proyek
 
 ```
-Download/CukurMantep/Video Panjang dan Podcast/<nama proyek>/
-  siap-upload/   klip jadi + caption.txt
-  potongan/      audio/potongan mentah (bila jalan B)
+Download/CukurMantep/<nama proyek>/
+  video-asli/   video sumber + link.txt
+  aset/         logo, ornamen, musik, teks_wajib.txt
+  syarat/       file prosedur + syarat.txt
+  potongan/     potongan mentah tanpa tempelan (boleh dihapus)
+  hasil/        klip siap upload + caption
 ```
-
-Saat ini semua hasil masih masuk ke `Download/CukurMantep/`.
 
 ## Status
 
@@ -142,7 +143,7 @@ Saat ini semua hasil masih masuk ke `Download/CukurMantep/`.
 - [ ] Peringatan larangan AI sebelum AI dipakai
 - [ ] AI kedua hanya merapikan teks; rentang dari layar potong dikunci
 - [ ] Nama proyek, folder per proyek, file syarat ikut dibagikan
-- [ ] Ambil audio hanya pada rentang terpilih (sekarang seluruh video)
+- [x] Ambil audio hanya pada rentang terpilih (perlu diuji di HP)
 - [ ] Simpan transkrip per klip supaya bisa dilanjutkan
 
 ### M7b: format minimum siap upload
