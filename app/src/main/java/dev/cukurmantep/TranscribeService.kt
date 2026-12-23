@@ -19,6 +19,7 @@ import dev.cukurmantep.audio.WavInfo
 import dev.cukurmantep.plan.ClipRanges
 import dev.cukurmantep.plan.PlannerInputStore
 import dev.cukurmantep.plan.SavedSession
+import dev.cukurmantep.plan.TranscriptMerge
 import dev.cukurmantep.plan.ValidationResult
 import dev.cukurmantep.transcribe.ModelManager
 import dev.cukurmantep.transcribe.NativeWhisperEngine
@@ -34,7 +35,7 @@ import java.io.File
 /**
  * Menjalankan alur ekstrak audio -> unduh model -> transkripsi sebagai foreground service.
  * Dengan begitu Android tidak membekukan proses saat pengguna pindah ke aplikasi lain.
- * Progres dibaca layar utama lewat [TranscribeState] dan juga tampil di notifikasi.
+ * Progres dibaca layar transkrip lewat [TranscribeState] dan juga tampil di notifikasi.
  */
 class TranscribeService : Service() {
 
@@ -106,11 +107,15 @@ class TranscribeService : Service() {
         if (durationMs <= 0) return finish("Durasi video tidak terbaca.")
         val rawRanges = ClipRanges.parse(rangesRaw)
             ?: return finish("Rentang klip tidak terbaca. Contoh: 02:10-03:40")
+        // Seluruh video tidak pernah ditranskrip: hanya klip yang pendek.
+        if (rawRanges.isEmpty() || rawRanges.any { it.last - it.first > TranscriptMerge.MAX_CLIP_MS }) {
+            return finish("Transkrip hanya untuk klip, paling panjang 3 menit.")
+        }
         val ranges = ClipRanges.prepare(rawRanges, durationMs)
-        if (rawRanges.isNotEmpty() && ranges.isEmpty()) {
+        if (ranges.isEmpty()) {
             return finish("Semua rentang klip berada di luar durasi video.")
         }
-        val map = if (ranges.isEmpty()) null else RangeMap(ranges)
+        val map = RangeMap(ranges)
 
         // 1) Audio
         report("Langkah 1 dari 3: mengambil suara... 0%", 0)
@@ -160,7 +165,7 @@ class TranscribeService : Service() {
             engineFactory = { NativeWhisperEngine(modelFile, applicationInfo.nativeLibraryDir, beamSize = BEAM_SIZE, glossary = glossary) },
             language = language,
             chunkSeconds = CHUNK_SECONDS,
-            ranges = map?.windows.orEmpty(),
+            ranges = map.windows,
         ).transcribe(
             wav,
             onProgress = { p -> report("Langkah 3 dari 3: menulis ucapan jadi teks... $p%", p) },
@@ -173,7 +178,7 @@ class TranscribeService : Service() {
         }
         val afterTranscribe = SystemClock.elapsedRealtime()
 
-        val timed = if (map == null) transcript else transcript.copy(
+        val timed = transcript.copy(
             segments = transcript.segments.map {
                 val t = map.toVideo(it.startMs, it.endMs)
                 it.copy(startMs = t.first, endMs = t.last)
@@ -182,12 +187,20 @@ class TranscribeService : Service() {
         val clean = TranscriptNormalizer.normalize(timed, durationMs)
         val validation = TranscriptValidator.validate(clean, durationMs)
 
-        val saved = validation == ValidationResult.Ok && PlannerInputStore.saveInput(
-            File(filesDir, PlannerInputStore.INPUT_FILE),
-            SavedSession(durationMs, glossary, clean, uri.toString(), ranges.map { listOf(it.first, it.last) }),
+        // Gabungkan dengan klip lain dari video yang sama yang sudah ditranskrip.
+        val inputFile = File(filesDir, PlannerInputStore.INPUT_FILE)
+        val old = PlannerInputStore.loadInput(inputFile)?.takeIf { it.videoUri == uri.toString() }
+        val oldText = old?.transcript?.segments.orEmpty()
+        val merged = TranscriptNormalizer.normalize(
+            clean.copy(segments = TranscriptMerge.segments(oldText, clean.segments, rawRanges)), durationMs,
         )
-        // Plan lama milik video sebelumnya, jangan sampai dipakai memotong video baru.
-        if (saved) File(filesDir, PlannerInputStore.PLAN_FILE).delete()
+        val done = TranscriptMerge.ranges(if (oldText.isEmpty()) emptyList() else old?.ranges.orEmpty(), rawRanges, durationMs)
+        val saved = validation == ValidationResult.Ok && PlannerInputStore.saveInput(
+            inputFile, SavedSession(durationMs, glossary, merged, uri.toString(), done),
+        )
+        // Plan milik video lain jangan sampai dipakai. Plan video ini dibiarkan, supaya
+        // penggantiannya ditanyakan dulu.
+        if (saved && old == null) File(filesDir, PlannerInputStore.PLAN_FILE).delete()
 
         val mem = Debug.MemoryInfo()
         Debug.getMemoryInfo(mem)
@@ -197,10 +210,6 @@ class TranscribeService : Service() {
         sb.append(if (saved) "Selesai. Teks video siap dipakai.\n" else "Selesai, tetapi teksnya belum bisa dipakai.\n")
         if (validation is ValidationResult.Rejected) {
             sb.append(validation.errors.joinToString("\n")).append("\n")
-        }
-        if (ranges.isNotEmpty()) {
-            val total = ranges.sumOf { it.last - it.first } / 1000
-            sb.append("Ditranskrip: ${ranges.size} rentang, total $total dtk\n")
         }
         sb.append("\nCuplikan:\n")
         for (s in clean.segments.take(MAX_SHOWN_SEGMENTS)) {
@@ -265,7 +274,7 @@ class TranscribeService : Service() {
     private fun openAppIntent(): PendingIntent = PendingIntent.getActivity(
         this,
         0,
-        Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        Intent(this, TranscribeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 

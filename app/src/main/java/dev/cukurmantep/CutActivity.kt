@@ -168,7 +168,7 @@ class CutActivity : Activity() {
         val apply = button("Terapkan teks") { applyText() }
 
         val keepRaw = CheckBox(this).apply {
-            text = "Simpan juga potongan mentah (lebih lama)"
+            text = "Saat render, simpan juga potongan mentah (lebih lama)"
             isChecked = prefs.getBoolean(KEY_KEEP_RAW, true)
             setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(KEY_KEEP_RAW, on).apply() }
         }
@@ -194,7 +194,7 @@ class CutActivity : Activity() {
             )
         }
 
-        val done = button("Potong video") { finishWithCuts(cutNow = true) }
+        val done = button("Lanjut: transkrip") { finishWithCuts(cutNow = true) }
         Ui.style(done, main = true)
         val later = button("Simpan dulu") { finishWithCuts(cutNow = false) }
 

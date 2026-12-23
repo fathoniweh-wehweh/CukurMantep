@@ -31,9 +31,10 @@ Tanda: [x] kode ada dan terbukti di HP, [~] kode ada tapi belum diuji, [ ] belum
 
 ## 4. Transkrip, lalu hasil
 
-- [~] Whisper di HP, hanya pada rentang klip
+- [~] Layar tersendiri setelah potong, tidak di halaman depan
+- [~] Whisper di HP, satu klip setiap kali, maksimal 3 menit
 - [~] Periksa teks, lalu render klip satu per satu
-- [ ] Simpan teks tiap klip supaya bisa dilanjutkan
+- [~] Teks tiap klip disimpan, bisa dilanjutkan
 - [ ] Jeda bila HP terlalu panas
 
 ## Syarat selesai

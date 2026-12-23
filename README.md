@@ -33,7 +33,7 @@ Model suara Whisper (sekitar 60 MB) diunduh terpisah saat pertama dipakai.
 | 1 | **Proyek** | Nama, video, link, file syarat, momen dari AI atau potong rata | ringan |
 | 2 | **Tata letak** | Bingkai, logo, teks wajib, posisi subtitle (pratinjau saja) | ringan |
 | 3 | **Potong** | Geser atau ketik waktu, tambah/hapus klip | sedang |
-| 4 | **Transkrip** | Hanya klip terpilih, periksa teks, lalu render | **berat** |
+| 4 | **Transkrip** | Paling akhir, satu klip setiap kali (maks 3 menit), periksa teks, lalu render | **berat** |
 
 Catatan:
 
@@ -44,13 +44,6 @@ Catatan:
 - Link harus publik. Waktu dari AI bisa meleset, jadi selalu diputar dulu.
 - Mode manual (offline): tandai momen di layar potong atau ketik rentang (`02:10-03:40`), lalu tekan **Buat klip tanpa AI**. Subtitle ikut bila video sudah ditranskrip di HP.
 
-### Dua jalan untuk subtitle
-
-| Jalan | Kelebihan | Kekurangan |
-|---|---|---|
-| **A. Whisper di HP**, teks dirapikan AI | Waktu teks berasal dari audio asli | HP bekerja keras |
-| **B. Audio potongan dikirim ke AI**, hasil SRT diimpor | HP tetap adem | Waktu teks dari AI wajib dicek; perlu fitur ekspor audio dan impor SRT (belum ada) |
-
 ## Siapa mengerjakan apa
 
 | Pekerjaan | AI | Aplikasi | Kamu |
@@ -59,7 +52,7 @@ Catatan:
 | Memilih momen dan hook | saran | | **putuskan**, geser, atau pilih sendiri |
 | Mengatur tata letak | | pratinjau | **atur** |
 | Judul konteks, caption, hashtag | ✔ | simpan | periksa |
-| Transkripsi | jalan B | jalan A | |
+| Transkripsi (paling akhir, per klip) | | ✔ | pilih klip |
 | Merapikan subtitle | ✔ | | periksa |
 | Potong, tempel teks/logo, render | | ✔ | |
 | Cek durasi dan teks wajib | | ✔ | |

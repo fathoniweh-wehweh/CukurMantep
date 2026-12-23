@@ -2,7 +2,7 @@ package dev.cukurmantep
 
 /**
  * Status proses transkripsi yang dibagi antara [TranscribeService] (penulis) dan
- * [MainActivity] (pembaca). Satu proses saja, jadi cukup satu objek sederhana.
+ * [TranscribeActivity] dan [MainActivity] (pembaca). Satu proses saja, jadi cukup satu objek sederhana.
  */
 object TranscribeState {
     @Volatile var running: Boolean = false
