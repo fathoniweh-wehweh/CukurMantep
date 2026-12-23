@@ -27,22 +27,31 @@ class HeaderOverlay(
         .build()
 
     override fun configure(videoSize: Size) {
-        val width = (videoSize.width * 0.86f).toInt().coerceAtLeast(1)
-        val textSize = min(videoSize.width, videoSize.height) * 0.045f
-        val style = SubtitleStyle(effect = SubtitleStyle.EFFECT_BOX)
-        val parts = lines.map { style.draw(context, it, width, textSize) }
-        val result = Bitmap.createBitmap(parts.maxOf { it.width }, parts.sumOf { it.height }, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(result)
-        var y = 0f
-        for (part in parts) {
-            canvas.drawBitmap(part, (result.width - part.width) / 2f, y, null)
-            y += part.height
-            part.recycle()
-        }
-        bitmap = result
+        bitmap = render(context, lines, videoSize.width, videoSize.height)
     }
 
     override fun getBitmap(presentationTimeUs: Long): Bitmap = checkNotNull(bitmap)
 
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = position
+
+    companion object {
+        /** Jarak teks dari tepi atas, sebagai bagian tinggi video (cocok dengan anchor 0.82). */
+        const val TOP = 0.09f
+
+        fun render(context: Context, lines: List<String>, videoWidth: Int, videoHeight: Int): Bitmap {
+            val width = (videoWidth * 0.86f).toInt().coerceAtLeast(1)
+            val textSize = min(videoWidth, videoHeight) * 0.045f
+            val style = SubtitleStyle(effect = SubtitleStyle.EFFECT_BOX)
+            val parts = lines.map { style.draw(context, it, width, textSize) }
+            val result = Bitmap.createBitmap(parts.maxOf { it.width }, parts.sumOf { it.height }, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(result)
+            var y = 0f
+            for (part in parts) {
+                canvas.drawBitmap(part, (result.width - part.width) / 2f, y, null)
+                y += part.height
+                part.recycle()
+            }
+            return result
+        }
+    }
 }

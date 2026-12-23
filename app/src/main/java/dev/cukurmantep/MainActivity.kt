@@ -5,7 +5,6 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
@@ -15,7 +14,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.text.Editable
 import android.text.InputType
@@ -119,7 +117,7 @@ class MainActivity : Activity() {
         // 1) Proyek dan prasyarat
         nameInput = input("Nama project", KEY_PROJECT)
         requirementInput = input("Syarat kampanye: tempel teks atau link (boleh kosong)", KEY_REQUIREMENT, multi = true)
-        fileButton = button("Upload file syarat (PDF/gambar/teks)") { pickRequirementFiles() }
+        fileButton = button("Upload file syarat dan bahan") { pickRequirementFiles() }
         fileInfo = TextView(this)
         clearFilesButton = button("Hapus file syarat") {
             requirementFiles.clear()
@@ -403,6 +401,8 @@ class MainActivity : Activity() {
                 TranscribeState.text = ""
                 prefs().edit().remove(KEY_VIDEO).apply()
                 HeaderText.save(this, "")
+                Logo.remove(this)
+                prefs().edit().remove(ProjectFiles.KEY_ASSETS).remove(CutActivity.KEY_CHECKED).apply()
                 saveInputs()
                 showPreview()
                 render()
@@ -415,38 +415,9 @@ class MainActivity : Activity() {
         folderInfo.text = "Folder proyek: ${ProjectFolder.path(nameInput.text.toString())}"
     }
 
-    /** Salin file syarat ke folder proyek, di thread terpisah. Yang sudah tersalin dilewati. */
+    /** Bahan proyek (file, teks, link) dikumpulkan di folder yang sama dengan klip. */
     private fun archiveFiles() {
-        val folder = ProjectFolder.path(nameInput.text.toString()) + "/syarat"
-        val done = HashSet(prefs().getStringSet(KEY_ARCHIVED, emptySet()).orEmpty())
-        val todo = requirementFiles.filter { "$folder|$it" !in done }
-        if (todo.isEmpty()) return
-        val app = applicationContext
-        Thread {
-            var failed = 0
-            for (uri in todo) {
-                var target: Uri? = null
-                try {
-                    val values = ContentValues().apply {
-                        put(MediaStore.MediaColumns.DISPLAY_NAME, displayName(uri) ?: error("nama"))
-                        app.contentResolver.getType(uri)?.let { put(MediaStore.MediaColumns.MIME_TYPE, it) }
-                        put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
-                    }
-                    val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                    target = app.contentResolver.insert(collection, values) ?: error("buat")
-                    val output = app.contentResolver.openOutputStream(target) ?: error("tulis")
-                    output.use { out ->
-                        (app.contentResolver.openInputStream(uri) ?: error("baca")).use { it.copyTo(out) }
-                    }
-                    done.add("$folder|$uri")
-                } catch (_: Exception) {
-                    target?.let { runCatching { app.contentResolver.delete(it, null, null) } }
-                    failed++
-                }
-            }
-            app.getSharedPreferences(PREFS, MODE_PRIVATE).edit().putStringSet(KEY_ARCHIVED, done).apply()
-            if (failed > 0) ui.post { toast("$failed file syarat gagal disalin ke folder proyek.") }
-        }.start()
+        ProjectFiles.sync(this) { n -> ui.post { toast("$n bahan gagal disimpan ke folder proyek.") } }
     }
 
     private fun render() {
@@ -534,7 +505,6 @@ class MainActivity : Activity() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/*", "text/*"))
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
         @Suppress("DEPRECATION")
@@ -802,7 +772,6 @@ class MainActivity : Activity() {
         private const val KEY_RANGES = "cut_ranges"
         private const val KEY_REQUIREMENT = "campaign_requirement"
         private const val KEY_REQUIREMENT_FILES = "campaign_files"
-        private const val KEY_ARCHIVED = "campaign_archived"
         private const val KEY_LINK = "video_link"
         private const val KEY_MANUAL = "cut_manual_mode"
         private const val KEY_AI_LENGTH = "ai_length"

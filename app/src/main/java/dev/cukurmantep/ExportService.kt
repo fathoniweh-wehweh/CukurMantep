@@ -32,7 +32,6 @@ import dev.cukurmantep.plan.HeaderLayout
 import dev.cukurmantep.plan.PlanJson
 import dev.cukurmantep.plan.PlanValidator
 import dev.cukurmantep.plan.PlannerInputStore
-import dev.cukurmantep.plan.ProjectFolder
 import dev.cukurmantep.plan.ValidationResult
 import java.io.File
 import java.text.SimpleDateFormat
@@ -52,7 +51,7 @@ class ExportService : Service() {
     private var transformer: Transformer? = null
     private var clips: List<Clip> = emptyList()
     private var captionText = ""
-    private var folder = ProjectFolder.ROOT
+    private var folder = ""
     private var index = 0
     private var done = 0
     private var active = false
@@ -107,9 +106,8 @@ class ExportService : Service() {
         source = Uri.parse(session.videoUri)
         clips = plan.clips.sortedBy { it.startMs }
         captionText = CaptionText.file(plan)
-        folder = ProjectFolder.path(
-            getSharedPreferences("cukurmantep", MODE_PRIVATE).getString(MainActivity.KEY_PROJECT, "").orEmpty(),
-        )
+        folder = ProjectFiles.folder(this)
+        ProjectFiles.sync(this)
         stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         startedAt = SystemClock.elapsedRealtime()
         wakeLock = getSystemService(PowerManager::class.java)
@@ -181,6 +179,7 @@ class ExportService : Service() {
                 overlays += SubtitleOverlay(this, clip, style.copy(position = position))
             }
             if (header.isNotEmpty()) overlays += HeaderOverlay(this, header)
+            Logo.load(this)?.let { overlays += LogoOverlay(this, it) }
             if (overlays.isNotEmpty()) {
                 edited.setEffects(Effects(emptyList(), listOf(OverlayEffect(overlays))))
             }

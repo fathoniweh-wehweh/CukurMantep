@@ -3,18 +3,33 @@ package dev.cukurmantep
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Typeface
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
+import android.text.InputFilter
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.TextureView
 import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.media3.common.MediaItem
@@ -22,8 +37,11 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
+import dev.cukurmantep.plan.AssetLayout
 import dev.cukurmantep.plan.Cut
 import dev.cukurmantep.plan.CutList
+import dev.cukurmantep.plan.HeaderLayout
+import dev.cukurmantep.plan.PlanValidator
 
 /** Layar potong: memeriksa dan menggeser momen sebelum transkripsi. Tidak membuat file video. */
 class CutActivity : Activity() {
@@ -36,6 +54,15 @@ class CutActivity : Activity() {
     private lateinit var minInput: EditText
     private lateinit var maxInput: EditText
     private lateinit var playButton: Button
+    private lateinit var screen: FrameLayout
+    private lateinit var texture: TextureView
+    private lateinit var layer: ImageView
+    private lateinit var assetList: LinearLayout
+    private lateinit var checkList: LinearLayout
+    private lateinit var headerInput: EditText
+    private var logo: Bitmap? = null
+    private var videoRatio = 0f
+    private var drawnKey = ""
 
     private val cuts = ArrayList<Cut>()
     private var selected = -1
@@ -69,19 +96,24 @@ class CutActivity : Activity() {
         val raw = intent.getStringExtra(EXTRA_RANGES) ?: ""
         cuts.addAll(CutList.parse(raw) ?: emptyList())
 
-        val texture = TextureView(this)
-        val screen = FrameLayout(this).apply {
-            setBackgroundColor(android.graphics.Color.BLACK)
+        texture = TextureView(this)
+        layer = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
+        screen = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
             addView(texture, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+            addView(layer, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
+            addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+                if (r - l != or - ol || b - t != ob - ot) post { fitVideo() }
+            }
         }
+        logo = Logo.load(this)
         player = ExoPlayer.Builder(this).build()
         player.setVideoTextureView(texture)
         player.addListener(object : Player.Listener {
             override fun onVideoSizeChanged(size: VideoSize) {
-                if (size.width == 0 || size.height == 0 || screen.width == 0) return
-                val ratio = size.width * size.pixelWidthHeightRatio / size.height
-                val w = minOf(screen.width, (screen.height * ratio).toInt())
-                texture.layoutParams = FrameLayout.LayoutParams(w, (w / ratio).toInt(), Gravity.CENTER)
+                if (size.width == 0 || size.height == 0) return
+                videoRatio = size.width * size.pixelWidthHeightRatio / size.height
+                fitVideo()
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -139,7 +171,7 @@ class CutActivity : Activity() {
             button("Hapus") { removeCut() },
         )
 
-        val prefs = getSharedPreferences("cukurmantep", MODE_PRIVATE)
+        val prefs = ProjectFiles.prefs(this)
         minInput = number(prefs.getInt(KEY_MIN, 0))
         maxInput = number(prefs.getInt(KEY_MAX, 0))
         val limits = row(label("Min dtk (0 = bebas)"), minInput, label("Maks dtk (0 = bebas)"), maxInput)
@@ -150,32 +182,222 @@ class CutActivity : Activity() {
             minLines = 3
         }
         val apply = button("Terapkan teks") { applyText() }
+
+        val cutPanel = column(speeds, edges, manage, limits, textInput, apply)
+        val assetPanel = buildAssetPanel()
+        checkList = column()
+        val panels = listOf("Potong" to cutPanel, "Aset" to assetPanel, "Syarat" to checkList)
+        val tabs = ArrayList<Button>()
+        fun show(index: Int) {
+            panels.forEachIndexed { i, p -> p.second.visibility = if (i == index) View.VISIBLE else View.GONE }
+            tabs.forEachIndexed { i, b -> Ui.style(b, main = i == index) }
+            if (index == 2) showChecklist()
+        }
+        panels.forEachIndexed { i, p -> tabs.add(button(p.first) { show(i) }) }
+
         val done = button("Potong video") { finishWithCuts(cutNow = true) }
         Ui.style(done, main = true)
-        val later = button("Simpan dulu (tambah subtitle nanti)") { finishWithCuts(cutNow = false) }
+        val later = button("Simpan dulu") { finishWithCuts(cutNow = false) }
 
-        val body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        // Bagian atas tidak ikut digulir, jadi video selalu terlihat.
+        val timelines = column(info, overview, detail, transport)
+        overview.layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(this, 32))
+        detail.layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(this, 48)).apply { topMargin = Ui.dp(this@CutActivity, 6) }
+        val videoHeight = minOf(Ui.dp(this, 210), resources.displayMetrics.heightPixels * 3 / 10)
+        val scroll = ScrollView(this).apply {
+            addView(column(cutPanel, assetPanel, checkList))
+        }
+        val body = column().apply {
+            fitsSystemWindows = true
             val pad = Ui.dp(this@CutActivity, 10)
             setPadding(pad, pad, pad, pad)
-            addView(Ui.steps(this@CutActivity, 3))
-            addView(screen, LinearLayout.LayoutParams(-1, Ui.dp(this@CutActivity, 200)))
-            addView(info)
-            addView(overview, LinearLayout.LayoutParams(-1, Ui.dp(this@CutActivity, 40)))
-            addView(detail, LinearLayout.LayoutParams(-1, Ui.dp(this@CutActivity, 56)).apply {
-                topMargin = Ui.dp(this@CutActivity, 8)
-            })
-            for (v in listOf<View>(transport, speeds, edges, manage, limits, textInput, apply, done, later)) addView(v)
+            addView(screen, LinearLayout.LayoutParams(-1, videoHeight))
+            addView(timelines)
+            addView(row(*tabs.toTypedArray()))
+            addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(row(later, done))
         }
-        setContentView(ScrollView(this).apply {
-            fitsSystemWindows = true
-            addView(body)
-        })
+        // Saat keyboard terbuka, garis waktu disembunyikan supaya kolom isian dan video muat.
+        var fullHeight = 0
+        body.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            fullHeight = maxOf(fullHeight, v.height)
+            val wanted = if (v.height < fullHeight * 3 / 4) View.GONE else View.VISIBLE
+            if (timelines.visibility != wanted) v.post { timelines.visibility = wanted }
+        }
+        setContentView(body)
+        show(0)
         if (cuts.isNotEmpty()) {
             selected = 0
             player.seekTo(cuts[0].startMs)
         }
         refresh()
+        showAssets()
+    }
+
+    private fun buildAssetPanel(): LinearLayout {
+        val prefs = ProjectFiles.prefs(this)
+        headerInput = EditText(this).apply {
+            hint = "Teks wajib di atas video (boleh kosong)"
+            filters = arrayOf(InputFilter.LengthFilter(HeaderLayout.MAX_PERSISTENT_CHARS))
+            setText(HeaderText.load(this@CutActivity))
+            addTextChangedListener(object : TextWatcher {
+                override fun afterTextChanged(s: Editable?) {
+                    HeaderText.save(this@CutActivity, s.toString())
+                    // Diisi sendiri, jadi tidak boleh terhapus sebagai teks kampanye lama.
+                    prefs.edit().putBoolean(PlannerActivity.KEY_TEXT_FROM_CAMPAIGN, false).apply()
+                    drawLayer()
+                }
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            })
+        }
+        assetList = column()
+        return column(
+            heading("Ditempel ke video"),
+            row(
+                button("Pilih logo") { pick("image/*", REQUEST_LOGO) },
+                button("Hapus logo") {
+                    Logo.remove(this)
+                    logo = null
+                    drawLayer()
+                },
+            ),
+            choice(AssetLayout.CORNERS.map { "Posisi logo: $it" }, Logo.KEY_CORNER, 0),
+            choice(AssetLayout.SIZES.map { "Ukuran logo: ${it.first}" }, Logo.KEY_SIZE, 1),
+            headerInput,
+            heading("Bahan proyek"),
+            button("Tambah bahan") { pick("*/*", REQUEST_ASSET) },
+            assetList,
+        )
+    }
+
+    private fun choice(items: List<String>, key: String, fallback: Int) = Spinner(this).apply {
+        adapter = ArrayAdapter(this@CutActivity, android.R.layout.simple_spinner_dropdown_item, items)
+        setSelection(ProjectFiles.prefs(this@CutActivity).getInt(key, fallback))
+        onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                ProjectFiles.prefs(this@CutActivity).edit().putInt(key, position).apply()
+                drawLayer()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+    }
+
+    private fun pick(type: String, request: Int) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            this.type = type
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, request)
+    }
+
+    @Deprecated("Dipakai agar tetap ringan tanpa AndroidX")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data ?: return
+        if (resultCode != RESULT_OK) return
+        if (requestCode == REQUEST_LOGO) {
+            if (!Logo.save(this, uri)) return toast("File itu bukan gambar yang bisa dibaca.")
+            logo = Logo.load(this)
+            drawLayer()
+        }
+        // Logo juga bahan proyek, jadi ikut disimpan ke folder.
+        runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        val all = (ProjectFiles.uris(this, ProjectFiles.KEY_ASSETS) + uri).distinct()
+        ProjectFiles.prefs(this).edit().putString(ProjectFiles.KEY_ASSETS, all.joinToString("\n")).apply()
+        showAssets()
+        saveFiles()
+    }
+
+    private fun saveFiles() = ProjectFiles.sync(this) { n ->
+        ui.post { toast("$n bahan gagal disimpan ke folder proyek.") }
+    }
+
+    private fun projectUris() =
+        (ProjectFiles.uris(this, ProjectFiles.KEY_REQUIREMENT_FILES) +
+            ProjectFiles.uris(this, ProjectFiles.KEY_ASSETS)).distinct()
+
+    /** Daftar bahan; ketuk untuk melihat isinya. */
+    private fun showAssets() {
+        assetList.removeAllViews()
+        assetList.addView(label("Folder: ${ProjectFiles.folder(this)}"))
+        for (uri in projectUris()) {
+            val name = ProjectFiles.displayName(this, uri) ?: "(file tidak bisa dibuka)"
+            assetList.addView(button(name) { open(uri) })
+        }
+    }
+
+    private fun open(uri: Uri) {
+        val view = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, contentResolver.getType(uri))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { startActivity(view) }.onFailure { toast("Tidak ada aplikasi untuk membuka file ini.") }
+    }
+
+    /** Syarat kampanye per baris, bisa dicentang sambil videonya tetap terlihat. */
+    private fun showChecklist() {
+        val prefs = ProjectFiles.prefs(this)
+        checkList.removeAllViews()
+        checkList.addView(heading("Status video"))
+        checkList.addView(label(if (logo != null) "Logo: terpasang" else "Logo: belum dipasang"))
+        checkList.addView(label(if (headerInput.text.isBlank()) "Teks wajib: kosong" else "Teks wajib: terisi"))
+        checkList.addView(heading("Syarat kampanye"))
+        val lines = prefs.getString(ProjectFiles.KEY_REQUIREMENT, "").orEmpty()
+            .lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (lines.isEmpty()) checkList.addView(label("Belum ada syarat berupa teks. Cek file syarat di tab Aset."))
+        val checked = HashSet(prefs.getStringSet(KEY_CHECKED, emptySet()).orEmpty())
+        for (line in lines) {
+            checkList.addView(CheckBox(this).apply {
+                text = line
+                isChecked = line in checked
+                setOnCheckedChangeListener { _, on ->
+                    if (on) checked.add(line) else checked.remove(line)
+                    prefs.edit().putStringSet(KEY_CHECKED, HashSet(checked)).apply()
+                }
+            })
+        }
+    }
+
+    private fun fitVideo() {
+        if (videoRatio <= 0 || screen.width == 0) return
+        val w = minOf(screen.width, (screen.height * videoRatio).toInt())
+        val h = (w / videoRatio).toInt()
+        texture.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
+        layer.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
+        drawnKey = ""
+        drawLayer(w, h)
+    }
+
+    /** Pratinjau teks atas dan logo di atas video, dengan ukuran dan letak seperti hasil potong. */
+    private fun drawLayer(w: Int = layer.width, h: Int = layer.height) {
+        if (w <= 0 || h <= 0 || !::headerInput.isInitialized) return
+        val title = cuts.getOrNull(selected)?.title.orEmpty().take(PlanValidator.MAX_CONTEXT_CHARS)
+        val lines = HeaderLayout.lines(headerInput.text.toString(), title)
+        val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(result)
+        if (lines.isNotEmpty()) {
+            val text = HeaderOverlay.render(this, lines, w, h)
+            canvas.drawBitmap(text, (w - text.width) / 2f, h * HeaderOverlay.TOP, null)
+        }
+        logo?.let {
+            val box = Logo.box(this, it, w, h)
+            canvas.drawBitmap(it, null, Rect(box.left, box.top, box.left + box.width, box.top + box.height), Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+        layer.setImageBitmap(result)
+    }
+
+    private fun heading(value: String) = TextView(this).apply {
+        text = value
+        textSize = 16f
+        typeface = Typeface.DEFAULT_BOLD
+        setPadding(0, Ui.dp(this@CutActivity, 10), 0, 0)
+    }
+
+    private fun column(vararg views: View) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        for (v in views) addView(v)
     }
 
     private fun moveEdge(start: Boolean, ms: Long) {
@@ -235,6 +457,12 @@ class CutActivity : Activity() {
         writtenText = CutList.format(cuts)
         textInput.setText(writtenText)
         showInfo()
+        // Judul klip ikut tampil di video; gambar ulang hanya bila berganti.
+        val title = cuts.getOrNull(selected)?.title.orEmpty()
+        if (title != drawnKey) {
+            drawnKey = title
+            drawLayer()
+        }
     }
 
     private fun showInfo() {
@@ -302,6 +530,7 @@ class CutActivity : Activity() {
     override fun onPause() {
         ui.removeCallbacks(tick)
         player.pause()
+        saveFiles()
         super.onPause()
     }
 
@@ -341,6 +570,9 @@ class CutActivity : Activity() {
         const val EXTRA_RANGES = "ranges"
         const val EXTRA_DURATION = "duration"
         const val EXTRA_CUT_NOW = "cut_now"
+        const val KEY_CHECKED = "requirement_checked"
+        private const val REQUEST_LOGO = 2001
+        private const val REQUEST_ASSET = 2002
         private const val KEY_MIN = "cut_min_sec"
         private const val KEY_MAX = "cut_max_sec"
     }
