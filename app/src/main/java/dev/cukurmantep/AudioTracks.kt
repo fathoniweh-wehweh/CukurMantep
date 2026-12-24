@@ -13,22 +13,39 @@ object Layers {
     const val IMAGE = 0
     const val TEXT = 1
     const val VIDEO = 2
-    const val VIDEO2 = 3
-    const val SOUND = 4
-    const val MUSIC = 5
-    val NAMES = listOf("Gambar", "Teks", "Video 1", "Video 2", "Sound", "Musik")
+    const val MAX_AUDIO = 4
+
+    /** Satu lapisan musik (diulang) atau sound (sekali putar). */
+    data class Audio(val id: Int, val music: Boolean, val uri: Uri)
+
+    fun audio(c: Context): List<Audio> = prefs(c).getString("audio", "")!!.lines().mapNotNull {
+        val f = it.split("\t")
+        if (f.size == 3) Audio(f[0].toInt(), f[1] == "m", Uri.parse(f[2])) else null
+    }
+
+    private fun store(c: Context, list: List<Audio>) = prefs(c).edit()
+        .putString("audio", list.joinToString("\n") { "${it.id}\t${if (it.music) "m" else "s"}\t${it.uri}" })
+        .apply()
+
+    fun add(c: Context, music: Boolean, uri: Uri) {
+        val id = prefs(c).getInt("next", 10)
+        prefs(c).edit().putInt("next", id + 1).putInt("vol$id", if (music) 40 else 100).apply()
+        store(c, audio(c) + Audio(id, music, uri))
+    }
+
+    fun remove(c: Context, id: Int) = store(c, audio(c).filter { it.id != id })
+
+    fun name(c: Context, a: Audio) =
+        (if (a.music) "Musik " else "Sound ") + (audio(c).filter { it.music == a.music }.indexOf(a) + 1)
 
     private fun prefs(c: Context) = c.getSharedPreferences("lapisan", Context.MODE_PRIVATE)
     fun on(c: Context, i: Int) = prefs(c).getBoolean("on$i", true)
     fun toggle(c: Context, i: Int) = prefs(c).edit().putBoolean("on$i", !on(c, i)).apply()
-    fun volume(c: Context, i: Int) = prefs(c).getInt("vol$i", if (i == MUSIC) 40 else 100)
+    fun volume(c: Context, i: Int) = prefs(c).getInt("vol$i", 100)
     fun nextVolume(c: Context, i: Int) {
         val v = volume(c, i)
         prefs(c).edit().putInt("vol$i", if (v <= 0) 100 else maxOf(v - 20, 0)).apply()
     }
-    fun file(c: Context, i: Int): Uri? = prefs(c).getString("uri$i", null)?.let(Uri::parse)
-    fun setFile(c: Context, i: Int, uri: Uri?) = prefs(c).edit().putString("uri$i", uri?.toString()).apply()
-
     fun gain(percent: Int): List<AudioProcessor> {
         if (percent >= 100) return emptyList()
         val mixer = ChannelMixingAudioProcessor()
@@ -44,26 +61,19 @@ class TrackPreview(private val context: Context) {
     private val players = HashMap<Int, Pair<Uri, MediaPlayer>>()
 
     fun sync(playing: Boolean, position: Long) {
-        for (i in listOf(Layers.SOUND, Layers.MUSIC)) {
-            val uri = Layers.file(context, i)
-            var entry = players[i]
-            if (entry != null && entry.first != uri) {
-                entry.second.release()
-                players.remove(i)
-                entry = null
-            }
-            if (uri == null) continue
-            if (entry == null) {
-                val made = MediaPlayer.create(context, uri) ?: continue
-                made.isLooping = i == Layers.MUSIC
-                entry = uri to made
-                players[i] = entry
-            }
+        val layers = Layers.audio(context)
+        players.keys.filter { id -> layers.none { it.id == id } }.forEach { players.remove(it)?.second?.release() }
+        for (a in layers) {
+            val entry = players[a.id] ?: run {
+                val made = runCatching { MediaPlayer.create(context, a.uri) }.getOrNull() ?: return@run null
+                made.isLooping = a.music
+                (a.uri to made).also { players[a.id] = it }
+            } ?: continue
             val p = entry.second
             val length = p.duration.coerceAtLeast(1)
-            val wanted = if (i == Layers.MUSIC) position % length else position
-            if (playing && Layers.on(context, i) && wanted < length) {
-                val v = Layers.volume(context, i) / 100f
+            val wanted = if (a.music) position % length else position
+            if (playing && Layers.on(context, a.id) && wanted < length) {
+                val v = Layers.volume(context, a.id) / 100f
                 p.setVolume(v, v)
                 if (!p.isPlaying) {
                     p.seekTo(wanted.toInt())

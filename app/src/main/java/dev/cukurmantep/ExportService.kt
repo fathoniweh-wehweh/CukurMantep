@@ -266,21 +266,20 @@ class ExportService : Service() {
                 }
                 val sequences = mutableListOf(EditedMediaItemSequence(items))
                 val length = job.parts!!.sumOf { it.endMs - it.startMs }
-                for (i in listOf(Layers.SOUND, Layers.MUSIC)) {
-                    val uri = Layers.file(this, i) ?: continue
-                    if (!Layers.on(this, i)) continue
-                    val media = MediaItem.Builder().setUri(uri)
+                for (layer in Layers.audio(this)) {
+                    if (!Layers.on(this, layer.id)) continue
+                    val media = MediaItem.Builder().setUri(layer.uri)
                     // Sound yang lebih panjang dari video dipotong supaya hasil tidak memanjang.
-                    if (i == Layers.SOUND) {
+                    if (!layer.music) {
                         media.setClippingConfiguration(
                             MediaItem.ClippingConfiguration.Builder().setEndPositionMs(length).build(),
                         )
                     }
                     val sound = EditedMediaItem.Builder(media.build())
                         .setRemoveVideo(true)
-                        .setEffects(Effects(Layers.gain(Layers.volume(this, i)), emptyList()))
+                        .setEffects(Effects(Layers.gain(Layers.volume(this, layer.id)), emptyList()))
                         .build()
-                    sequences += EditedMediaItemSequence(listOf(sound), i == Layers.MUSIC)
+                    sequences += EditedMediaItemSequence(listOf(sound), layer.music)
                 }
                 val composition = Composition.Builder(sequences)
                 if (sequences.size > 1 || !Layers.on(this, Layers.VIDEO)) composition.experimentalSetForceAudioTrack(true)

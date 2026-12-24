@@ -2,6 +2,7 @@ package dev.cukurmantep
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -40,6 +41,9 @@ class EditorActivity : Activity() {
     private lateinit var timeline: EditTimelineView
     private lateinit var tools: LinearLayout
     private lateinit var actions: LinearLayout
+    private lateinit var transport: LinearLayout
+    private val speeds = floatArrayOf(0.2f, 0.5f, 1f, 2f, 5f)
+    private var speed = 2
     private lateinit var panel: LinearLayout
     private lateinit var panelScroll: ScrollView
     private lateinit var status: TextView
@@ -75,7 +79,7 @@ class EditorActivity : Activity() {
             player.volume = if (Layers.on(this@EditorActivity, Layers.VIDEO)) {
                 Layers.volume(this@EditorActivity, Layers.VIDEO) / 100f
             } else 0f
-            tracks.sync(player.isPlaying, position())
+            tracks.sync(player.isPlaying && speeds[speed] == 1f, position())
             ui.postDelayed(this, 200)
         }
     }
@@ -117,7 +121,17 @@ class EditorActivity : Activity() {
         redoButton = button("Redo") { history.redo(); refresh() }
         exportButton = button("Ekspor") { export() }
         actions = LinearLayout(this)
-        for (b in listOf(button("Keluar") { finish() }, undoButton, redoButton, button("Simpan") {
+        transport = LinearLayout(this)
+        val slower = button("⏪ Lambat") { changeSpeed(-1) }
+        val faster = button("Cepat ⏩") { changeSpeed(1) }
+        val stop = button("■ Stop") { player.pause(); seek(0) }
+        for (b in listOf(button("+ Lapisan") { addLayer() }, undoButton, redoButton, slower, playButton, stop, faster)) {
+            b.textSize = 12f
+            b.setPadding(0, 0, 0, 0)
+            transport.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        timeline.onRemove = { id -> removeLayer(id) }
+        for (b in listOf(button("Keluar") { finish() }, button("Simpan") {
             save()
             toast("Proyek tersimpan.")
         }, exportButton)) actions.addView(b)
@@ -143,7 +157,7 @@ class EditorActivity : Activity() {
     /** Mendatar: aksi; menu+panel | video; lapisan. Tegak: aksi, video, lapisan, panel, menu. */
     private fun arrange(config: Configuration) {
         val wide = config.orientation == Configuration.ORIENTATION_LANDSCAPE
-        for (v in listOf(screen, timeline, tools, actions, panelScroll, status)) {
+        for (v in listOf(screen, timeline, tools, actions, transport, panelScroll, status)) {
             (v.parent as? ViewGroup)?.removeView(v)
         }
         for (bar in listOf(tools, actions)) {
@@ -183,10 +197,12 @@ class EditorActivity : Activity() {
             row.addView(screen, LinearLayout.LayoutParams(0, -1, 3f))
             root.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
             root.addView(status)
+            root.addView(transport)
             root.addView(timeline, LinearLayout.LayoutParams(-1, track))
         } else {
             root.addView(screen, LinearLayout.LayoutParams(-1, 0, 3f))
             root.addView(status)
+            root.addView(transport)
             root.addView(timeline, LinearLayout.LayoutParams(-1, track))
             val handle = menuHandle()
             fun apply() {
@@ -317,7 +333,6 @@ class EditorActivity : Activity() {
 
     private fun cutPanel() {
         add(button(if (video == null) "Pilih video" else "Ganti video") { pick("video/*", REQUEST_VIDEO) })
-        add(playButton)
         add(button("Belah di sini") {
             val next = EditParts.split(history.parts, position())
             if (next == null) toast("Terlalu dekat dengan ujung bagian.") else change(next)
@@ -359,17 +374,44 @@ class EditorActivity : Activity() {
         })
     }
 
-    private fun assetPanel() {
-        for ((i, code) in listOf(Layers.SOUND to REQUEST_SOUND, Layers.MUSIC to REQUEST_MUSIC)) {
-            val name = Layers.NAMES[i]
-            add(button(if (Layers.file(this, i) == null) "Tambah $name" else "Ganti $name") { pick("audio/*", code) })
-            if (Layers.file(this, i) != null) {
-                add(button("Hapus $name") {
-                    Layers.setFile(this, i, null)
-                    showPanel(tool)
-                })
+    private fun changeSpeed(step: Int) {
+        speed = (speed + step).coerceIn(0, speeds.lastIndex)
+        player.setPlaybackSpeed(speeds[speed])
+        toast("Kecepatan pratinjau ${speeds[speed]}x")
+    }
+
+    private fun addLayer() {
+        if (ExportState.running) return
+        AlertDialog.Builder(this)
+            .setTitle("Tambah lapisan")
+            .setItems(arrayOf("Musik (diulang)", "Sound (sekali)", "Gambar")) { _, which ->
+                when {
+                    which == 2 ->
+                        if (Ornaments.list(this).size >= Ornaments.MAX) toast("Gambar sudah penuh.")
+                        else pick("image/*", REQUEST_IMAGE)
+                    Layers.audio(this).size >= Layers.MAX_AUDIO -> toast("Maksimal ${Layers.MAX_AUDIO} lapisan suara.")
+                    else -> pick("audio/*", if (which == 0) REQUEST_MUSIC else REQUEST_SOUND)
+                }
             }
-        }
+            .show()
+    }
+
+    private fun removeLayer(id: Int) {
+        AlertDialog.Builder(this)
+            .setMessage(if (id == Layers.IMAGE) "Hapus semua gambar?" else "Hapus lapisan ini?")
+            .setPositiveButton("Hapus") { _, _ ->
+                if (id == Layers.IMAGE) {
+                    Ornaments.list(this).forEach { Ornaments.remove(this, it.uri) }
+                    redraw()
+                } else Layers.remove(this, id)
+                updateLanes()
+                timeline.invalidate()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun assetPanel() {
         add(button("Tambah gambar") {
             if (Ornaments.list(this).size >= Ornaments.MAX) toast("Maksimal ${Ornaments.MAX} gambar di video.")
             else pick("image/*", REQUEST_IMAGE)
@@ -445,8 +487,8 @@ class EditorActivity : Activity() {
         if (resultCode != RESULT_OK || ExportState.running) return
         if (requestCode == REQUEST_SOUND || requestCode == REQUEST_MUSIC) {
             runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            Layers.setFile(this, if (requestCode == REQUEST_SOUND) Layers.SOUND else Layers.MUSIC, uri)
-            showPanel(tool)
+            Layers.add(this, requestCode == REQUEST_MUSIC, uri)
+            timeline.invalidate()
         } else if (requestCode == REQUEST_IMAGE) {
             if (!Ornaments.add(this, uri)) toast("File itu bukan gambar yang bisa dibaca.")
             redraw()
