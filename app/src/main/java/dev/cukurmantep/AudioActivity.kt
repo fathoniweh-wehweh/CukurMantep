@@ -283,13 +283,13 @@ class AudioActivity : Activity() {
 }
 
 /** Menyalin file sementara ke folder Download, lalu menghapus yang sementara. */
-fun saveToDownloads(context: Context, temp: File, target: String, fileName: String): Boolean {
+fun saveToDownloads(context: Context, temp: File, target: String, fileName: String, mime: String = "audio/x-wav"): Boolean {
     if (!temp.exists()) return false
     var uri: Uri? = null
     return try {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-            put(MediaStore.MediaColumns.MIME_TYPE, "audio/x-wav")
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
             put(MediaStore.MediaColumns.RELATIVE_PATH, target)
         }
         val item = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!

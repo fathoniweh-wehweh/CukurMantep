@@ -31,7 +31,10 @@ class HomeActivity : Activity() {
                 "Rekam audio", "Rekam dan efek suara", "#6A1B9A", editor = false,
                 target = Intent(this, AudioActivity::class.java),
             ),
-            soon("Kamera", "#AD1457"),
+            tile(
+                "Kamera", "Filter dan avatar", "#AD1457", editor = false,
+                target = Intent(this, WebcamActivity::class.java),
+            ),
             soon("Konverter", "#E65100"),
         )
         // Tablet dan layar mendatar: 3 kolom. HP tegak: 2 kolom.
