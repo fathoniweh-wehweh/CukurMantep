@@ -55,9 +55,18 @@ class EditorActivity : Activity() {
     private val toolButtons = ArrayList<Button>()
     private val ui = Handler(Looper.getMainLooper())
 
+    private var tickCount = 0
+
+    /** Gambar dibaca dari penyimpanan, jadi cukup tiap 2 detik saja. */
+    private fun updateLanes() {
+        timeline.hasText = HeaderLayout.lines(HeaderText.load(this), "").isNotEmpty()
+        timeline.hasAsset = Ornaments.list(this).isNotEmpty()
+    }
+
     private val tick = object : Runnable {
         override fun run() {
             timeline.playhead = position()
+            if (tickCount++ % 10 == 0) updateLanes()
             timeline.invalidate()
             playButton.text = if (player.playWhenReady) "Jeda" else "Putar"
             showExport()
@@ -125,18 +134,16 @@ class EditorActivity : Activity() {
         showPanel(0)
     }
 
-    /** Mendatar: menu | panel | video | aksi. Tegak: aksi, video, garis waktu, panel, menu. */
+    /** Mendatar: aksi; menu+panel | video; lapisan. Tegak: aksi, video, lapisan, panel, menu. */
     private fun arrange(config: Configuration) {
         val wide = config.orientation == Configuration.ORIENTATION_LANDSCAPE
         for (v in listOf(screen, timeline, tools, actions, panelScroll, status)) {
             (v.parent as? ViewGroup)?.removeView(v)
         }
-        val along = if (wide) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         for (bar in listOf(tools, actions)) {
-            bar.orientation = along
+            bar.orientation = LinearLayout.HORIZONTAL
             for (i in 0 until bar.childCount) {
-                bar.getChildAt(i).layoutParams =
-                    if (wide) LinearLayout.LayoutParams(-1, 0, 1f) else LinearLayout.LayoutParams(0, -2, 1f)
+                bar.getChildAt(i).layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             }
         }
         val root = LinearLayout(this).apply {
@@ -146,20 +153,24 @@ class EditorActivity : Activity() {
             val pad = Ui.dp(this@EditorActivity, 6)
             setPadding(pad, pad, pad, pad)
         }
+        // Garis waktu berlapis; lebih pendek bila layarnya rendah (HP mendatar).
+        val track = Ui.dp(this, if (config.screenHeightDp < 500) 110 else 170)
+        root.addView(actions)
         if (wide) {
+            // Kiri: menu dan isinya. Kanan: pratinjau besar.
+            val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            left.addView(tools)
+            left.addView(panelScroll, LinearLayout.LayoutParams(-1, 0, 1f))
             val row = LinearLayout(this)
-            row.addView(tools, LinearLayout.LayoutParams(Ui.dp(this, 88), -1))
-            row.addView(panelScroll, LinearLayout.LayoutParams(Ui.dp(this, 190), -1))
-            row.addView(screen, LinearLayout.LayoutParams(0, -1, 1f))
-            row.addView(actions, LinearLayout.LayoutParams(Ui.dp(this, 88), -1))
+            row.addView(left, LinearLayout.LayoutParams(0, -1, 2f))
+            row.addView(screen, LinearLayout.LayoutParams(0, -1, 3f))
             root.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
             root.addView(status)
-            root.addView(timeline, LinearLayout.LayoutParams(-1, Ui.dp(this, 64)))
+            root.addView(timeline, LinearLayout.LayoutParams(-1, track))
         } else {
-            root.addView(actions)
             root.addView(screen, LinearLayout.LayoutParams(-1, 0, 3f))
             root.addView(status)
-            root.addView(timeline, LinearLayout.LayoutParams(-1, Ui.dp(this, 64)))
+            root.addView(timeline, LinearLayout.LayoutParams(-1, track))
             root.addView(panelScroll, LinearLayout.LayoutParams(-1, 0, 2f))
             root.addView(tools)
         }
