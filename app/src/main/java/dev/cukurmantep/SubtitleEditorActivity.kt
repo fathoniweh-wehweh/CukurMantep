@@ -2,6 +2,9 @@ package dev.cukurmantep
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -15,6 +18,7 @@ import dev.cukurmantep.plan.DecodeResult
 import dev.cukurmantep.plan.Plan
 import dev.cukurmantep.plan.PlanJson
 import dev.cukurmantep.plan.PlannerInputStore
+import dev.cukurmantep.plan.SubtitleFix
 import dev.cukurmantep.plan.SubtitleText
 import java.io.File
 
@@ -27,6 +31,7 @@ class SubtitleEditorActivity : Activity() {
     private var durationMs = 0L
     private var original = ""
     private var fontSize = DEFAULT_SIZE
+    private var glossary: List<String> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,6 +57,7 @@ class SubtitleEditorActivity : Activity() {
             return
         }
         durationMs = session.videoDurationMs
+        glossary = session.glossary
         original = SubtitleText.toText(plan)
         fontSize = prefs().getFloat(KEY_SIZE, DEFAULT_SIZE)
 
@@ -72,6 +78,10 @@ class SubtitleEditorActivity : Activity() {
             addView(button("Ganti kata") { askReplace() }, LinearLayout.LayoutParams(wide))
         }
         editor.background = null
+        val ai = LinearLayout(this).apply {
+            addView(button("Kirim ke AI") { askAi() }, LinearLayout.LayoutParams(wide))
+            addView(button("Tempel jawaban AI") { pasteAnswer() }, LinearLayout.LayoutParams(wide))
+        }
         val panel = Ui.panel(this)
         panel.addView(TextView(this).apply {
             text = "Ubah teks setelah tanda |. Waktu di dalam [ ] boleh diubah, contoh [0:22-0:33]. " +
@@ -83,6 +93,7 @@ class SubtitleEditorActivity : Activity() {
             val pad = Ui.dp(this@SubtitleEditorActivity, 12)
             setPadding(pad, pad, pad, pad)
             addView(tools)
+            addView(ai)
             addView(panel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
             addView(button("Simpan") { save() }.also { Ui.style(it, main = true) })
         }
@@ -91,7 +102,51 @@ class SubtitleEditorActivity : Activity() {
             fitsSystemWindows = true
             addView(root)
         })
+        // Datang dari tombol bantuan AI: langsung tawarkan kirim, sekali saja.
+        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_ASK_AI, false)) askAi()
     }
+
+    /** Hanya teks klip yang sedang dibuka yang dikirim. */
+    private fun askAi() {
+        AlertDialog.Builder(this)
+            .setTitle("Bantuan AI untuk klip ini")
+            .setItems(arrayOf("Perbaiki salah dengar", "Perbaiki dan terjemahkan ke Indonesia")) { _, which ->
+                sendPrompt(translate = which == 1)
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun sendPrompt(translate: Boolean) {
+        val prompt = SubtitleFix.prompt(editor.text.toString(), glossary, translate)
+            ?: return toast("Belum ada teks subtitle di klip ini.")
+        // Disalin juga, untuk AI yang dibuka lewat browser.
+        clipboard().setPrimaryClip(ClipData.newPlainText("Permintaan", prompt))
+        toast("Perintah tersalin. Salin jawaban AI, kembali ke sini, tekan \"Tempel jawaban AI\".")
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, prompt)
+        }
+        startActivity(Intent.createChooser(send, "Kirim ke AI"))
+    }
+
+    private fun pasteAnswer() {
+        val clip = clipboard().primaryClip?.takeIf { it.itemCount > 0 }
+        val answer = clip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+        when (val r = SubtitleFix.apply(editor.text.toString(), answer)) {
+            is SubtitleFix.Result.Error -> AlertDialog.Builder(this)
+                .setTitle("Jawaban belum bisa dipakai")
+                .setMessage(r.message)
+                .setPositiveButton("Tutup", null)
+                .show()
+            is SubtitleFix.Result.Ok -> {
+                editor.setText(r.text)
+                toast("${r.changed} baris berubah. Periksa, lalu tekan Simpan.")
+            }
+        }
+    }
+
+    private fun clipboard() = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
 
     private fun save() {
         // Jangan mengganti Plan di tengah pemotongan.
@@ -174,6 +229,7 @@ class SubtitleEditorActivity : Activity() {
     companion object {
         const val EXTRA_START = "clip_start"
         const val EXTRA_END = "clip_end"
+        const val EXTRA_ASK_AI = "ask_ai"
         private const val KEY_SIZE = "editor_text_size"
         private const val DEFAULT_SIZE = 18f
         private const val MIN_SIZE = 14f

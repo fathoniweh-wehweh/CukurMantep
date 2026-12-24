@@ -85,7 +85,7 @@ class TranscribeActivity : Activity() {
         elapsed = TextView(this)
         status = TextView(this).apply { setTextIsSelectable(true) }
         reviewButton = button("Periksa teks clip ini") { review() }
-        aiButton = button("Opsi bantuan pake AI (jika subtitle terlalu banyak yang salah)") { openWithPlan(PlannerActivity::class.java) }
+        aiButton = button("Bantuan AI untuk clip ini (bila banyak yang salah)") { review(askAi = true) }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -94,10 +94,9 @@ class TranscribeActivity : Activity() {
             addView(Ui.card(this@TranscribeActivity, "Glosarium", glossaryInput))
             addView(Ui.card(
                 this@TranscribeActivity, "Siap transkrip",
-                clipList, emptyInfo, transcribeButton, reviewButton, sendButton,
+                clipList, emptyInfo, transcribeButton, reviewButton, aiButton, sendButton,
                 progress, elapsed, cancelButton, status,
             ))
-            addView(aiButton)
         }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
@@ -162,19 +161,21 @@ class TranscribeActivity : Activity() {
         }
         transcribeButton.isEnabled = clip != null && idle && !tooLong
         reviewButton.isEnabled = done && idle
+        aiButton.isEnabled = done && idle
         sendButton.isEnabled = clip != null && idle
         Ui.style(transcribeButton, main = !done)
         Ui.style(sendButton, main = done)
     }
 
-    private fun review() {
+    private fun review(askAi: Boolean = false) {
         val clip = picked() ?: return
         saveInputs()
         RenderPlan.ensure(this, videoMs, LANGUAGE) {
             startActivity(
                 Intent(this, SubtitleEditorActivity::class.java)
                     .putExtra(SubtitleEditorActivity.EXTRA_START, clip.startMs)
-                    .putExtra(SubtitleEditorActivity.EXTRA_END, clip.endMs),
+                    .putExtra(SubtitleEditorActivity.EXTRA_END, clip.endMs)
+                    .putExtra(SubtitleEditorActivity.EXTRA_ASK_AI, askAi),
             )
         }
     }
@@ -214,7 +215,7 @@ class TranscribeActivity : Activity() {
         elapsed.text = "Sudah berjalan %d:%02d".format(seconds / 60, seconds % 60)
         status.text = TranscribeState.text
         status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
-        for (v in listOf(glossaryInput, aiButton)) v.isEnabled = !running
+        glossaryInput.isEnabled = !running
     }
 
     private fun start(cut: Cut) {
@@ -242,13 +243,6 @@ class TranscribeActivity : Activity() {
         }
         startForegroundService(service)
         render()
-    }
-
-    private fun openWithPlan(target: Class<*>) {
-        saveInputs()
-        RenderPlan.ensure(this, videoMs, LANGUAGE) {
-            startActivity(Intent(this, target))
-        }
     }
 
     private fun button(label: String, action: () -> Unit) = Button(this).apply {
