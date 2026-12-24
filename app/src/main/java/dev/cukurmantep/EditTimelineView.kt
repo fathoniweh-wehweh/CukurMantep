@@ -46,14 +46,14 @@ class EditTimelineView(context: Context) : View(context) {
         val span = width - start
         val end = width.toFloat()
         paint.textSize = 11 * density
-        canvas.drawColor(Color.parseColor("#1E2624"))
+        canvas.drawColor(Color.parseColor("#16202A"))
         paint.color = Color.WHITE
         canvas.drawText("${CutList.time(playhead)} / ${CutList.time(total)}", start, 13 * density, paint)
         rows.forEachIndexed { i, row ->
             val y = top + i * lane
             val middle = y + lane / 2 + 4 * density
             val on = Layers.on(context, row.id)
-            paint.color = Color.parseColor("#2C3633")
+            paint.color = Color.parseColor("#1C2733")
             canvas.drawRect(start, y + density, end, y + lane, paint)
             paint.color = Color.WHITE
             if (row.removable) canvas.drawText("−", 5 * density, middle, paint)
@@ -76,7 +76,7 @@ class EditTimelineView(context: Context) : View(context) {
                         val left = start + at.toFloat() / total * span
                         at += p.length
                         val right = start + at.toFloat() / total * span
-                        bar(left + density, right - density, if (n == selected) "#F48FB1" else "#80A8A0", "${n + 1}")
+                        bar(left + density, right - density, if (n == selected) "#10CBB8" else "#4F8FD6", "${n + 1}")
                     }
                 }
                 else -> if (row.name.startsWith("Musik")) bar(start, end, "#FFAB91", "Diulang")

@@ -13,10 +13,10 @@
     </style>
 
     <!-- Editor video: tanpa bilah atas. -->
-    <style name="TemaEditor" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:colorPrimary">@color/utama</item>
-        <item name="android:colorPrimaryDark">@color/utama_gelap</item>
-        <item name="android:colorAccent">@color/utama</item>
-        <item name="android:windowBackground">@color/latar</item>
+    <style name="TemaEditor" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#10CBB8</item>
+        <item name="android:colorPrimaryDark">#101820</item>
+        <item name="android:colorAccent">#10CBB8</item>
+        <item name="android:windowBackground">#101820</item>
     </style>
 </resources>

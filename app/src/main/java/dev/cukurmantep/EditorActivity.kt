@@ -42,6 +42,8 @@ class EditorActivity : Activity() {
     private lateinit var tools: LinearLayout
     private lateinit var actions: LinearLayout
     private lateinit var transport: LinearLayout
+    private lateinit var side: LinearLayout
+    private lateinit var bottom: LinearLayout
     private val speeds = floatArrayOf(0.2f, 0.5f, 1f, 2f, 5f)
     private var speed = 2
     private lateinit var panel: LinearLayout
@@ -74,7 +76,9 @@ class EditorActivity : Activity() {
             timeline.playhead = position()
             if (tickCount++ % 10 == 0) updateLanes()
             timeline.invalidate()
-            playButton.text = if (player.playWhenReady) "Jeda" else "Putar"
+            val playing = player.playWhenReady
+            playButton.text = if (playing) "Jeda" else "Putar"
+            icon(playButton, if (playing) R.drawable.ed_pause else R.drawable.ed_play)
             showExport()
             player.volume = if (Layers.on(this@EditorActivity, Layers.VIDEO)) {
                 Layers.volume(this@EditorActivity, Layers.VIDEO) / 100f
@@ -122,23 +126,67 @@ class EditorActivity : Activity() {
         exportButton = button("Ekspor") { export() }
         actions = LinearLayout(this)
         transport = LinearLayout(this)
-        val slower = button("⏪ Lambat") { changeSpeed(-1) }
-        val faster = button("Cepat ⏩") { changeSpeed(1) }
-        val stop = button("■ Stop") { player.pause(); seek(0) }
-        for (b in listOf(button("+ Lapisan") { addLayer() }, undoButton, redoButton, slower, playButton, stop, faster)) {
-            b.textSize = 12f
-            b.setPadding(0, 0, 0, 0)
-            transport.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
+        side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        bottom = LinearLayout(this)
+        fun fill(bar: LinearLayout, vararg items: Pair<Button, Int>) {
+            for ((b, res) in items) {
+                icon(b, res)
+                bar.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(2, 2, 2, 2) })
+            }
         }
+        actions.addView(TextView(this).apply {
+            text = "Editor Video"
+            textSize = 18f
+        }, LinearLayout.LayoutParams(0, -2, 2f))
+        fill(
+            actions,
+            button("Keluar") { finish() } to R.drawable.ed_close,
+            button("Simpan") { save(); toast("Proyek tersimpan.") } to R.drawable.ed_save,
+            exportButton to R.drawable.ed_export,
+        )
+        fill(
+            transport,
+            button("Lambat") { changeSpeed(-1) } to R.drawable.ed_speed,
+            button("-5 dtk") { seek(maxOf(position() - 5000, 0)) } to R.drawable.ed_previous,
+            playButton to R.drawable.ed_play,
+            button("Stop") { player.pause(); seek(0) } to R.drawable.ed_stop,
+            button("+5 dtk") { seek(minOf(position() + 5000, EditParts.total(history.parts))) } to R.drawable.ed_next,
+            button("Cepat") { changeSpeed(1) } to R.drawable.ed_speed,
+        )
+        for ((b, res) in listOf(
+            undoButton to R.drawable.ed_undo,
+            redoButton to R.drawable.ed_redo,
+            button("Track") { addLayer() } to R.drawable.ed_add,
+        )) {
+            icon(b, res)
+            side.addView(b, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(2, 2, 2, 2) })
+        }
+        fill(
+            bottom,
+            button("Belah") {
+                val next = EditParts.split(history.parts, position())
+                if (next == null) toast("Terlalu dekat dengan ujung bagian.") else change(next)
+            } to R.drawable.ed_split,
+            button("Hapus") {
+                val next = EditParts.delete(history.parts, selected)
+                if (next == null) toast("Minimal harus ada satu bagian.") else change(next)
+            } to R.drawable.ed_delete,
+            button("Gabung") {
+                val next = EditParts.merge(history.parts, selected)
+                if (next == null) toast("Bagian itu tidak bisa digabung.") else change(next)
+            } to R.drawable.ed_link,
+            button("Gambar") { pick("image/*", REQUEST_IMAGE) } to R.drawable.ed_image,
+            button("Musik") { addLayer() } to R.drawable.ed_audio,
+        )
         timeline.onRemove = { id -> removeLayer(id) }
-        for (b in listOf(button("Keluar") { finish() }, button("Simpan") {
-            save()
-            toast("Proyek tersimpan.")
-        }, exportButton)) actions.addView(b)
 
         tools = LinearLayout(this)
-        listOf("Potong", "Teks", "Aset", "Bingkai").forEachIndexed { i, name ->
+        listOf(
+            "Potong" to R.drawable.ed_scissors, "Teks" to R.drawable.ed_text,
+            "Aset" to R.drawable.ed_layers, "Bingkai" to R.drawable.ed_frame,
+        ).forEachIndexed { i, (name, res) ->
             val b = button(name) { showPanel(i) }
+            icon(b, res)
             toolButtons.add(b)
             tools.addView(b)
         }
@@ -156,15 +204,14 @@ class EditorActivity : Activity() {
 
     /** Mendatar: aksi; menu+panel | video; lapisan. Tegak: aksi, video, lapisan, panel, menu. */
     private fun arrange(config: Configuration) {
-        val wide = config.orientation == Configuration.ORIENTATION_LANDSCAPE
-        for (v in listOf(screen, timeline, tools, actions, transport, panelScroll, status)) {
+        for (v in listOf(screen, timeline, tools, actions, transport, side, bottom, panelScroll, status)) {
             (v.parent as? ViewGroup)?.removeView(v)
         }
-        for (bar in listOf(tools, actions)) {
-            bar.orientation = LinearLayout.HORIZONTAL
-            for (i in 0 until bar.childCount) {
-                bar.getChildAt(i).layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-            }
+        val wide = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+        tools.orientation = if (wide) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        for (i in 0 until tools.childCount) {
+            tools.getChildAt(i).layoutParams =
+                if (wide) LinearLayout.LayoutParams(-1, 0, 1f) else LinearLayout.LayoutParams(0, -2, 1f)
         }
         tools.visibility = View.VISIBLE
         panelScroll.visibility = View.VISIBLE
@@ -176,51 +223,76 @@ class EditorActivity : Activity() {
             setPadding(pad, pad, pad, pad)
         }
         // Garis waktu berlapis; lebih pendek bila layarnya rendah (HP mendatar).
-        val track = Ui.dp(this, if (config.screenHeightDp < 500) 150 else 210)
+        val track = Ui.dp(this, if (config.screenHeightDp < 500) 130 else 190)
         root.addView(actions)
-        if (wide) {
-            // Kiri: menu dan isinya. Kanan: pratinjau besar.
-            val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            left.addView(tools)
-            left.addView(panelScroll, LinearLayout.LayoutParams(-1, 0, 1f))
-            val row = LinearLayout(this)
-            val handle = menuHandle()
-            left.visibility = if (menuHidden) View.GONE else View.VISIBLE
+        val handle = menuHandle()
+        val menu = LinearLayout(this)
+        val lanes = LinearLayout(this)
+        lanes.addView(side, LinearLayout.LayoutParams(Ui.dp(this, 64), -1))
+        lanes.addView(timeline, LinearLayout.LayoutParams(0, -1, 1f))
+        fun apply() {
+            panelScroll.visibility = if (menuHidden) View.GONE else View.VISIBLE
             handle.text = if (menuHidden) "⇒" else "⇐"
-            handle.setOnClickListener {
-                menuHidden = !menuHidden
-                left.visibility = if (menuHidden) View.GONE else View.VISIBLE
-                handle.text = if (menuHidden) "⇒" else "⇐"
-            }
-            row.addView(left, LinearLayout.LayoutParams(0, -1, 2f))
-            row.addView(handle, LinearLayout.LayoutParams(Ui.dp(this, 36), -1))
-            row.addView(screen, LinearLayout.LayoutParams(0, -1, 3f))
+        }
+        handle.setOnClickListener { menuHidden = !menuHidden; apply() }
+        apply()
+        if (wide) {
+            val row = LinearLayout(this)
+            row.addView(tools, LinearLayout.LayoutParams(Ui.dp(this, 72), -1))
+            row.addView(panelScroll, LinearLayout.LayoutParams(0, -1, 2f))
+            row.addView(handle, LinearLayout.LayoutParams(Ui.dp(this, 28), -1))
+            menu.orientation = LinearLayout.VERTICAL
+            menu.addView(screen, LinearLayout.LayoutParams(-1, 0, 1f))
+            menu.addView(transport)
+            row.addView(menu, LinearLayout.LayoutParams(0, -1, 3f))
             root.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
             root.addView(status)
-            root.addView(transport)
-            root.addView(timeline, LinearLayout.LayoutParams(-1, track))
+            root.addView(lanes, LinearLayout.LayoutParams(-1, track))
+            root.addView(bottom)
         } else {
             root.addView(screen, LinearLayout.LayoutParams(-1, 0, 3f))
-            root.addView(status)
             root.addView(transport)
-            root.addView(timeline, LinearLayout.LayoutParams(-1, track))
-            val handle = menuHandle()
-            fun apply() {
-                panelScroll.visibility = if (menuHidden) View.GONE else View.VISIBLE
-                tools.visibility = panelScroll.visibility
-                handle.text = if (menuHidden) "Perlihatkan menu ⇑" else "Sembunyikan menu ⇓"
-            }
-            handle.setOnClickListener { menuHidden = !menuHidden; apply() }
-            apply()
-            root.addView(handle, LinearLayout.LayoutParams(-1, Ui.dp(this, 36)))
+            root.addView(status)
+            root.addView(lanes, LinearLayout.LayoutParams(-1, track))
+            root.addView(bottom)
+            root.addView(handle, LinearLayout.LayoutParams(-1, Ui.dp(this, 32)))
             root.addView(panelScroll, LinearLayout.LayoutParams(-1, 0, 2f))
             root.addView(tools)
         }
         setContentView(root)
     }
 
+    private fun dark(button: Button, active: Boolean) {
+        val text = if (active) 0xFF10CBB8.toInt() else 0xFFDCE7F2.toInt()
+        button.background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = Ui.dp(this@EditorActivity, 10).toFloat()
+            setColor(if (active) 0xFF0F4F4A.toInt() else 0xFF1C2733.toInt())
+        }
+        button.setTextColor(
+            android.content.res.ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(0xFF66737F.toInt(), text),
+            ),
+        )
+        button.compoundDrawables[1]?.setTint(text)
+        button.isAllCaps = false
+        button.stateListAnimator = null
+        button.minWidth = 0
+        button.minimumWidth = 0
+        button.setPadding(2, Ui.dp(this, 4), 2, Ui.dp(this, 4))
+    }
+
+    private fun icon(button: Button, res: Int) {
+        if (button.tag == res) return
+        button.tag = res
+        val picture = getDrawable(res)!!.mutate()
+        picture.setTint(button.currentTextColor)
+        picture.setBounds(0, 0, Ui.dp(this, 22), Ui.dp(this, 22))
+        button.setCompoundDrawables(null, picture, null, null)
+        button.textSize = 12f
+    }
+
     private fun menuHandle() = Button(this).apply {
-        Ui.style(this, false)
+        dark(this, false)
         setPadding(0, 0, 0, 0)
         minWidth = 0
         minimumWidth = 0
@@ -316,8 +388,8 @@ class EditorActivity : Activity() {
 
     private fun showPanel(index: Int) {
         tool = index
-        toolButtons.forEachIndexed { i, b -> Ui.style(b, main = i == index) }
-        for (b in toolButtons) b.textSize = 13f
+        toolButtons.forEachIndexed { i, b -> dark(b, i == index) }
+        for (b in toolButtons) b.textSize = 12f
         panel.removeAllViews()
         if (ExportState.running) {
             panel.addView(label("Pengaturan dikunci selama video diproses."))
@@ -467,7 +539,7 @@ class EditorActivity : Activity() {
     private fun button(name: String, action: () -> Unit) = Button(this).apply {
         text = name
         setOnClickListener { action() }
-        Ui.style(this, main = false)
+        dark(this, false)
         textSize = 13f
     }
 
