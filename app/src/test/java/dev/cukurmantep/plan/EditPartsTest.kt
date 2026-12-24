@@ -86,4 +86,15 @@ class EditPartsTest {
         assertEquals(null, EditParts.merge(parts, 0))
         assertEquals(1, EditParts.split(parts, 6000)!![2].source)
     }
+
+    @Test
+    fun seretUntukTukarUrutan() {
+        val parts = listOf(EditParts.Part(0, 1000), EditParts.Part(1000, 3000), EditParts.Part(3000, 4000))
+        assertEquals(0, EditParts.slotAt(parts, 0))
+        assertEquals(2, EditParts.slotAt(parts, 2500))
+        assertEquals(3, EditParts.slotAt(parts, 4000))
+        assertEquals(1000L, EditParts.reorder(parts, 0, 3)!![0].startMs)
+        assertEquals(3000L, EditParts.reorder(parts, 2, 0)!![0].startMs)
+        assertEquals(null, EditParts.reorder(parts, 1, 2))
+    }
 }

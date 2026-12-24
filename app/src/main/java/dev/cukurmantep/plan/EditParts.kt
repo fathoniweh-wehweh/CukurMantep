@@ -85,6 +85,18 @@ object EditParts {
         return parts.toMutableList().apply { this[index] = parts[other]; this[other] = parts[index] }
     }
 
+    /** Posisi sisip (0..jumlah) untuk titik [ms]: sesudah semua bagian yang titik tengahnya di kiri. */
+    fun slotAt(parts: List<Part>, ms: Long): Int =
+        parts.indices.count { offset(parts, it) + parts[it].length / 2 < ms }
+
+    /** Seret bagian [from] ke posisi sisip [slot]; null bila tidak pindah. */
+    fun reorder(parts: List<Part>, from: Int, slot: Int): List<Part>? {
+        if (from !in parts.indices || slot !in 0..parts.size) return null
+        val to = if (slot > from) slot - 1 else slot
+        if (to == from) return null
+        return parts.toMutableList().apply { add(to, removeAt(from)) }
+    }
+
     fun look(parts: List<Part>, index: Int, change: (Look) -> Look): List<Part> =
         if (index !in parts.indices) parts
         else replace(parts, index, parts[index].copy(look = change(parts[index].look)))

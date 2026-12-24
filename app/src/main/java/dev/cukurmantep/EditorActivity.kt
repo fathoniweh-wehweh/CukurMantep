@@ -204,9 +204,6 @@ class EditorActivity : Activity() {
             button("Belah") {
                 edit(EditParts.split(history.parts, position()), "Terlalu dekat dengan ujung bagian.")
             } to R.drawable.ed_split,
-            button("Hapus") {
-                edit(EditParts.delete(history.parts, selected), "Minimal harus ada satu bagian.")
-            } to R.drawable.ed_delete,
             button("Gabung") {
                 edit(EditParts.merge(history.parts, selected), "Bagian itu tidak bisa digabung.")
             } to R.drawable.ed_link,
@@ -214,7 +211,21 @@ class EditorActivity : Activity() {
                 edit(EditParts.duplicate(history.parts, selected), "Pilih bagian dulu.")
             } to R.drawable.ed_layers,
         )
-        timeline.onRemove = { id -> removeLayer(id) }
+        timeline.onDelete = { row, part ->
+            if (row == Layers.VIDEO) {
+                edit(EditParts.delete(history.parts, part), "Minimal harus ada satu bagian.")
+            } else {
+                removeLayer(row)
+            }
+        }
+        timeline.onReorder = { from, slot ->
+            val next = EditParts.reorder(history.parts, from, slot)
+            if (next != null && !ExportState.running) {
+                selected = if (slot > from) slot - 1 else slot
+                change(next)
+            }
+        }
+        timeline.onDropAsset = { item, slot -> drop(item, slot) }
         timeline.onVolume = { id -> volumeDialog(id) }
 
         tools = LinearLayout(this)
@@ -262,7 +273,7 @@ class EditorActivity : Activity() {
             setPadding(pad, pad, pad, pad)
         }
         // Garis waktu berlapis; lebih pendek bila layarnya rendah (HP mendatar).
-        val track = Ui.dp(this, if (config.screenHeightDp < 500) 130 else 190)
+        val track = Ui.dp(this, if (config.screenHeightDp < 500) 160 else 220)
         root.addView(actions)
         val handle = menuHandle()
         val menu = LinearLayout(this)
@@ -414,6 +425,7 @@ class EditorActivity : Activity() {
         screen.baseRatio = history.parts.firstOrNull()?.let { ratios[sources.getOrNull(it.source)] } ?: 0f
         applyPart()
         timeline.parts = history.parts
+        timeline.names = history.parts.map { part -> sources.getOrNull(part.source)?.let { nameOf(it) }.orEmpty() }
         select(selected.coerceIn(0, maxOf(0, history.parts.lastIndex)))
         undoButton.isEnabled = history.canUndo
         redoButton.isEnabled = history.canRedo
@@ -475,10 +487,6 @@ class EditorActivity : Activity() {
         add(button("Belah di sini") {
             val next = EditParts.split(history.parts, position())
             if (next == null) toast("Terlalu dekat dengan ujung bagian.") else change(next)
-        })
-        add(button("Hapus bagian") {
-            val next = EditParts.delete(history.parts, selected)
-            if (next == null) toast("Minimal harus ada satu bagian.") else change(next)
         })
         add(button("Gabung ke kanan") {
             val next = EditParts.merge(history.parts, selected)
@@ -583,21 +591,66 @@ class EditorActivity : Activity() {
     }
 
     private fun removeLayer(id: Int) {
+        if (ExportState.running) return
+        val question = when (id) {
+            Layers.IMAGE -> "Buang semua gambar dari trek?"
+            Layers.TEXT -> "Hapus teks?"
+            else -> "Buang trek suara ini?"
+        }
         AlertDialog.Builder(this)
-            .setMessage(if (id == Layers.IMAGE) "Hapus semua gambar?" else "Hapus lapisan ini?")
-            .setPositiveButton("Hapus") { _, _ ->
-                if (id == Layers.IMAGE) {
-                    Ornaments.list(this).forEach { Ornaments.remove(this, it.uri) }
-                    redraw()
-                } else Layers.remove(this, id)
+            .setMessage(question)
+            .setPositiveButton("Buang") { _, _ ->
+                // Asetnya tetap ada di pustaka.
+                when (id) {
+                    Layers.IMAGE -> Ornaments.list(this).forEach {
+                        if (it.uri != Ornaments.LEGACY) {
+                            MediaLibrary.add(this, MediaLibrary.Item(MediaLibrary.IMAGE, Uri.parse(it.uri)))
+                        }
+                        Ornaments.remove(this, it.uri)
+                    }
+                    Layers.TEXT -> HeaderText.save(this, "")
+                    else -> {
+                        Layers.audio(this).filter { it.id == id }.forEach {
+                            MediaLibrary.add(this, MediaLibrary.Item(MediaLibrary.AUDIO, it.uri))
+                        }
+                        Layers.remove(this, id)
+                    }
+                }
                 updateLanes()
                 timeline.invalidate()
+                redraw()
             }
             .setNegativeButton("Batal", null)
             .show()
     }
 
     private val thumbs = HashMap<Uri, Bitmap?>()
+    private val fileNames = HashMap<Uri, String>()
+
+    private fun nameOf(uri: Uri) = fileNames.getOrPut(uri) { MediaLibrary.name(this, uri) }
+
+    /** Aset yang diseret lalu dijatuhkan di garis waktu. */
+    private fun drop(item: MediaLibrary.Item, slot: Int) {
+        when (item.kind) {
+            MediaLibrary.VIDEO -> addVideos(listOf(item.uri), slot - 1)
+            MediaLibrary.IMAGE -> {
+                val added = Ornaments.list(this).any { it.uri == item.uri.toString() }
+                if (!added && Ornaments.list(this).size >= Ornaments.MAX) toast("Maksimal ${Ornaments.MAX} gambar di video.")
+                else if (!added && !Ornaments.add(this, item.uri)) toast("File itu bukan gambar yang bisa dibaca.")
+                redraw()
+            }
+            else -> AlertDialog.Builder(this)
+                .setTitle(nameOf(item.uri))
+                .setItems(arrayOf("Musik (diulang)", "Sound (sekali)")) { _, which ->
+                    if (Layers.audio(this).size >= Layers.MAX_AUDIO) toast("Maksimal ${Layers.MAX_AUDIO} lapisan suara.")
+                    else Layers.add(this, which == 0, item.uri)
+                    redraw()
+                }
+                .setNegativeButton("Batal", null)
+                .show()
+                .let { }
+        }
+    }
 
     /** Gambar kecil dibaca di thread lain supaya layar tidak macet. */
     private fun showThumb(view: ImageView, item: MediaLibrary.Item) {
@@ -628,7 +681,7 @@ class EditorActivity : Activity() {
         add(button("+ Impor video, gambar, atau suara") { importAssets() })
         val items = MediaLibrary.list(this)
         if (items.isEmpty()) return add(label("Pustaka masih kosong. Impor dulu, lalu ketuk untuk memasukkan ke trek."))
-        add(label("Ketuk aset untuk memasukkannya ke trek."))
+        add(label("Ketuk aset, atau tahan lalu seret ke trek."))
         val used = MediaLibrary.used(this)
         val columns = if (resources.configuration.screenWidthDp >= 600) 3 else 2
         for ((kind, title) in listOf(
@@ -660,6 +713,10 @@ class EditorActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
         })
         setOnClickListener { assetDialog(item) }
+        // Tahan lalu seret ke trek.
+        setOnLongClickListener {
+            !ExportState.running && startDragAndDrop(null, View.DragShadowBuilder(this), item, 0)
+        }
     }
 
     /** Aset baru masuk ke trek setelah dipilih di sini. */
@@ -883,7 +940,7 @@ class EditorActivity : Activity() {
     }
 
     /** Video baru disisipkan berurutan sesudah bagian yang dipilih. */
-    private fun addVideos(uris: List<Uri>) {
+    private fun addVideos(uris: List<Uri>, at: Int? = null) {
         var rest = uris
         if (video == null) {
             val first = uris.firstOrNull { durationOf(it) > 0 } ?: return toast("Video itu tidak bisa dibaca.")
@@ -895,7 +952,7 @@ class EditorActivity : Activity() {
         }
         if (rest.isEmpty()) return showPanel(tool)
         var parts = history.parts
-        var after = selected
+        var after = at ?: selected
         var failed = 0
         for (uri in rest) {
             val duration = durationOf(uri)
