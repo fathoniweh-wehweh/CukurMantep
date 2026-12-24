@@ -43,7 +43,16 @@ class WebcamActivity : Activity() {
         mirror = CheckBox(this).apply { text = "Cermin (balik kiri-kanan)" }
         status = TextView(this).apply { text = "Belum ada video." }
         preview = VideoView(this)
-        val record = button("Rekam dengan kamera", 1) { Intent(MediaStore.ACTION_VIDEO_CAPTURE) }
+        val record = button("Rekam dengan kamera", 1) {
+            // Karena aplikasi mendaftarkan izin kamera, izin itu wajib diberikan dulu.
+            if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                Intent(MediaStore.ACTION_VIDEO_CAPTURE)
+            } else {
+                requestPermissions(arrayOf(android.Manifest.permission.CAMERA), 9)
+                null
+            }
+        }
+        val live = button("Wajah melayang dan rekam layar", 5) { Intent(this, LiveActivity::class.java) }
         val pick = button("Pilih video yang ada", 1) { open("video/*") }
         val apply = button("Terapkan dan simpan", 0) { null }
         apply.setOnClickListener { source?.let { render(it) } ?: run { status.text = "Rekam atau pilih video dulu." } }
@@ -55,6 +64,7 @@ class WebcamActivity : Activity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
+            addView(live)
             addView(Ui.card(this@WebcamActivity, "Efek", filter, motion, mirror))
             addView(Ui.card(this@WebcamActivity, "Video kamera", record, pick, apply))
             addView(Ui.card(this@WebcamActivity, "Avatar (kosongkan gambar untuk wajah contoh)", shut, gape, talk))
