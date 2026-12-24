@@ -1,5 +1,10 @@
 package dev.cukurmantep.plan
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
 /**
  * Bantuan AI untuk subtitle SATU klip yang sudah dipotong: hanya teks yang dikirim dan diganti.
  * Momen, potongan, dan waktu subtitle tidak pernah diubah AI. Bekerja pada teks halaman edit
@@ -18,6 +23,73 @@ object SubtitleFix {
     // "3 [0:01.0-0:02.0]| teks" atau "3| teks". Tanda ** dari chatbot diabaikan.
     private val LINE = Regex("^[\\s*]*(\\d{1,6})\\s*(?:\\[[^\\]|]*\\])?\\s*\\*{0,2}\\s*\\|\\*{0,2}(.*)$")
     private val CONTEXT = Regex("^[\\s*]*[Kk]\\s*\\*{0,2}\\s*\\|\\*{0,2}(.*)$")
+
+    private val TIMED = Regex("^\\s*(\\d{1,6})\\s*\\[([^\\]|-]*)-([^\\]|]*)\\]")
+
+    /**
+     * Versi JSON: waktu tiap baris ikut dikirim sebagai petunjuk urutan dan jeda, tetapi saat
+     * jawaban dipasang hanya "no", "text", dan "context_text" yang dibaca. null bila tidak ada teks.
+     */
+    fun jsonPrompt(editorText: String, glossary: List<String>): String? {
+        val lines = numbered(editorText)
+        if (lines.isEmpty()) return null
+        val times = editorText.lines().mapNotNull { TIMED.find(it) }
+            .associate { it.groupValues[1].toInt() to (it.groupValues[2] to it.groupValues[3]) }
+        val context = contexts(editorText)
+        return buildString {
+            append(PROMPT_HEAD).append(" Klipnya sudah dipilih dan dipotong.\n")
+            append("Tugasmu HANYA memperbaiki kosa kata. Jangan memilih momen atau membuat klip baru.\n\n")
+            append("Aturan:\n")
+            append("- Teks berasal dari AI kecil di HP dan sering salah dengar, terutama bahasa gaul Indonesia, ")
+            append("nama orang, dan istilah. Baca seluruh klip dulu, lalu perbaiki tiap baris sesuai konteksnya.\n")
+            append("- Pertahankan gaya bicara (gaul, singkatan, campur bahasa). Jangan dibakukan.\n")
+            append("- Jangan menambah atau mengarang ucapan. Bila ragu, biarkan teks aslinya.\n")
+            val terms = glossary.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                .take(PlanRequestBuilder.MAX_GLOSSARY_TERMS)
+            if (terms.isNotEmpty()) {
+                append("- Tulis nama dan istilah persis seperti ini: ").append(terms.joinToString(", ")).append('\n')
+            }
+            append("- Jumlah item, \"no\", \"start\", dan \"end\" harus sama persis. Hanya \"text\"")
+            if (context.size == 1) {
+                append(" dan \"context_text\" (judul konteks, maksimal ")
+                append(PlanValidator.MAX_CONTEXT_CHARS).append(" karakter)")
+            }
+            append(" yang boleh diubah.\n")
+            append("\nBalas HANYA satu objek JSON dengan bentuk yang sama, tanpa penjelasan:\n{")
+            if (context.size == 1) append("\"context_text\":").append(JsonText.quote(context[0])).append(',')
+            append("\"subtitles\":[\n")
+            append(
+                lines.joinToString(",\n") { (number, text) ->
+                    val time = times[number]?.let {
+                        "\"start\":${JsonText.quote(it.first)},\"end\":${JsonText.quote(it.second)},"
+                    }.orEmpty()
+                    "{\"no\":$number,$time\"text\":${JsonText.quote(text)}}"
+                },
+            )
+            append("\n]}\n")
+        }
+    }
+
+    /** Jawaban JSON diubah ke bentuk baris "nomor| teks"; null bila bukan JSON subtitle. */
+    private fun fromJson(answer: String): String? {
+        val found = JsonExtractor.extract(answer) as? JsonExtractor.Result.Found ?: return null
+        for (candidate in found.candidates) {
+            val root = runCatching { Json.parseToJsonElement(candidate) }.getOrNull() as? JsonObject ?: continue
+            val items = root["subtitles"] as? JsonArray ?: continue
+            return buildString {
+                text(root["context_text"])?.let { append("K| ").append(it).append('\n') }
+                for (item in items) {
+                    val o = item as? JsonObject ?: continue
+                    val number = text(o["no"])?.toIntOrNull() ?: continue
+                    append(number).append("| ").append(text(o["text"]).orEmpty()).append('\n')
+                }
+            }
+        }
+        return null
+    }
+
+    private fun text(value: Any?): String? =
+        (value as? JsonPrimitive)?.content?.replace('\n', ' ')?.trim()
 
     /** null bila tidak ada baris subtitle berisi teks. */
     fun prompt(editorText: String, glossary: List<String>, translateToIndonesian: Boolean): String? {
@@ -60,9 +132,11 @@ object SubtitleFix {
         if (answer.trimStart().startsWith(PROMPT_HEAD)) {
             return Result.Error("Yang tersalin masih perintahnya. Salin jawaban AI, lalu tekan lagi.")
         }
+        // Jawaban boleh berupa JSON atau baris bernomor; dikenali otomatis.
+        val reply = fromJson(answer) ?: answer
         val wanted = numbered(editorText).toMap()
         val replies = HashMap<Int, String>()
-        for (line in answer.lineSequence()) {
+        for (line in reply.lineSequence()) {
             val m = LINE.find(line) ?: continue
             val number = m.groupValues[1].toInt()
             val text = m.groupValues[2].trim()
@@ -74,7 +148,7 @@ object SubtitleFix {
         if (missing.isNotEmpty()) {
             return Result.Error("Jawaban AI tidak lengkap. Nomor yang hilang: ${missing.take(8).joinToString(", ")}")
         }
-        val title = answer.lineSequence().firstNotNullOfOrNull { CONTEXT.find(it) }
+        val title = reply.lineSequence().firstNotNullOfOrNull { CONTEXT.find(it) }
             ?.groupValues?.get(1)?.trim()
             ?.takeIf { it.isNotEmpty() && it.length <= PlanValidator.MAX_CONTEXT_CHARS }
         val oneContext = contexts(editorText).size == 1

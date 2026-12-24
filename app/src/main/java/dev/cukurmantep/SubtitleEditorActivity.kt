@@ -110,15 +110,16 @@ class SubtitleEditorActivity : Activity() {
     private fun askAi() {
         AlertDialog.Builder(this)
             .setTitle("Bantuan AI untuk klip ini")
-            .setItems(arrayOf("Perbaiki salah dengar", "Perbaiki dan terjemahkan ke Indonesia")) { _, which ->
-                sendPrompt(translate = which == 1)
+            .setItems(arrayOf("Perbaiki salah dengar (teks)", "Perbaiki dan terjemahkan (teks)", "Perbaiki salah dengar (JSON)")) { _, which ->
+                sendPrompt(translate = which == 1, json = which == 2)
             }
             .setNegativeButton("Batal", null)
             .show()
     }
 
-    private fun sendPrompt(translate: Boolean) {
-        val prompt = SubtitleFix.prompt(editor.text.toString(), glossary, translate)
+    private fun sendPrompt(translate: Boolean, json: Boolean) {
+        val text = editor.text.toString()
+        val prompt = (if (json) SubtitleFix.jsonPrompt(text, glossary) else SubtitleFix.prompt(text, glossary, translate))
             ?: return toast("Belum ada teks subtitle di klip ini.")
         // Disalin juga, untuk AI yang dibuka lewat browser.
         clipboard().setPrimaryClip(ClipData.newPlainText("Permintaan", prompt))

@@ -54,6 +54,29 @@ class SubtitleFixTest {
     }
 
     @Test
+    fun perintahJsonMembawaWaktuKlipIni() {
+        val prompt = SubtitleFix.jsonPrompt(editor, emptyList())!!
+        assertTrue("{\"no\":1,\"start\":\"10:00.0\",\"end\":\"10:02.0\",\"text\":\"halo budy\"}" in prompt)
+        assertTrue(rejected(prompt))
+    }
+
+    @Test
+    fun jawabanJsonHanyaMengambilTeks() {
+        // Waktu yang diubah AI diabaikan.
+        val result = ok(
+            "```json\n{\"context_text\":\"Budi menyapa\",\"subtitles\":[" +
+                "{\"no\":1,\"start\":\"0:00\",\"text\":\"halo Budi\"},{\"no\":2,\"text\":\"apa kabar\"}]}\n```",
+        )
+        val applied = (SubtitleText.apply(plan, result.text, 700_000) as SubtitleText.Result.Ok).plan
+        assertEquals("Budi menyapa", applied.clips[0].contextText)
+        assertEquals(
+            listOf(Subtitle(600_000, 602_000, "halo Budi"), Subtitle(602_000, 604_000, "apa kabar")),
+            applied.clips[0].subtitles,
+        )
+        assertTrue(rejected("{\"subtitles\":[{\"no\":1,\"text\":\"halo\"}]}"))
+    }
+
+    @Test
     fun tanpaTeksTidakAdaPerintah() {
         assertNull(SubtitleFix.prompt("K| judul", emptyList(), false))
     }
