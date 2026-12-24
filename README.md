@@ -36,7 +36,7 @@ Model suara Whisper (sekitar 60 MB) diunduh terpisah saat pertama dipakai.
 | 4 | **Transkrip** | Satu klip jadi setiap kali (maks 3 menit), periksa teks | **berat** |
 | 5 | **Render** | Render final: teks wajib, teks konteks, dan subtitle, hasil ke `siap-upload` | **berat** |
 
-Area yang sudah dirender ditandai kuning di garis waktu. Klip baru boleh memakai ulang paling banyak separuhnya.
+Area yang sudah dirender ditandai kuning di garis waktu. Klip baru boleh memakai ulang paling banyak separuhnya. Tanda ini berlaku per proyek dan ikut hilang saat proyeknya dihapus.
 
 Kelima langkah ada di kepala aplikasi dan bisa diketuk langsung. Transkripsi dan render tidak bisa berjalan bersamaan. Klip diproses satu per satu: daftar siap transkrip, periksa teks, kirim ke siap render.
 

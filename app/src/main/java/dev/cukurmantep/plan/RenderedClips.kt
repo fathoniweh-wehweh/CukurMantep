@@ -16,7 +16,17 @@ data class RenderedClip(
     val done: String = "",
     /** Teks sudah diperiksa dan klip dikirim ke daftar siap render. */
     val approved: Boolean = false,
-)
+    /** Proyek pembuat klip; kosong = catatan dari versi lama. */
+    val project: String = "",
+) {
+    /**
+     * Catatan lama belum menyimpan proyek, jadi dikenali dari folder filenya.
+     * [fileFolder] mengembalikan null bila file sudah tidak ada.
+     */
+    fun belongsTo(id: String, folder: String, fileFolder: (String) -> String?): Boolean =
+        if (project.isNotEmpty()) project == id
+        else fileFolder(file) == "$folder/${ProjectFolder.READY}/"
+}
 
 /** Area video yang sudah dipakai jadi klip. Kotlin murni. */
 object UsedAreas {

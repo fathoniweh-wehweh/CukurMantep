@@ -150,6 +150,7 @@ class ExportService : Service() {
         replaced = intent.getStringArrayExtra(EXTRA_REPLACED).orEmpty().toSet()
         val record = RenderedClip(
             ClipStore.videoKey(this, source), start, end, intent.getStringExtra(EXTRA_CUT_TITLE).orEmpty(),
+            project = ProjectLibrary.activeId(this),
         )
         jobs = listOf(Job(source, start, start..end, cut = record))
         return null

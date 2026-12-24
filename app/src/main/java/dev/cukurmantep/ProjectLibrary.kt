@@ -13,8 +13,7 @@ import java.io.File
  * (prefs "cukurmantep", file rencana, folder ornamen). Saat ganti proyek, isi meja disimpan
  * ke filesDir/proyek/<id> lalu isi proyek tujuan dipasang.
  *
- * Catatan klip (klip_jadi.json) sengaja tetap bersama, supaya area video yang sudah dipakai
- * tetap ditandai.
+ * Catatan klip (klip_jadi.json) ada dalam satu file, dengan id proyek di setiap catatan.
  */
 object ProjectLibrary {
     private const val DIR = "proyek"
@@ -35,6 +34,8 @@ object ProjectLibrary {
     private fun state(context: Context) = context.getSharedPreferences(STATE, Context.MODE_PRIVATE)
     private fun root(context: Context) = File(context.filesDir, DIR)
     private fun dir(context: Context, id: String) = File(root(context), id)
+
+    fun activeId(context: Context): String = state(context).getString(KEY_ACTIVE, null).orEmpty()
 
     /** Panggil sebelum membaca daftar. */
     fun prepare(context: Context) {
@@ -98,6 +99,9 @@ object ProjectLibrary {
 
     /** [withFiles]: hapus juga file buatan aplikasi di Download/CukurMantep/<nama>. */
     fun delete(context: Context, item: Item, withFiles: Boolean) {
+        // Sebelum file dihapus: catatan lama dikenali dari folder filenya.
+        val folder = if (folderShared(context, item)) null else ProjectFolder.path(item.name)
+        ClipStore.removeProject(context, item.id, folder)
         if (withFiles) deleteFiles(context, item.name)
         if (item.active) {
             clearDesk(context)

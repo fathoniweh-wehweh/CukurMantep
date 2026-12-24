@@ -2,6 +2,7 @@ package dev.cukurmantep
 
 import android.content.Context
 import android.net.Uri
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import dev.cukurmantep.plan.Cut
 import dev.cukurmantep.plan.PlannerInputStore
@@ -11,8 +12,8 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
- * Catatan klip yang sudah dirender. Tidak ikut terhapus oleh "Proyek baru",
- * supaya area video yang sudah dipakai tetap ditandai.
+ * Catatan klip yang sudah dirender. Disimpan dalam satu file, tetapi setiap proyek
+ * hanya melihat klipnya sendiri, dan catatannya ikut terhapus bersama proyeknya.
  */
 object ClipStore {
     private const val FILE = "klip_jadi.json"
@@ -33,11 +34,30 @@ object ClipStore {
         }
     }.getOrNull() ?: uri.toString()
 
-    /** Semua klip video yang sedang dipilih, termasuk yang filenya sudah dihapus. */
+    private fun fileFolder(context: Context, file: String): String? = runCatching {
+        val columns = arrayOf(MediaStore.MediaColumns.RELATIVE_PATH)
+        context.contentResolver.query(Uri.parse(file), columns, null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+    }.getOrNull()
+
+    /** Buang catatan klip proyek yang dihapus. [folder] null bila folder dipakai proyek lain. */
+    fun removeProject(context: Context, id: String, folder: String?) {
+        store(context, all(context).filterNot { clip ->
+            if (folder == null) clip.project == id
+            else clip.belongsTo(id, folder) { fileFolder(context, it) }
+        })
+    }
+
+    /** Semua klip proyek aktif untuk video yang sedang dipilih, termasuk yang filenya sudah dihapus. */
     fun forVideo(context: Context): List<RenderedClip> {
         val video = ProjectFiles.prefs(context).getString(ProjectFiles.KEY_VIDEO, null) ?: return emptyList()
         val key = videoKey(context, Uri.parse(video))
-        return all(context).filter { it.video == key }.sortedBy { it.startMs }
+        val id = ProjectLibrary.activeId(context)
+        val folder = ProjectFiles.folder(context)
+        return all(context)
+            .filter { clip -> clip.video == key && clip.belongsTo(id, folder) { fileFolder(context, it) } }
+            .sortedBy { it.startMs }
     }
 
     /** Hanya klip yang filenya masih ada, jadi bisa ditranskrip dan dirender final. */
