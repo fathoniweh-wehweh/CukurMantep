@@ -3,6 +3,10 @@ package dev.cukurmantep
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -20,8 +24,16 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import dev.cukurmantep.plan.AiSubtitle
 import dev.cukurmantep.plan.Cut
 import dev.cukurmantep.plan.CutList
+import dev.cukurmantep.plan.PlannerInputStore
+import dev.cukurmantep.plan.SavedSession
+import dev.cukurmantep.transcribe.Segment
+import dev.cukurmantep.transcribe.Transcript
+import dev.cukurmantep.transcribe.TranscriptNormalizer
+import dev.cukurmantep.transcribe.WhisperPrompts
+import java.io.File
 import dev.cukurmantep.plan.RenderedClip
 import dev.cukurmantep.plan.TranscriptMerge
 
@@ -41,6 +53,10 @@ class TranscribeActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var reviewButton: Button
     private lateinit var aiButton: Button
+    private lateinit var linkSendButton: Button
+    private lateinit var linkPasteButton: Button
+    private lateinit var linkInfo: TextView
+    private var link = ""
 
     private lateinit var videoUri: Uri
     private var videoMs = 0L
@@ -87,6 +103,12 @@ class TranscribeActivity : Activity() {
         reviewButton = button("Periksa teks clip ini") { review() }
         aiButton = button("Bantuan AI untuk clip ini (bila banyak yang salah)") { review(askAi = true) }
 
+        link = prefs.getString(ProjectFiles.KEY_LINK, "").orEmpty().trim()
+        linkSendButton = button("1. Kirim link ke AI") { sendLink() }
+        linkPasteButton = button("2. Tempel subtitle dari AI") { pasteSubtitles() }
+        linkInfo = TextView(this).apply { textSize = 13f }
+        val linkBlock = linkBlock()
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val pad = Ui.dp(this@TranscribeActivity, 12)
@@ -94,7 +116,7 @@ class TranscribeActivity : Activity() {
             addView(Ui.card(this@TranscribeActivity, "Glosarium", glossaryInput))
             addView(Ui.card(
                 this@TranscribeActivity, "Siap transkrip",
-                clipList, emptyInfo, transcribeButton, reviewButton, aiButton, sendButton,
+                clipList, emptyInfo, linkBlock, transcribeButton, reviewButton, aiButton, sendButton,
                 progress, elapsed, cancelButton, status,
             ))
         }
@@ -165,10 +187,105 @@ class TranscribeActivity : Activity() {
         transcribeButton.isEnabled = clip != null && idle && !tooLong
         reviewButton.isEnabled = done && idle
         aiButton.isEnabled = done && idle
+        val hasLink = link.startsWith("https://")
+        linkSendButton.isEnabled = clip != null && idle && hasLink
+        linkPasteButton.isEnabled = clip != null && idle && hasLink
+        linkInfo.text = if (hasLink) {
+            "AI membuat subtitle clip terpilih langsung dari link, tanpa transkrip di HP. " +
+                "Tidak semua AI dan video bisa. Cocokkan hasilnya di 5 Render."
+        } else {
+            "Belum ada link video. Isi di 1 Proyek untuk memakai cara ini."
+        }
         sendButton.isEnabled = clip != null && idle
         Ui.style(transcribeButton, main = !done)
         Ui.style(sendButton, main = done)
     }
+
+    /** Blok biru muda: cara yang disarankan bila punya link. Tulisannya tetap gelap. */
+    private fun linkBlock() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        val pad = Ui.dp(this@TranscribeActivity, 10)
+        setPadding(pad, pad, pad, pad)
+        background = GradientDrawable().apply {
+            setColor(Color.parseColor("#E3F2FD"))
+            cornerRadius = Ui.dp(this@TranscribeActivity, 10).toFloat()
+        }
+        addView(TextView(this@TranscribeActivity).apply {
+            text = "Disarankan bila punya link video"
+            textSize = 16f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        })
+        addView(linkInfo)
+        addView(linkSendButton)
+        addView(linkPasteButton)
+    }
+
+    private fun glossaryTerms() = WhisperPrompts.parseGlossary(glossaryInput.text.toString())
+
+    private fun sendLink() {
+        val clip = picked() ?: return
+        saveInputs()
+        val prompt = AiSubtitle.prompt(link, clip.startMs, clip.endMs, glossaryTerms())
+        clipboard().setPrimaryClip(ClipData.newPlainText("Permintaan", prompt))
+        toast("Perintah tersalin. Salin jawaban AI, kembali ke sini, tekan tombol 2.")
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, prompt)
+        }
+        startActivity(Intent.createChooser(send, "Kirim ke AI"))
+    }
+
+    private fun pasteSubtitles() {
+        val clip = picked() ?: return
+        val item = clipboard().primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+        val answer = item?.coerceToText(this)?.toString().orEmpty()
+        val cut = Cut(clip.startMs, clip.endMs)
+        when (val r = AiSubtitle.parse(answer, clip.startMs, clip.endMs)) {
+            is AiSubtitle.Result.Error -> AlertDialog.Builder(this)
+                .setTitle("Jawaban belum bisa dipakai")
+                .setMessage(r.message)
+                .setPositiveButton("Tutup", null)
+                .show()
+            is AiSubtitle.Result.Ok -> {
+                val warnings = ArrayList<String>()
+                if (r.coverage < MIN_COVERAGE) warnings.add("Subtitle hanya menutup sebagian kecil clip.")
+                if (RenderPlan.transcribed(RenderPlan.session(this, videoUri.toString()), cut)) {
+                    warnings.add("Teks clip ini yang sudah ada akan diganti.")
+                }
+                if (warnings.isEmpty()) return saveSubtitles(cut, r.segments)
+                AlertDialog.Builder(this)
+                    .setMessage(warnings.joinToString("\n") + " Lanjutkan?")
+                    .setPositiveButton("Lanjutkan") { _, _ -> saveSubtitles(cut, r.segments) }
+                    .setNegativeButton("Batal", null)
+                    .show()
+            }
+        }
+    }
+
+    /** Disimpan sama seperti hasil transkripsi di HP, lalu dibuka untuk diperiksa. */
+    private fun saveSubtitles(cut: Cut, segments: List<Segment>) {
+        if (TranscribeState.running || ExportState.running) return toast("Tunggu proses yang berjalan selesai dulu.")
+        saveInputs()
+        val old = RenderPlan.session(this, videoUri.toString())
+        val oldText = old?.transcript?.segments.orEmpty()
+        val range = listOf(cut.startMs..cut.endMs)
+        val merged = TranscriptNormalizer.normalize(
+            Transcript(LANGUAGE, "ai-link", TranscriptMerge.segments(oldText, segments, range)), videoMs,
+        )
+        val done = TranscriptMerge.ranges(if (oldText.isEmpty()) emptyList() else old?.ranges.orEmpty(), range, videoMs)
+        val saved = PlannerInputStore.saveInput(
+            File(filesDir, PlannerInputStore.INPUT_FILE),
+            SavedSession(videoMs, glossaryTerms(), merged, videoUri.toString(), done),
+        )
+        if (!saved) return toast("Gagal menyimpan. Cek ruang penyimpanan.")
+        // Rencana milik video lain dibuang; klip ini disusun ulang dari teks barunya.
+        if (old == null) File(filesDir, PlannerInputStore.PLAN_FILE).delete()
+        else RenderPlan.forget(this, cut.startMs..cut.endMs)
+        showClips()
+        review()
+    }
+
+    private fun clipboard() = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
 
     private fun review(askAi: Boolean = false) {
         val clip = picked() ?: return
@@ -261,5 +378,6 @@ class TranscribeActivity : Activity() {
         const val KEY_LANGUAGE = "video_language"
         const val REQUEST_NOTIF = 1003
         const val LANGUAGE = "id"
+        const val MIN_COVERAGE = 0.3
     }
 }
