@@ -41,6 +41,7 @@ object FrameSettings {
 /** Video dalam bingkai hasil, dengan gambar dan teks tempelan. Dipakai layar tata letak dan potong. */
 class VideoPreview(context: Context) : FrameLayout(context) {
     val texture = TextureView(context)
+    val extras = LayerPreview(context)
     private val layer = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_XY }
     private val stage = FrameLayout(context)
     private var placed = Ornaments.load(context)
@@ -113,10 +114,11 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         }
 
     init {
-        layer.setOnTouchListener { _, event -> touch(event) }
+        layer.setOnTouchListener { _, event -> extras.drag(event) || touch(event) }
         setBackgroundColor(Color.DKGRAY)
         stage.setBackgroundColor(Color.BLACK)
         stage.addView(texture, LayoutParams(-1, -1, Gravity.CENTER))
+        stage.addView(extras, LayoutParams(-1, -1))
         stage.addView(layer, LayoutParams(-1, -1))
         addView(stage, LayoutParams(-1, -1, Gravity.CENTER))
         addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->

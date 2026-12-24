@@ -13,7 +13,6 @@ object Layers {
     const val IMAGE = 0
     const val TEXT = 1
     const val VIDEO = 2
-    const val MAX_AUDIO = 4
 
     /** Satu lapisan musik (diulang) atau sound (sekali putar). */
     data class Audio(val id: Int, val music: Boolean, val uri: Uri)
@@ -37,6 +36,19 @@ object Layers {
 
     fun name(c: Context, a: Audio) =
         (if (a.music) "Musik " else "Sound ") + (audio(c).filter { it.music == a.music }.indexOf(a) + 1)
+
+    fun order(c: Context): List<Int> =
+        prefs(c).getString("lyr_order", "")!!.split(",").mapNotNull { it.toIntOrNull() }
+
+    /** Pindahkan trek [from] ke tempat [to]; suara dan non-suara tidak bisa saling menyeberang. */
+    fun move(c: Context, shown: List<Int>, from: Int, to: Int) {
+        if (from == to || audio(c).any { it.id == from } != audio(c).any { it.id == to }) return
+        val at = shown.indexOf(to)
+        val next = shown.toMutableList().apply { remove(from); add(at, from) }
+        // Trek yang sedang tidak tampil tetap diingat.
+        val hidden = order(c).filter { it !in next }
+        prefs(c).edit().putString("lyr_order", (next + hidden).joinToString(",")).apply()
+    }
 
     /** Disimpan di meja proyek, jadi ikut berganti saat ganti proyek. */
     private fun prefs(c: Context) = ProjectFiles.prefs(c)

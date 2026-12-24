@@ -1,5 +1,6 @@
 package dev.cukurmantep
 
+import android.view.Choreographer
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
@@ -66,6 +67,21 @@ class EditorActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
 
     private var tickCount = 0
+    private val fpsView by lazy { TextView(this).apply { textSize = 12f; text = "FPS --" } }
+    private var frames = 0
+    private var since = 0L
+    private val fpsMeter = object : Choreographer.FrameCallback {
+        override fun doFrame(now: Long) {
+            if (since == 0L) since = now
+            else frames++
+            if (now - since >= 1_000_000_000L) {
+                fpsView.text = "FPS ${frames * 1_000_000_000L / (now - since)}"
+                frames = 0
+                since = now
+            }
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
     private val tracks by lazy { TrackPreview(this) }
     private var menuHidden = false
 
@@ -90,6 +106,7 @@ class EditorActivity : Activity() {
                 Layers.on(this@EditorActivity, Layers.IMAGE),
                 Layers.on(this@EditorActivity, Layers.TEXT),
             )
+            screen.extras.sync(player.isPlaying && speeds[speed] == 1f, position())
             tracks.sync(player.isPlaying && speeds[speed] == 1f, position())
             ui.postDelayed(this, 200)
         }
@@ -176,6 +193,7 @@ class EditorActivity : Activity() {
             text = "Editor Video"
             textSize = 18f
         }, LinearLayout.LayoutParams(0, -2, 2f))
+        actions.addView(fpsView, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = Ui.dp(this@EditorActivity, 8) })
         fill(
             actions,
             button("Keluar") { finish() } to R.drawable.ed_close,
@@ -226,6 +244,11 @@ class EditorActivity : Activity() {
             }
         }
         timeline.onDropAsset = { item, slot -> drop(item, slot) }
+        timeline.onDropLayer = { item ->
+            keep(item.uri)
+            VideoLayers.add(this, item.uri)
+            redraw()
+        }
         timeline.onVolume = { id -> volumeDialog(id) }
 
         tools = LinearLayout(this)
@@ -595,7 +618,7 @@ class EditorActivity : Activity() {
         val question = when (id) {
             Layers.IMAGE -> "Buang semua gambar dari trek?"
             Layers.TEXT -> "Hapus teks?"
-            else -> "Buang trek suara ini?"
+            else -> "Buang trek ini?"
         }
         AlertDialog.Builder(this)
             .setMessage(question)
@@ -610,6 +633,10 @@ class EditorActivity : Activity() {
                     }
                     Layers.TEXT -> HeaderText.save(this, "")
                     else -> {
+                        VideoLayers.list(this).filter { it.id == id }.forEach {
+                            MediaLibrary.add(this, MediaLibrary.Item(MediaLibrary.VIDEO, it.uri))
+                        }
+                        VideoLayers.remove(this, id)
                         Layers.audio(this).filter { it.id == id }.forEach {
                             MediaLibrary.add(this, MediaLibrary.Item(MediaLibrary.AUDIO, it.uri))
                         }
@@ -642,8 +669,7 @@ class EditorActivity : Activity() {
             else -> AlertDialog.Builder(this)
                 .setTitle(nameOf(item.uri))
                 .setItems(arrayOf("Musik (diulang)", "Sound (sekali)")) { _, which ->
-                    if (Layers.audio(this).size >= Layers.MAX_AUDIO) toast("Maksimal ${Layers.MAX_AUDIO} lapisan suara.")
-                    else Layers.add(this, which == 0, item.uri)
+                    Layers.add(this, which == 0, item.uri)
                     redraw()
                 }
                 .setNegativeButton("Batal", null)
@@ -746,7 +772,13 @@ class EditorActivity : Activity() {
         }
         val used = item in MediaLibrary.used(this)
         when (item.kind) {
-            MediaLibrary.VIDEO -> choice("Tambahkan ke trek video") {
+            MediaLibrary.VIDEO -> choice("Jadikan trek video baru (layer)") { timeline.onDropLayer(item) }
+                if (VideoLayers.list(this).any { it.uri == item.uri }) choice("Lepas layer video ini") {
+                    MediaLibrary.add(this, item)
+                    VideoLayers.list(this).filter { it.uri == item.uri }.forEach { VideoLayers.remove(this, it.id) }
+                    redraw()
+                }
+                choice("Tambahkan ke trek video") {
                 addVideos(listOf(item.uri))
                 toast("Video masuk sesudah bagian yang dipilih.")
             }
@@ -774,8 +806,7 @@ class EditorActivity : Activity() {
             }
             else -> {
                 fun sound(music: Boolean) {
-                    if (Layers.audio(this).size >= Layers.MAX_AUDIO) toast("Maksimal ${Layers.MAX_AUDIO} lapisan suara.")
-                    else Layers.add(this, music, item.uri)
+                    Layers.add(this, music, item.uri)
                     redraw()
                 }
                 choice("Tambahkan sebagai musik (diulang)") { sound(true) }
@@ -852,7 +883,7 @@ class EditorActivity : Activity() {
     }
 
     private fun volumeDialog(id: Int) {
-        val name = Layers.audio(this).firstOrNull { it.id == id }?.let { Layers.name(this, it) } ?: "Video 1"
+        val name = Layers.audio(this).firstOrNull { it.id == id }?.let { Layers.name(this, it) } ?: if (id == Layers.VIDEO) "Video 1" else VideoLayers.name(this, id)
         val control = slider("Volume (%)", 0, 100, Layers.volume(this, id)) {
             Layers.setVolume(this, id, it)
             timeline.invalidate()
@@ -861,7 +892,17 @@ class EditorActivity : Activity() {
         control.setPadding(pad, pad, pad, pad)
         AlertDialog.Builder(this)
             .setTitle(name)
-            .setView(control)
+            .setView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(control)
+                VideoLayers.list(context).firstOrNull { it.id == id }?.let { found ->
+                    addView(slider("Ukuran (% lebar)", 10, 100, found.size) { size ->
+                        VideoLayers.list(context).firstOrNull { it.id == id }?.let {
+                            VideoLayers.update(context, it.copy(size = size))
+                        }
+                    })
+                }
+            })
             .setPositiveButton("Selesai", null)
             .show()
     }
@@ -1031,6 +1072,9 @@ class EditorActivity : Activity() {
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
     override fun onResume() {
+        since = 0L
+        frames = 0
+        Choreographer.getInstance().postFrameCallback(fpsMeter)
         super.onResume()
         // Layar lama bisa mengganti video atau teks.
         val current = ProjectFiles.prefs(this).getString(ProjectFiles.KEY_VIDEO, null)
@@ -1042,11 +1086,13 @@ class EditorActivity : Activity() {
     }
 
     override fun onPause() {
+        Choreographer.getInstance().removeFrameCallback(fpsMeter)
         ui.removeCallbacks(tick)
         player.pause()
         save()
         ProjectFiles.sync(this)
         tracks.release()
+        screen.extras.release()
         super.onPause()
     }
 

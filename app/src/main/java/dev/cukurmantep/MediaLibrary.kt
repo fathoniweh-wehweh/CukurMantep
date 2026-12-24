@@ -33,6 +33,7 @@ object MediaLibrary {
     fun used(context: Context): Set<Item> = buildSet {
         EditSettings.sources(context).forEach { add(Item(VIDEO, it)) }
         Ornaments.list(context).filter { it.uri != Ornaments.LEGACY }.forEach { add(Item(IMAGE, Uri.parse(it.uri))) }
+        VideoLayers.list(context).forEach { add(Item(VIDEO, it.uri)) }
         Layers.audio(context).forEach { add(Item(AUDIO, it.uri)) }
     }
 

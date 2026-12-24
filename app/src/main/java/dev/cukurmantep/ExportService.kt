@@ -284,14 +284,14 @@ class ExportService : Service() {
                 t.start(editedItem(builder.build(), job), temp.absolutePath)
             } else {
                 val output = outputSize(parts)
-                val items = parts.map {
+                val items = parts.mapIndexed { index, it ->
                     val item = MediaItem.Builder().setUri(sources[it.source]).setClippingConfiguration(
                         MediaItem.ClippingConfiguration.Builder()
                             .setStartPositionMs(it.startMs)
                             .setEndPositionMs(it.endMs)
                             .build(),
                     ).build()
-                    editedItem(item, job, it.look, output, sources[it.source])
+                    editedItem(item, job, it.look, output, sources[it.source], EditParts.offset(parts, index))
                 }
                 val sequences = mutableListOf(EditedMediaItemSequence(items))
                 val length = EditParts.total(parts)
@@ -310,6 +310,18 @@ class ExportService : Service() {
                         .build()
                     sequences += EditedMediaItemSequence(listOf(sound), layer.music)
                 }
+                for (layer in VideoLayers.stack(this)) {
+                    if (Layers.volume(this, layer.id) == 0 || !hasAudio(layer.uri)) continue
+                    val media = MediaItem.Builder().setUri(layer.uri).setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder().setEndPositionMs(length).build(),
+                    ).build()
+                    sequences += EditedMediaItemSequence(
+                        listOf(
+                            EditedMediaItem.Builder(media).setRemoveVideo(true)
+                                .setEffects(Effects(Layers.gain(Layers.volume(this, layer.id)), emptyList())).build(),
+                        ),
+                    )
+                }
                 val composition = Composition.Builder(sequences)
                 // Video tambahan bisa saja tidak bersuara, jadi trek suara dipaksa ada.
                 val mixed = parts.map { it.source }.distinct().size > 1
@@ -322,12 +334,25 @@ class ExportService : Service() {
         }
     }
 
+    private fun hasAudio(uri: Uri): Boolean {
+        val reader = android.media.MediaMetadataRetriever()
+        return try {
+            reader.setDataSource(this, uri)
+            reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) != null
+        } catch (_: Exception) {
+            false
+        } finally {
+            reader.release()
+        }
+    }
+
     private fun editedItem(
         media: MediaItem,
         job: Job,
         look: EditParts.Look = EditParts.Look(),
         output: Pair<Int, Int>? = null,
         from: Uri = source,
+        offset: Long = 0,
     ): EditedMediaItem {
         val edited = EditedMediaItem.Builder(media)
         val effects = ArrayList<Effect>()
@@ -337,6 +362,7 @@ class ExportService : Service() {
             // Tahap potong dan editor: bingkai dulu, baru gambar, supaya letaknya dihitung dari video hasil.
             val editor = job.parts != null
             effects.addAll(if (editor) pictureEffects(look, output, from) else frameEffects())
+            if (editor) VideoLayers.stack(this).forEach { overlays += LayerOverlay(this, it, offset, look.speed) }
             if (!editor || Layers.on(this, Layers.IMAGE)) Ornaments.load(this).forEach { overlays += OrnamentOverlay(it) }
             if (editor && Layers.on(this, Layers.TEXT)) {
                 val header = HeaderLayout.lines(HeaderText.load(this), "")
