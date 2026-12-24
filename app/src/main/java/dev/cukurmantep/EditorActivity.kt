@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.ColorMatrix
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -20,6 +21,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
+import android.widget.SeekBar
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -82,6 +85,11 @@ class EditorActivity : Activity() {
             icon(playButton, if (playing) R.drawable.ed_pause else R.drawable.ed_play)
             showExport()
             applyPart()
+            screen.visible(
+                Layers.on(this@EditorActivity, Layers.VIDEO),
+                Layers.on(this@EditorActivity, Layers.IMAGE),
+                Layers.on(this@EditorActivity, Layers.TEXT),
+            )
             tracks.sync(player.isPlaying && speeds[speed] == 1f, position())
             ui.postDelayed(this, 200)
         }
@@ -186,36 +194,35 @@ class EditorActivity : Activity() {
         for ((b, res) in listOf(
             undoButton to R.drawable.ed_undo,
             redoButton to R.drawable.ed_redo,
-            button("Track") { addLayer() } to R.drawable.ed_add,
-        )) {
+                    )) {
             icon(b, res)
             side.addView(b, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(2, 2, 2, 2) })
         }
         fill(
             bottom,
-            button("+ Video") { pickVideos(REQUEST_ADD) } to R.drawable.ed_add,
+            button("Aset") { showPanel(ASSETS) } to R.drawable.ed_add,
             button("Belah") {
-                val next = EditParts.split(history.parts, position())
-                if (next == null) toast("Terlalu dekat dengan ujung bagian.") else change(next)
+                edit(EditParts.split(history.parts, position()), "Terlalu dekat dengan ujung bagian.")
             } to R.drawable.ed_split,
             button("Hapus") {
-                val next = EditParts.delete(history.parts, selected)
-                if (next == null) toast("Minimal harus ada satu bagian.") else change(next)
+                edit(EditParts.delete(history.parts, selected), "Minimal harus ada satu bagian.")
             } to R.drawable.ed_delete,
             button("Gabung") {
-                val next = EditParts.merge(history.parts, selected)
-                if (next == null) toast("Bagian itu tidak bisa digabung.") else change(next)
+                edit(EditParts.merge(history.parts, selected), "Bagian itu tidak bisa digabung.")
             } to R.drawable.ed_link,
-            button("Gambar") { pick("image/*", REQUEST_IMAGE) } to R.drawable.ed_image,
-            button("Musik") { addLayer() } to R.drawable.ed_audio,
+            button("Duplikat") {
+                edit(EditParts.duplicate(history.parts, selected), "Pilih bagian dulu.")
+            } to R.drawable.ed_layers,
         )
         timeline.onRemove = { id -> removeLayer(id) }
+        timeline.onVolume = { id -> volumeDialog(id) }
 
         tools = LinearLayout(this)
+        // Urutan di sini sama dengan nomor panel.
         listOf(
-            "Potong" to R.drawable.ed_scissors, "Atur" to R.drawable.ed_speed,
-            "Warna" to R.drawable.ed_frame, "Teks" to R.drawable.ed_text,
-            "Aset" to R.drawable.ed_layers, "Kanvas" to R.drawable.ed_export,
+            "Aset" to R.drawable.ed_layers, "Potong" to R.drawable.ed_scissors,
+            "Atur" to R.drawable.ed_speed, "Warna" to R.drawable.ed_color,
+            "Teks" to R.drawable.ed_text, "Kanvas" to R.drawable.ed_frame,
         ).forEachIndexed { i, (name, res) ->
             val b = button(name) { showPanel(i) }
             icon(b, res)
@@ -231,7 +238,7 @@ class EditorActivity : Activity() {
 
         arrange(resources.configuration)
         load()
-        showPanel(0)
+        showPanel(ASSETS)
     }
 
     /** Mendatar: aksi; menu+panel | video; lapisan. Tegak: aksi, video, lapisan, panel, menu. */
@@ -433,7 +440,7 @@ class EditorActivity : Activity() {
         selected = index
         timeline.selected = index
         timeline.invalidate()
-        if (moved && (tool == 1 || tool == 2)) showPanel(tool)
+        if (moved && (tool == ADJUST || tool == COLOR)) showPanel(tool)
     }
 
     private fun save() {
@@ -454,22 +461,17 @@ class EditorActivity : Activity() {
             return
         }
         when (index) {
-            0 -> cutPanel()
-            1 -> clipPanel()
-            2 -> colorPanel()
-            3 -> textPanel()
-            4 -> assetPanel()
+            ASSETS -> assetPanel()
+            CUT -> cutPanel()
+            ADJUST -> clipPanel()
+            COLOR -> colorPanel()
+            TEXT -> textPanel()
             else -> canvasPanel()
         }
     }
 
     private fun cutPanel() {
-        if (video == null) {
-            add(button("Pilih video") { pickVideos(REQUEST_ADD) })
-        } else {
-            add(button("Tambah video") { pickVideos(REQUEST_ADD) })
-            add(button("Mulai ulang dengan video lain") { pick("video/*", REQUEST_VIDEO) })
-        }
+        if (video != null) add(button("Mulai ulang dengan video lain") { pick("video/*", REQUEST_VIDEO) })
         add(button("Belah di sini") {
             val next = EditParts.split(history.parts, position())
             if (next == null) toast("Terlalu dekat dengan ujung bagian.") else change(next)
@@ -532,8 +534,7 @@ class EditorActivity : Activity() {
             it.copy(speed = EditParts.SPEEDS[(i + step).coerceIn(0, EditParts.SPEEDS.lastIndex)])
         }
         stepper("Kecepatan", "${look.speed / 100f}x", { speedStep(-1) }, { speedStep(1) })
-        fun volumeStep(by: Int) = adjust { it.copy(volume = (it.volume + by).coerceIn(0, 100)) }
-        stepper("Volume", "${look.volume}%", { volumeStep(-20) }, { volumeStep(20) })
+        add(slider("Volume bagian (%)", 0, 100, look.volume) { v -> adjust { it.copy(volume = v) } })
         add(button("Putar 90\u00b0 (${look.rotation}\u00b0)") { adjust { it.copy(rotation = (it.rotation + 90) % 360) } })
         add(button(if (look.flip) "\u2713 Balik kiri-kanan" else "Balik kiri-kanan") { adjust { it.copy(flip = !it.flip) } })
     }
@@ -541,12 +542,9 @@ class EditorActivity : Activity() {
     private fun colorPanel() {
         val look = history.parts.getOrNull(selected)?.look ?: return add(label("Pilih video dulu."))
         add(label("Bagian ${selected + 1}. Pratinjau warna hanya perkiraan."))
-        fun bright(by: Int) = adjust { it.copy(brightness = (it.brightness + by).coerceIn(-50, 50)) }
-        stepper("Terang", "${look.brightness}", { bright(-5) }, { bright(5) })
-        fun contrast(by: Int) = adjust { it.copy(contrast = (it.contrast + by).coerceIn(-50, 50)) }
-        stepper("Kontras", "${look.contrast}", { contrast(-5) }, { contrast(5) })
-        fun saturate(by: Int) = adjust { it.copy(saturation = (it.saturation + by).coerceIn(-100, 100)) }
-        stepper("Saturasi", "${look.saturation}", { saturate(-10) }, { saturate(10) })
+        add(slider("Terang", -50, 50, look.brightness) { v -> adjust { it.copy(brightness = v) } })
+        add(slider("Kontras", -50, 50, look.contrast) { v -> adjust { it.copy(contrast = v) } })
+        add(slider("Saturasi", -100, 100, look.saturation) { v -> adjust { it.copy(saturation = v) } })
         add(button("Pakai untuk semua bagian") {
             change(history.parts.map {
                 it.copy(
@@ -584,22 +582,6 @@ class EditorActivity : Activity() {
         toast("Kecepatan pratinjau ${speeds[speed]}x")
     }
 
-    private fun addLayer() {
-        if (ExportState.running) return
-        AlertDialog.Builder(this)
-            .setTitle("Tambah lapisan")
-            .setItems(arrayOf("Musik (diulang)", "Sound (sekali)", "Gambar")) { _, which ->
-                when {
-                    which == 2 ->
-                        if (Ornaments.list(this).size >= Ornaments.MAX) toast("Gambar sudah penuh.")
-                        else pick("image/*", REQUEST_IMAGE)
-                    Layers.audio(this).size >= Layers.MAX_AUDIO -> toast("Maksimal ${Layers.MAX_AUDIO} lapisan suara.")
-                    else -> pick("audio/*", if (which == 0) REQUEST_MUSIC else REQUEST_SOUND)
-                }
-            }
-            .show()
-    }
-
     private fun removeLayer(id: Int) {
         AlertDialog.Builder(this)
             .setMessage(if (id == Layers.IMAGE) "Hapus semua gambar?" else "Hapus lapisan ini?")
@@ -615,24 +597,216 @@ class EditorActivity : Activity() {
             .show()
     }
 
-    private fun assetPanel() {
-        add(button("Tambah gambar") {
-            if (Ornaments.list(this).size >= Ornaments.MAX) toast("Maksimal ${Ornaments.MAX} gambar di video.")
-            else pick("image/*", REQUEST_IMAGE)
-        })
-        Ornaments.list(this).forEachIndexed { i, e ->
-            val size = e.size.coerceIn(0, AssetLayout.SIZES.lastIndex)
-            add(label("Gambar ${i + 1}"))
-            add(button("Ukuran: ${AssetLayout.SIZES[size].first}") {
-                Ornaments.update(this, e.uri, e.corner, (size + 1) % AssetLayout.SIZES.size)
-                redraw()
-            })
-            add(button("Hapus gambar ${i + 1}") {
-                Ornaments.remove(this, e.uri)
-                redraw()
-            })
+    private val thumbs = HashMap<Uri, Bitmap?>()
+
+    /** Gambar kecil dibaca di thread lain supaya layar tidak macet. */
+    private fun showThumb(view: ImageView, item: MediaLibrary.Item) {
+        view.tag = item.uri
+        val icon = when (item.kind) {
+            MediaLibrary.VIDEO -> R.drawable.ed_play
+            MediaLibrary.IMAGE -> R.drawable.ed_image
+            else -> R.drawable.ed_audio
         }
-        add(label("Geser gambar dengan jari di pratinjau."))
+        view.scaleType = ImageView.ScaleType.CENTER
+        view.setImageResource(icon)
+        fun put(bitmap: Bitmap?) {
+            if (bitmap == null || view.tag != item.uri) return
+            view.scaleType = ImageView.ScaleType.CENTER_CROP
+            view.setImageBitmap(bitmap)
+        }
+        if (thumbs.containsKey(item.uri)) return put(thumbs[item.uri])
+        Thread {
+            val bitmap = MediaLibrary.thumbnail(applicationContext, item)
+            ui.post {
+                thumbs[item.uri] = bitmap
+                put(bitmap)
+            }
+        }.start()
+    }
+
+    private fun assetPanel() {
+        add(button("+ Impor video, gambar, atau suara") { importAssets() })
+        val items = MediaLibrary.list(this)
+        if (items.isEmpty()) return add(label("Pustaka masih kosong. Impor dulu, lalu ketuk untuk memasukkan ke trek."))
+        add(label("Ketuk aset untuk memasukkannya ke trek."))
+        val used = MediaLibrary.used(this)
+        val columns = if (resources.configuration.screenWidthDp >= 600) 3 else 2
+        for ((kind, title) in listOf(
+            MediaLibrary.VIDEO to "Video", MediaLibrary.IMAGE to "Gambar", MediaLibrary.AUDIO to "Suara",
+        )) {
+            val group = items.filter { it.kind == kind }
+            if (group.isEmpty()) continue
+            add(label(title))
+            for (chunk in group.chunked(columns)) {
+                val row = LinearLayout(this)
+                for (item in chunk) {
+                    row.addView(tile(item, item in used), LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(3, 0, 3, 0) })
+                }
+                repeat(columns - chunk.size) { row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+                add(row)
+            }
+        }
+    }
+
+    private fun tile(item: MediaLibrary.Item, used: Boolean) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        val picture = ImageView(context)
+        picture.setBackgroundColor(0xFF1C2733.toInt())
+        showThumb(picture, item)
+        addView(picture, LinearLayout.LayoutParams(-1, Ui.dp(context, 84)))
+        addView(label((if (used) "\u2713 " else "") + MediaLibrary.name(context, item.uri)).apply {
+            textSize = 11f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        })
+        setOnClickListener { assetDialog(item) }
+    }
+
+    /** Aset baru masuk ke trek setelah dipilih di sini. */
+    private fun assetDialog(item: MediaLibrary.Item) {
+        if (ExportState.running) return
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = Ui.dp(context, 12)
+            setPadding(pad, pad, pad, pad)
+        }
+        val picture = ImageView(this)
+        showThumb(picture, item)
+        box.addView(picture, LinearLayout.LayoutParams(-1, Ui.dp(this, 140)))
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(MediaLibrary.name(this, item.uri))
+            .setView(ScrollView(this).apply { addView(box) })
+            .setNegativeButton("Batal", null)
+            .create()
+        fun choice(name: String, action: () -> Unit) {
+            box.addView(
+                button(name) {
+                    dialog.dismiss()
+                    action()
+                },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(this@EditorActivity, 6) },
+            )
+        }
+        val used = item in MediaLibrary.used(this)
+        when (item.kind) {
+            MediaLibrary.VIDEO -> choice("Tambahkan ke trek video") {
+                addVideos(listOf(item.uri))
+                toast("Video masuk sesudah bagian yang dipilih.")
+            }
+            MediaLibrary.IMAGE -> {
+                val entry = Ornaments.list(this).firstOrNull { it.uri == item.uri.toString() }
+                if (entry == null) {
+                    choice("Tambahkan ke trek gambar") {
+                        if (Ornaments.list(this).size >= Ornaments.MAX) toast("Maksimal ${Ornaments.MAX} gambar di video.")
+                        else if (!Ornaments.add(this, item.uri)) toast("File itu bukan gambar yang bisa dibaca.")
+                        redraw()
+                    }
+                } else {
+                    val size = entry.size.coerceIn(0, AssetLayout.SIZES.lastIndex)
+                    choice("Ukuran: ${AssetLayout.SIZES[size].first} (ketuk untuk ganti)") {
+                        Ornaments.update(this, entry.uri, entry.corner, (size + 1) % AssetLayout.SIZES.size)
+                        redraw()
+                    }
+                    choice("Lepas dari trek") {
+                        // Tetap ada di pustaka.
+                        MediaLibrary.add(this, item)
+                        Ornaments.remove(this, entry.uri)
+                        redraw()
+                    }
+                }
+            }
+            else -> {
+                fun sound(music: Boolean) {
+                    if (Layers.audio(this).size >= Layers.MAX_AUDIO) toast("Maksimal ${Layers.MAX_AUDIO} lapisan suara.")
+                    else Layers.add(this, music, item.uri)
+                    redraw()
+                }
+                choice("Tambahkan sebagai musik (diulang)") { sound(true) }
+                choice("Tambahkan sebagai sound (sekali)") { sound(false) }
+                if (used) choice("Lepas dari trek") {
+                    MediaLibrary.add(this, item)
+                    Layers.audio(this).filter { it.uri == item.uri }.forEach { Layers.remove(this, it.id) }
+                    redraw()
+                }
+            }
+        }
+        if (!used) choice("Hapus dari pustaka") {
+            MediaLibrary.remove(this, item)
+            showPanel(tool)
+        }
+        dialog.show()
+    }
+
+    private fun importAssets() {
+        if (ExportState.running) return
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/*", "image/*", "audio/*"))
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, REQUEST_ADD)
+    }
+
+    private fun importPicked(uris: List<Uri>) {
+        var failed = 0
+        for (uri in uris) {
+            val type = contentResolver.getType(uri).orEmpty()
+            val kind = when {
+                type.startsWith("video/") -> MediaLibrary.VIDEO
+                type.startsWith("image/") -> MediaLibrary.IMAGE
+                type.startsWith("audio/") -> MediaLibrary.AUDIO
+                else -> null
+            }
+            if (kind == null) {
+                failed++
+                continue
+            }
+            keep(uri)
+            MediaLibrary.add(this, MediaLibrary.Item(kind, uri))
+        }
+        showPanel(ASSETS)
+        if (failed > 0) toast("$failed file tidak didukung.")
+    }
+
+    /** Geser untuk memilih nilai; disimpan saat jari diangkat. */
+    private fun slider(name: String, min: Int, max: Int, value: Int, done: (Int) -> Unit): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val title = label("$name: $value")
+        val bar = SeekBar(this).apply {
+            this.max = max - min
+            progress = value - min
+            minimumHeight = Ui.dp(context, 48)
+            val pad = Ui.dp(context, 16)
+            setPadding(pad, pad, pad, pad)
+        }
+        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
+                title.text = "$name: ${progress + min}"
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar) = done(seekBar.progress + min)
+        })
+        box.addView(title)
+        box.addView(bar, LinearLayout.LayoutParams(-1, -2))
+        return box
+    }
+
+    private fun volumeDialog(id: Int) {
+        val name = Layers.audio(this).firstOrNull { it.id == id }?.let { Layers.name(this, it) } ?: "Video 1"
+        val control = slider("Volume (%)", 0, 100, Layers.volume(this, id)) {
+            Layers.setVolume(this, id, it)
+            timeline.invalidate()
+        }
+        val pad = Ui.dp(this, 12)
+        control.setPadding(pad, pad, pad, pad)
+        AlertDialog.Builder(this)
+            .setTitle(name)
+            .setView(control)
+            .setPositiveButton("Selesai", null)
+            .show()
     }
 
     private fun setCanvas(choice: EditCanvas.Choice) {
@@ -652,8 +826,7 @@ class EditorActivity : Activity() {
                 setCanvas(now.copy(crop = !now.crop))
             })
             if (now.crop) {
-                fun shift(by: Int) = setCanvas(now.copy(position = (now.position + by).coerceIn(0, 100)))
-                stepper("Posisi potong", "${now.position}", { shift(-10) }, { shift(10) })
+                add(slider("Posisi potong", 0, 100, now.position) { setCanvas(now.copy(position = it)) })
             }
         }
         add(label("Ekspor (MP4 H.264)"))
@@ -709,17 +882,6 @@ class EditorActivity : Activity() {
         startActivityForResult(intent, request)
     }
 
-    private fun pickVideos(request: Int) {
-        if (ExportState.running) return
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "video/*"
-            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        }
-        @Suppress("DEPRECATION")
-        startActivityForResult(intent, request)
-    }
-
     /** Video baru disisipkan berurutan sesudah bagian yang dipilih. */
     private fun addVideos(uris: List<Uri>) {
         var rest = uris
@@ -763,18 +925,11 @@ class EditorActivity : Activity() {
             val clip = data?.clipData
             val picked = if (clip != null) (0 until clip.itemCount).map { clip.getItemAt(it).uri }
             else listOfNotNull(data?.data)
-            return addVideos(picked)
+            return importPicked(picked)
         }
         val uri = data?.data ?: return
-        if (requestCode == REQUEST_SOUND || requestCode == REQUEST_MUSIC) {
-            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            Layers.add(this, requestCode == REQUEST_MUSIC, uri)
-            timeline.invalidate()
-        } else if (requestCode == REQUEST_IMAGE) {
-            if (!Ornaments.add(this, uri)) toast("File itu bukan gambar yang bisa dibaca.")
-            redraw()
-        } else if (requestCode == REQUEST_VIDEO) {
-            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        if (requestCode == REQUEST_VIDEO) {
+            keep(uri)
             ProjectFiles.prefs(this).edit().putString(ProjectFiles.KEY_VIDEO, uri.toString()).apply()
             player.clearMediaItems()
             load()
@@ -847,9 +1002,11 @@ class EditorActivity : Activity() {
         const val KEY_PARTS = "edit_parts"
         const val KEY_EDIT_VIDEO = "edit_video"
         const val REQUEST_VIDEO = 2001
-        const val REQUEST_IMAGE = 2002
-        const val REQUEST_SOUND = 2003
-        const val REQUEST_MUSIC = 2004
         const val REQUEST_ADD = 2005
+        const val ASSETS = 0
+        const val CUT = 1
+        const val ADJUST = 2
+        const val COLOR = 3
+        const val TEXT = 4
     }
 }

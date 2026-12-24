@@ -23,6 +23,7 @@ class EditTimelineView(context: Context) : View(context) {
     var hasAsset = false
     private val label get() = 128 * density
     var onRemove: (Int) -> Unit = {}
+    var onVolume: (Int) -> Unit = {}
 
     private class Row(val id: Int, val name: String, val removable: Boolean)
 
@@ -96,8 +97,8 @@ class EditTimelineView(context: Context) : View(context) {
             val row = if (event.y > top) rows.getOrNull(((event.y - top) / laneHeight(rows.size)).toInt()) else null
             if (row != null && !ExportState.running) {
                 if (event.x > 100 * density) Layers.toggle(context, row.id)
-                else if (event.x > 66 * density && row.id >= Layers.VIDEO) Layers.nextVolume(context, row.id)
                 else if (event.x < 30 * density && row.removable) onRemove(row.id)
+                else if (row.id >= Layers.VIDEO) onVolume(row.id)
                 invalidate()
             }
         } else if (event.x >= label &&

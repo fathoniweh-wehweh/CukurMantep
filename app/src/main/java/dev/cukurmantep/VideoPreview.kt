@@ -75,6 +75,18 @@ class VideoPreview(context: Context) : FrameLayout(context) {
                 fit()
             }
         }
+    private var showImages = true
+    private var showText = true
+
+    /** Trek yang dimatikan di editor tidak ditampilkan. */
+    fun visible(video: Boolean, images: Boolean, text: Boolean) {
+        texture.alpha = if (video) 1f else 0f
+        if (images == showImages && text == showText) return
+        showImages = images
+        showText = text
+        render()
+    }
+
     private var rotationStep = 0
     private var flipped = false
 
@@ -203,7 +215,7 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         result.eraseColor(Color.TRANSPARENT)
         val canvas = Canvas(result)
         spots.clear()
-        for (item in placed) {
+        for (item in if (showImages) placed else emptyList()) {
             val box = Ornaments.box(item, w, h)
             val target = Rect(box.left, box.top, box.left + box.width, box.top + box.height)
             canvas.drawBitmap(item.bitmap, null, target, Paint(Paint.FILTER_BITMAP_FLAG))
@@ -231,7 +243,7 @@ class VideoPreview(context: Context) : FrameLayout(context) {
                 subtitle = subtitle.copy(position = Placement.FREE, x = x, y = y)
             }, { subtitle.save(context) }))
         }
-        if (lines.isNotEmpty()) {
+        if (showText && lines.isNotEmpty()) {
             val text = HeaderOverlay.render(context, lines, w, h)
             val (left, top) = HeaderOverlay.place(header, text, w, h)
             canvas.drawBitmap(text, left.toFloat(), top.toFloat(), null)

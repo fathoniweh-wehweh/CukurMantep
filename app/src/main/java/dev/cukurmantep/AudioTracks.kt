@@ -43,9 +43,8 @@ object Layers {
     fun on(c: Context, i: Int) = prefs(c).getBoolean("lyr_on$i", true)
     fun toggle(c: Context, i: Int) = prefs(c).edit().putBoolean("lyr_on$i", !on(c, i)).apply()
     fun volume(c: Context, i: Int) = prefs(c).getInt("lyr_vol$i", 100)
-    fun nextVolume(c: Context, i: Int) {
-        val v = volume(c, i)
-        prefs(c).edit().putInt("lyr_vol$i", if (v <= 0) 100 else maxOf(v - 20, 0)).apply()
+    fun setVolume(c: Context, i: Int, percent: Int) {
+        prefs(c).edit().putInt("lyr_vol$i", percent.coerceIn(0, 100)).apply()
     }
     fun gain(percent: Int): List<AudioProcessor> {
         if (percent >= 100) return emptyList()

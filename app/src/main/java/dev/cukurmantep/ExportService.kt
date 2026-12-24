@@ -389,6 +389,8 @@ class ExportService : Service() {
             val area = EditCanvas.cropArea(ratio, target, choice.position / 100f)
             effects += Crop(area.left, area.right, area.bottom, area.top)
         }
+        // Trek video dimatikan: gambar video jadi hitam, gambar dan teks tetap ada.
+        if (!Layers.on(this, Layers.VIDEO)) effects += Brightness(-1f)
         // Warna sebelum ukuran hasil, supaya bilah hitam tetap hitam.
         if (look.brightness != 0) effects += Brightness(look.brightness / 100f)
         if (look.contrast != 0) effects += Contrast(look.contrast / 100f)
