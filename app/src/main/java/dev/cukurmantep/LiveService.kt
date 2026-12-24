@@ -94,12 +94,17 @@ class LiveService : Service() {
             face = FaceWindow(this) { stopSelf() }.also { it.show() }
             r.start()
             started = true
+            note("sedang merekam")
         } catch (e: Exception) {
+            note("gagal merekam: ${e.javaClass.simpleName} ${e.message}")
             Toast.makeText(this, "Gagal merekam: ${e.message}", Toast.LENGTH_LONG).show()
             stopSelf()
         }
         return START_NOT_STICKY
     }
+
+    private fun note(step: String) =
+        getSharedPreferences("live", MODE_PRIVATE).edit().putString("status", step).apply()
 
     override fun onDestroy() {
         face?.close()
