@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Rect
 import android.view.Gravity
@@ -11,6 +13,7 @@ import android.view.MotionEvent
 import android.view.TextureView
 import android.widget.FrameLayout
 import android.widget.ImageView
+import dev.cukurmantep.plan.EditCanvas
 import dev.cukurmantep.plan.Framing
 import dev.cukurmantep.plan.AssetLayout
 import dev.cukurmantep.plan.HeaderLayout
@@ -57,6 +60,32 @@ class VideoPreview(context: Context) : FrameLayout(context) {
     private var moved = false
     private var subtitle = SubtitleStyle.load(context)
     private var header = SubtitleStyle.load(context, SubtitleStyle.HEADER)
+
+    /** Diisi editor: menggantikan pilihan bingkai layar lama. */
+    var canvasChoice: EditCanvas.Choice? = null
+        set(value) {
+            field = value
+            fit()
+        }
+    /** Rasio kanvas "Asli" di editor (ikut video pertama); 0 = ikut video yang tampil. */
+    var baseRatio = 0f
+        set(value) {
+            if (field != value) {
+                field = value
+                fit()
+            }
+        }
+    private var rotationStep = 0
+    private var flipped = false
+
+    /** Putar, balik, dan warna bagian yang sedang tampil (hanya pratinjau). */
+    fun look(rotation: Int, flip: Boolean, colors: ColorMatrix?) {
+        val turned = rotation != rotationStep || flip != flipped
+        rotationStep = rotation
+        flipped = flip
+        texture.setLayerPaint(colors?.let { Paint().apply { colorFilter = ColorMatrixColorFilter(it) } })
+        if (turned) fit()
+    }
 
     /** false: tidak menampilkan contoh teks (dipakai editor). */
     var sampleHeader = true
@@ -133,20 +162,31 @@ class VideoPreview(context: Context) : FrameLayout(context) {
 
     private fun fit() {
         if (videoRatio <= 0 || width == 0 || height == 0) return
+        val choice = canvasChoice
         val mode = FrameSettings.mode(context)
-        val frameRatio = if (mode == Framing.ORIGINAL) videoRatio else Framing.TARGET
+        val turned = rotationStep % 180 != 0
+        // Rasio video setelah diputar, sama dengan urutan saat render.
+        val shownRatio = if (turned) 1f / videoRatio else videoRatio
+        val frameRatio = when {
+            choice == null -> if (mode == Framing.ORIGINAL) videoRatio else Framing.TARGET
+            else -> EditCanvas.frameRatio(choice, if (baseRatio > 0) baseRatio else videoRatio)
+        }
+        val crop = if (choice != null) choice.crop && choice.ratio != 0 else mode == Framing.CROP
         val w = minOf(width, (height * frameRatio).toInt()).coerceAtLeast(1)
         val h = (w / frameRatio).toInt().coerceAtLeast(1)
         stage.layoutParams = LayoutParams(w, h, Gravity.CENTER)
 
         // Mode potong: video menutup bingkai; mode lain: video utuh di dalam bingkai.
-        val wider = videoRatio > frameRatio
-        val byHeight = if (mode == Framing.CROP) wider else !wider
-        val vw = if (byHeight) (h * videoRatio).toInt() else w
-        val vh = if (byHeight) h else (w / videoRatio).toInt()
-        texture.layoutParams = LayoutParams(vw, vh, Gravity.CENTER)
-        val position = FrameSettings.position(context) / 100f
-        texture.translationX = if (mode == Framing.CROP && vw > w) (0.5f - position) * (vw - w) else 0f
+        val wider = shownRatio > frameRatio
+        val byHeight = if (crop) wider else !wider
+        val vw = if (byHeight) (h * shownRatio).toInt() else w
+        val vh = if (byHeight) h else (w / shownRatio).toInt()
+        // Tampilan yang diputar 90 derajat diberi ukuran terbalik supaya hasilnya vw x vh.
+        texture.layoutParams = LayoutParams(if (turned) vh else vw, if (turned) vw else vh, Gravity.CENTER)
+        texture.rotation = rotationStep.toFloat()
+        texture.scaleX = if (flipped) -1f else 1f
+        val position = (choice?.position ?: FrameSettings.position(context)) / 100f
+        texture.translationX = if (crop && vw > w) (0.5f - position) * (vw - w) else 0f
         layer.layoutParams = LayoutParams(w, h)
         frameW = w
         frameH = h

@@ -18,6 +18,16 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.SonicAudioProcessor
+import androidx.media3.effect.Brightness
+import androidx.media3.effect.Contrast
+import androidx.media3.effect.HslAdjustment
+import androidx.media3.effect.ScaleAndRotateTransformation
+import androidx.media3.effect.SpeedChangeEffect
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.VideoEncoderSettings
 import androidx.media3.effect.Crop
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.OverlayEffect
@@ -32,6 +42,7 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import dev.cukurmantep.plan.CaptionText
 import dev.cukurmantep.plan.CutList
+import dev.cukurmantep.plan.EditCanvas
 import dev.cukurmantep.plan.Clip
 import dev.cukurmantep.plan.DecodeResult
 import dev.cukurmantep.plan.EditParts
@@ -83,6 +94,7 @@ class ExportService : Service() {
     private var cutting = false
     private var active = false
     private lateinit var source: Uri
+    private var sources: List<Uri> = emptyList()
     private var stamp = ""
     private var startedAt = 0L
 
@@ -168,6 +180,8 @@ class ExportService : Service() {
         source = Uri.parse(video)
         val parts = EditParts.parse(raw)
         if (parts.isEmpty()) return "Gagal: tidak ada bagian video."
+        sources = EditSettings.sources(this)
+        if (parts.any { it.source !in sources.indices }) return "Gagal: salah satu video sumber tidak ditemukan."
         jobs = listOf(Job(source, 0L, null, parts = parts))
         return null
     }
@@ -233,7 +247,21 @@ class ExportService : Service() {
                         .build(),
                 )
             }
-            val t = Transformer.Builder(this)
+            val maker = Transformer.Builder(this)
+            if (job.parts != null) {
+                maker.setVideoMimeType(MimeTypes.VIDEO_H264)
+                val choice = EditSettings.load(this)
+                val size = outputSize(job.parts) ?: sourceSize(sources[job.parts.first().source])
+                val bitrate = EditCanvas.bitrate(choice.quality, size.first, size.second)
+                if (bitrate > 0) {
+                    maker.setEncoderFactory(
+                        DefaultEncoderFactory.Builder(this)
+                            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
+                            .build(),
+                    )
+                }
+            }
+            val t = maker
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                         transformer = null
@@ -255,17 +283,18 @@ class ExportService : Service() {
             if (parts == null) {
                 t.start(editedItem(builder.build(), job), temp.absolutePath)
             } else {
+                val output = outputSize(parts)
                 val items = parts.map {
-                    val item = MediaItem.Builder().setUri(job.input).setClippingConfiguration(
+                    val item = MediaItem.Builder().setUri(sources[it.source]).setClippingConfiguration(
                         MediaItem.ClippingConfiguration.Builder()
                             .setStartPositionMs(it.startMs)
                             .setEndPositionMs(it.endMs)
                             .build(),
                     ).build()
-                    editedItem(item, job)
+                    editedItem(item, job, it.look, output, sources[it.source])
                 }
                 val sequences = mutableListOf(EditedMediaItemSequence(items))
-                val length = job.parts!!.sumOf { it.endMs - it.startMs }
+                val length = EditParts.total(parts)
                 for (layer in Layers.audio(this)) {
                     if (!Layers.on(this, layer.id)) continue
                     val media = MediaItem.Builder().setUri(layer.uri)
@@ -282,7 +311,9 @@ class ExportService : Service() {
                     sequences += EditedMediaItemSequence(listOf(sound), layer.music)
                 }
                 val composition = Composition.Builder(sequences)
-                if (sequences.size > 1 || !Layers.on(this, Layers.VIDEO)) composition.experimentalSetForceAudioTrack(true)
+                // Video tambahan bisa saja tidak bersuara, jadi trek suara dipaksa ada.
+                val mixed = parts.map { it.source }.distinct().size > 1
+                if (mixed || sequences.size > 1 || !Layers.on(this, Layers.VIDEO)) composition.experimentalSetForceAudioTrack(true)
                 t.start(composition.build(), temp.absolutePath)
             }
         } catch (e: Exception) {
@@ -291,15 +322,21 @@ class ExportService : Service() {
         }
     }
 
-    private fun editedItem(media: MediaItem, job: Job): EditedMediaItem {
+    private fun editedItem(
+        media: MediaItem,
+        job: Job,
+        look: EditParts.Look = EditParts.Look(),
+        output: Pair<Int, Int>? = null,
+        from: Uri = source,
+    ): EditedMediaItem {
         val edited = EditedMediaItem.Builder(media)
         val effects = ArrayList<Effect>()
         val overlays = ArrayList<TextureOverlay>()
         val clip = job.clip
         if (clip == null) {
             // Tahap potong dan editor: bingkai dulu, baru gambar, supaya letaknya dihitung dari video hasil.
-            effects.addAll(frameEffects())
             val editor = job.parts != null
+            effects.addAll(if (editor) pictureEffects(look, output, from) else frameEffects())
             if (!editor || Layers.on(this, Layers.IMAGE)) Ornaments.load(this).forEach { overlays += OrnamentOverlay(it) }
             if (editor && Layers.on(this, Layers.TEXT)) {
                 val header = HeaderLayout.lines(HeaderText.load(this), "")
@@ -321,10 +358,71 @@ class ExportService : Service() {
         if (overlays.isNotEmpty()) effects += OverlayEffect(overlays)
         // Volume dan bisu suara asli hanya berlaku untuk ekspor editor.
         val editing = job.parts != null
-        val audio = if (editing) Layers.gain(Layers.volume(this, Layers.VIDEO)) else emptyList()
+        val audio = ArrayList<AudioProcessor>()
+        if (editing) {
+            if (look.speed != 100) {
+                effects += SpeedChangeEffect(look.speed / 100f)
+                audio += SonicAudioProcessor().apply { setSpeed(look.speed / 100f) }
+            }
+            audio.addAll(Layers.gain(Layers.volume(this, Layers.VIDEO) * look.volume / 100))
+        }
         if (editing && !Layers.on(this, Layers.VIDEO)) edited.setRemoveAudio(true)
         if (effects.isNotEmpty() || audio.isNotEmpty()) edited.setEffects(Effects(audio, effects))
         return edited.build()
+    }
+
+    /** Editor: putar dan balik, potong ke kanvas, warna, lalu ukuran hasil. */
+    private fun pictureEffects(look: EditParts.Look, output: Pair<Int, Int>?, from: Uri): List<Effect> {
+        val effects = ArrayList<Effect>()
+        if (look.rotation != 0 || look.flip) {
+            effects += ScaleAndRotateTransformation.Builder()
+                .setScale(if (look.flip) -1f else 1f, 1f)
+                // Media3 memutar berlawanan jarum jam.
+                .setRotationDegrees(((360 - look.rotation) % 360).toFloat())
+                .build()
+        }
+        val choice = EditSettings.load(this)
+        var ratio = videoRatio(from)
+        if (look.rotation % 180 != 0 && ratio > 0f) ratio = 1f / ratio
+        if (choice.crop && choice.ratio != 0 && ratio > 0f) {
+            val target = EditCanvas.frameRatio(choice, ratio)
+            val area = EditCanvas.cropArea(ratio, target, choice.position / 100f)
+            effects += Crop(area.left, area.right, area.bottom, area.top)
+        }
+        // Warna sebelum ukuran hasil, supaya bilah hitam tetap hitam.
+        if (look.brightness != 0) effects += Brightness(look.brightness / 100f)
+        if (look.contrast != 0) effects += Contrast(look.contrast / 100f)
+        if (look.saturation != 0) {
+            effects += HslAdjustment.Builder().adjustSaturation(look.saturation.toFloat()).build()
+        }
+        if (output != null) {
+            effects += Presentation.createForWidthAndHeight(output.first, output.second, Presentation.LAYOUT_SCALE_TO_FIT)
+        }
+        return effects
+    }
+
+    private fun outputSize(parts: List<EditParts.Part>): Pair<Int, Int>? {
+        // "Asli" mengikuti video pada bagian pertama.
+        val (width, height) = sourceSize(sources[parts.first().source])
+        // Ukuran semua bagian harus sama: berlaku juga bila videonya berbeda atau ada yang diputar.
+        val fixed = parts.any { it.look.rotation % 180 != 0 } || parts.map { it.source }.distinct().size > 1
+        return EditCanvas.size(EditSettings.load(this), width, height, fixed)
+    }
+
+    /** Lebar dan tinggi video sumber sebagaimana ditampilkan; 0 bila tidak terbaca. */
+    private fun sourceSize(uri: Uri): Pair<Int, Int> {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(this, uri)
+            fun read(key: Int) = retriever.extractMetadata(key)?.toIntOrNull() ?: 0
+            val w = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+            val h = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+            if (read(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 != 0) h to w else w to h
+        } catch (_: Exception) {
+            0 to 0
+        } finally {
+            retriever.release()
+        }
     }
 
     private fun frameEffects(): List<Effect> {
@@ -339,10 +437,10 @@ class ExportService : Service() {
     }
 
     /** Lebar/tinggi video sumber setelah rotasi; 0 bila tidak terbaca. */
-    private fun videoRatio(): Float {
+    private fun videoRatio(uri: Uri = source): Float {
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(this, source)
+            retriever.setDataSource(this, uri)
             fun read(key: Int) = retriever.extractMetadata(key)?.toIntOrNull() ?: 0
             val w = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
             val h = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)

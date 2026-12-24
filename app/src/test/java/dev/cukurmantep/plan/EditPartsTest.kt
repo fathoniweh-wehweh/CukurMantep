@@ -45,4 +45,45 @@ class EditPartsTest {
         assertEquals(two, EditParts.parse(EditParts.format(two)))
         assertEquals(emptyList<Part>(), EditParts.parse("rusak"))
     }
+
+    @Test
+    fun kecepatanMengubahLamaDanTitikBelah() {
+        val fast = listOf(EditParts.Part(0, 10_000, EditParts.Look(speed = 200)))
+        assertEquals(5000L, EditParts.total(fast))
+        val cut = EditParts.split(fast, 2000)!!
+        assertEquals(4000L, cut[0].endMs)
+        assertEquals(200, cut[1].look.speed)
+    }
+
+    @Test
+    fun pangkasDuplikatDanGeser() {
+        val parts = listOf(EditParts.Part(0, 10_000))
+        assertEquals(3000L, EditParts.trimStart(parts, 3000)!![0].startMs)
+        assertEquals(3000L, EditParts.trimEnd(parts, 3000)!![0].endMs)
+        assertEquals(2, EditParts.duplicate(parts, 0)!!.size)
+        val two = EditParts.split(parts, 4000)!!
+        assertEquals(4000L, EditParts.move(two, 1, -1)!![0].startMs)
+        assertEquals(null, EditParts.move(two, 0, -1))
+    }
+
+    @Test
+    fun pengaturanTersimpanUtuh() {
+        val parts = listOf(
+            EditParts.Part(0, 1000),
+            EditParts.Part(1000, 2000, EditParts.Look(50, 60, 90, true, -10, 15, -100)),
+        )
+        assertEquals(parts, EditParts.parse(EditParts.format(parts)))
+        assertEquals(null, EditParts.merge(parts, 0))
+        assertEquals(emptyList<EditParts.Part>(), EditParts.parse("0-1000@abc"))
+    }
+
+    @Test
+    fun banyakVideo() {
+        val parts = EditParts.insert(listOf(EditParts.Part(0, 4000)), 0, EditParts.Part(4000, 9000, source = 1))
+        assertEquals(9000L, EditParts.total(parts))
+        assertEquals(parts, EditParts.parse(EditParts.format(parts)))
+        // Waktunya bersambung tetapi videonya beda, jadi tidak boleh digabung.
+        assertEquals(null, EditParts.merge(parts, 0))
+        assertEquals(1, EditParts.split(parts, 6000)!![2].source)
+    }
 }

@@ -8,8 +8,33 @@ object EditParts {
     /** Bagian terpendek hasil belah. */
     const val MIN_MS = 500L
 
-    data class Part(val startMs: Long, val endMs: Long) {
-        val length get() = endMs - startMs
+    /** Pengaturan per bagian. Persen dan derajat bulat supaya teks simpanannya pasti. */
+    data class Look(
+        val speed: Int = 100,
+        val volume: Int = 100,
+        /** 0, 90, 180, atau 270 searah jarum jam. */
+        val rotation: Int = 0,
+        val flip: Boolean = false,
+        val brightness: Int = 0,
+        val contrast: Int = 0,
+        val saturation: Int = 0,
+    )
+
+    val SPEEDS = listOf(25, 50, 75, 100, 125, 150, 200, 300, 400)
+
+    data class Part(
+        val startMs: Long,
+        val endMs: Long,
+        val look: Look = Look(),
+        /** Nomor video sumber; 0 = video utama proyek. */
+        val source: Int = 0,
+    ) {
+        /** Lama di garis waktu (sudah memperhitungkan kecepatan). */
+        val length get() = (endMs - startMs) * 100 / look.speed
+
+        /** Posisi video sumber (dihitung dari [startMs]) menjadi lama di garis waktu, dan sebaliknya. */
+        fun toTimeline(source: Long) = source * 100 / look.speed
+        fun toSource(timeline: Long) = timeline * look.speed / 100
     }
 
     fun total(parts: List<Part>): Long = parts.sumOf { it.length }
@@ -27,14 +52,54 @@ object EditParts {
         return parts.lastIndex
     }
 
-    /** null bila titik belah terlalu dekat dengan tepi. */
-    fun split(parts: List<Part>, ms: Long): List<Part>? {
+    /** Titik potong di video sumber untuk posisi [ms]; null bila terlalu dekat dengan tepi bagian. */
+    private fun cutPoint(parts: List<Part>, ms: Long): Pair<Int, Long>? {
         val i = indexAt(parts, ms)
         if (i < 0) return null
         val p = parts[i]
-        val at = p.startMs + (ms - offset(parts, i))
+        val at = p.startMs + p.toSource(ms - offset(parts, i))
         if (at - p.startMs < MIN_MS || p.endMs - at < MIN_MS) return null
-        return parts.subList(0, i) + Part(p.startMs, at) + Part(at, p.endMs) + parts.subList(i + 1, parts.size)
+        return i to at
+    }
+
+    private fun replace(parts: List<Part>, index: Int, part: Part) =
+        parts.mapIndexed { i, old -> if (i == index) part else old }
+
+    /** Buang awal bagian sampai posisi [ms]. */
+    fun trimStart(parts: List<Part>, ms: Long): List<Part>? =
+        cutPoint(parts, ms)?.let { (i, at) -> replace(parts, i, parts[i].copy(startMs = at)) }
+
+    /** Buang akhir bagian mulai posisi [ms]. */
+    fun trimEnd(parts: List<Part>, ms: Long): List<Part>? =
+        cutPoint(parts, ms)?.let { (i, at) -> replace(parts, i, parts[i].copy(endMs = at)) }
+
+    fun duplicate(parts: List<Part>, index: Int): List<Part>? {
+        val p = parts.getOrNull(index) ?: return null
+        return parts.subList(0, index + 1) + p + parts.subList(index + 1, parts.size)
+    }
+
+    /** Tukar dengan tetangganya; [step] -1 ke kiri, 1 ke kanan. */
+    fun move(parts: List<Part>, index: Int, step: Int): List<Part>? {
+        val other = index + step
+        if (index !in parts.indices || other !in parts.indices) return null
+        return parts.toMutableList().apply { this[index] = parts[other]; this[other] = parts[index] }
+    }
+
+    fun look(parts: List<Part>, index: Int, change: (Look) -> Look): List<Part> =
+        if (index !in parts.indices) parts
+        else replace(parts, index, parts[index].copy(look = change(parts[index].look)))
+
+    /** Sisipkan [part] sesudah bagian [index]. */
+    fun insert(parts: List<Part>, index: Int, part: Part): List<Part> {
+        val at = (index + 1).coerceIn(0, parts.size)
+        return parts.subList(0, at) + part + parts.subList(at, parts.size)
+    }
+
+    /** null bila titik belah terlalu dekat dengan tepi. */
+    fun split(parts: List<Part>, ms: Long): List<Part>? {
+        val (i, at) = cutPoint(parts, ms) ?: return null
+        val p = parts[i]
+        return parts.subList(0, i) + p.copy(endMs = at) + p.copy(startMs = at) + parts.subList(i + 1, parts.size)
     }
 
     /** null bila [index] salah atau hanya tersisa satu bagian. */
@@ -48,21 +113,35 @@ object EditParts {
     fun merge(parts: List<Part>, index: Int): List<Part>? {
         val a = parts.getOrNull(index) ?: return null
         val b = parts.getOrNull(index + 1) ?: return null
-        if (a.endMs != b.startMs) return null
-        return parts.subList(0, index) + Part(a.startMs, b.endMs) + parts.subList(index + 2, parts.size)
+        if (a.source != b.source || a.endMs != b.startMs || a.look != b.look) return null
+        return parts.subList(0, index) + a.copy(endMs = b.endMs) + parts.subList(index + 2, parts.size)
     }
 
-    fun format(parts: List<Part>): String = parts.joinToString(";") { "${it.startMs}-${it.endMs}" }
+    /** "awal-akhir" dan, bila diubah, "@kecepatan,volume,putar,balik,terang,kontras,warna". */
+    fun format(parts: List<Part>): String = parts.joinToString(";") {
+        val l = it.look
+        val extra = if (l == Look()) "" else
+            "@${l.speed},${l.volume},${l.rotation},${if (l.flip) 1 else 0},${l.brightness},${l.contrast},${l.saturation}"
+        val from = if (it.source == 0) "" else "#${it.source}"
+        "${it.startMs}-${it.endMs}$extra$from"
+    }
 
     /** Daftar kosong bila teksnya rusak. */
-    fun parse(raw: String): List<Part> {
-        val out = raw.split(';').map { item ->
-            val start = item.substringBefore('-').toLongOrNull()
-            val end = item.substringAfter('-', "").toLongOrNull()
-            if (start == null || end == null || start < 0 || end <= start) return emptyList()
-            Part(start, end)
-        }
-        return out
+    fun parse(raw: String): List<Part> = raw.split(';').map { item ->
+        val body = item.substringBefore('#')
+        val source = if ('#' in item) item.substringAfter('#').toIntOrNull() ?: return emptyList() else 0
+        val times = body.substringBefore('@')
+        val start = times.substringBefore('-').toLongOrNull()
+        val end = times.substringAfter('-', "").toLongOrNull()
+        if (start == null || end == null || start < 0 || end <= start) return emptyList()
+        Part(start, end, parseLook(body.substringAfter('@', "")) ?: return emptyList(), source)
+    }
+
+    private fun parseLook(raw: String): Look? {
+        if (raw.isEmpty()) return Look()
+        val n = raw.split(',').map { it.toIntOrNull() ?: return null }
+        if (n.size != 7 || n[0] !in SPEEDS) return null
+        return Look(n[0], n[1], n[2], n[3] == 1, n[4], n[5], n[6])
     }
 
     /** Riwayat untuk undo dan redo. */

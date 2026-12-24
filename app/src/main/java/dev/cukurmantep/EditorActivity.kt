@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.ColorMatrix
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -29,8 +30,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import dev.cukurmantep.plan.AssetLayout
+import dev.cukurmantep.plan.EditCanvas
 import dev.cukurmantep.plan.EditParts
-import dev.cukurmantep.plan.Framing
 import dev.cukurmantep.plan.HeaderLayout
 
 /** Editor video satu layar: menu di kiri, pratinjau di tengah, simpan dan undo di kanan. */
@@ -80,12 +81,41 @@ class EditorActivity : Activity() {
             playButton.text = if (playing) "Jeda" else "Putar"
             icon(playButton, if (playing) R.drawable.ed_pause else R.drawable.ed_play)
             showExport()
-            player.volume = if (Layers.on(this@EditorActivity, Layers.VIDEO)) {
-                Layers.volume(this@EditorActivity, Layers.VIDEO) / 100f
-            } else 0f
+            applyPart()
             tracks.sync(player.isPlaying && speeds[speed] == 1f, position())
             ui.postDelayed(this, 200)
         }
+    }
+
+    private var shown: EditParts.Look? = null
+    private val ratios = HashMap<Uri?, Float>()
+    private var loaded = emptyList<Triple<Int, Long, Long>>()
+    private var sources = emptyList<Uri>()
+
+    /** Samakan pratinjau dengan pengaturan bagian yang sedang diputar. */
+    private fun applyPart() {
+        val look = history.parts.getOrNull(player.currentMediaItemIndex)?.look ?: return
+        val base = if (Layers.on(this, Layers.VIDEO)) Layers.volume(this, Layers.VIDEO) / 100f else 0f
+        player.volume = base * look.volume / 100f
+        val rate = speeds[speed] * look.speed / 100f
+        if (player.playbackParameters.speed != rate) player.setPlaybackSpeed(rate)
+        if (look != shown) {
+            shown = look
+            screen.look(look.rotation, look.flip, colors(look))
+        }
+    }
+
+    /** Perkiraan warna hasil render untuk pratinjau. */
+    private fun colors(look: EditParts.Look): ColorMatrix? {
+        if (look.brightness == 0 && look.contrast == 0 && look.saturation == 0) return null
+        val c = look.contrast / 100f
+        val f = (1 + c) / (1.0001f - c)
+        val shift = 128f * (1 - f) + 255f * look.brightness / 100f
+        val matrix = ColorMatrix().apply { setSaturation(1 + look.saturation / 100f) }
+        matrix.postConcat(
+            ColorMatrix(floatArrayOf(f, 0f, 0f, 0f, shift, 0f, f, 0f, 0f, shift, 0f, 0f, f, 0f, shift, 0f, 0f, 0f, 1f, 0f)),
+        )
+        return matrix
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -163,6 +193,7 @@ class EditorActivity : Activity() {
         }
         fill(
             bottom,
+            button("+ Video") { pickVideos(REQUEST_ADD) } to R.drawable.ed_add,
             button("Belah") {
                 val next = EditParts.split(history.parts, position())
                 if (next == null) toast("Terlalu dekat dengan ujung bagian.") else change(next)
@@ -182,8 +213,9 @@ class EditorActivity : Activity() {
 
         tools = LinearLayout(this)
         listOf(
-            "Potong" to R.drawable.ed_scissors, "Teks" to R.drawable.ed_text,
-            "Aset" to R.drawable.ed_layers, "Bingkai" to R.drawable.ed_frame,
+            "Potong" to R.drawable.ed_scissors, "Atur" to R.drawable.ed_speed,
+            "Warna" to R.drawable.ed_frame, "Teks" to R.drawable.ed_text,
+            "Aset" to R.drawable.ed_layers, "Kanvas" to R.drawable.ed_export,
         ).forEachIndexed { i, (name, res) ->
             val b = button(name) { showPanel(i) }
             icon(b, res)
@@ -211,7 +243,7 @@ class EditorActivity : Activity() {
         tools.orientation = if (wide) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         for (i in 0 until tools.childCount) {
             tools.getChildAt(i).layoutParams =
-                if (wide) LinearLayout.LayoutParams(-1, 0, 1f) else LinearLayout.LayoutParams(0, -2, 1f)
+                if (wide) LinearLayout.LayoutParams(-1, Ui.dp(this, 52)) else LinearLayout.LayoutParams(0, -2, 1f)
         }
         tools.visibility = View.VISIBLE
         panelScroll.visibility = View.VISIBLE
@@ -238,7 +270,7 @@ class EditorActivity : Activity() {
         apply()
         if (wide) {
             val row = LinearLayout(this)
-            row.addView(tools, LinearLayout.LayoutParams(Ui.dp(this, 72), -1))
+            row.addView(ScrollView(this).apply { addView(tools) }, LinearLayout.LayoutParams(Ui.dp(this, 72), -1))
             row.addView(panelScroll, LinearLayout.LayoutParams(0, -1, 2f))
             row.addView(handle, LinearLayout.LayoutParams(Ui.dp(this, 28), -1))
             menu.orientation = LinearLayout.VERTICAL
@@ -311,15 +343,25 @@ class EditorActivity : Activity() {
         val uri = prefs.getString(ProjectFiles.KEY_VIDEO, null)?.let { Uri.parse(it) }
         val duration = uri?.let { durationOf(it) } ?: 0L
         video = uri?.takeIf { duration > 0 }
+        sources = EditSettings.sources(this)
         var parts = emptyList<EditParts.Part>()
         if (video != null) {
             if (prefs.getString(KEY_EDIT_VIDEO, null) == uri.toString()) {
                 parts = EditParts.parse(prefs.getString(KEY_PARTS, "").orEmpty())
+                // Bagian dari video yang sudah tidak bisa dibaca dibuang.
+                val readable = sources.indices.filter { durationOf(sources[it]) > 0 }.toSet()
+                parts = parts.filter { it.source in readable }
+            } else {
+                EditSettings.clearSources(this)
+                sources = EditSettings.sources(this)
             }
             if (parts.isEmpty()) parts = listOf(EditParts.Part(0, duration))
         }
         history = EditParts.History(parts)
         selected = 0
+        loaded = emptyList()
+        shown = null
+        screen.canvasChoice = EditSettings.load(this)
         refresh()
     }
 
@@ -327,6 +369,11 @@ class EditorActivity : Activity() {
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(this, uri)
+            fun read(key: Int) = retriever.extractMetadata(key)?.toIntOrNull() ?: 0
+            val w = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+            val h = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+            val turned = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 != 0
+            if (w > 0 && h > 0) ratios[uri] = if (turned) h.toFloat() / w else w.toFloat() / h
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
         } catch (_: Exception) {
             0L
@@ -335,16 +382,18 @@ class EditorActivity : Activity() {
         }
     }
 
-    /** Pasang ulang pemutar setelah potongan berubah, lalu simpan otomatis. */
+    /** Pasang ulang pemutar bila potongan berubah, lalu simpan otomatis. */
     private fun refresh() {
         val uri = video
-        val at = if (player.mediaItemCount > 0) position() else 0L
-        player.pause()
+        val ranges = if (uri == null) emptyList()
+        else history.parts.map { Triple(it.source, it.startMs, it.endMs) }
         if (uri == null) {
             player.clearMediaItems()
-        } else {
+        } else if (ranges != loaded || player.mediaItemCount != ranges.size) {
+            val at = if (player.mediaItemCount > 0) position() else 0L
+            player.pause()
             player.setMediaItems(history.parts.map {
-                MediaItem.Builder().setUri(uri).setClippingConfiguration(
+                MediaItem.Builder().setUri(sources[it.source]).setClippingConfiguration(
                     MediaItem.ClippingConfiguration.Builder()
                         .setStartPositionMs(it.startMs)
                         .setEndPositionMs(it.endMs)
@@ -354,28 +403,37 @@ class EditorActivity : Activity() {
             player.prepare()
             seek(at.coerceAtMost(EditParts.total(history.parts)))
         }
+        loaded = ranges
+        screen.baseRatio = history.parts.firstOrNull()?.let { ratios[sources.getOrNull(it.source)] } ?: 0f
+        applyPart()
         timeline.parts = history.parts
         select(selected.coerceIn(0, maxOf(0, history.parts.lastIndex)))
         undoButton.isEnabled = history.canUndo
         redoButton.isEnabled = history.canRedo
         save()
+        showPanel(tool)
     }
 
-    private fun position(): Long =
-        EditParts.offset(history.parts, player.currentMediaItemIndex) + player.currentPosition
+    private fun position(): Long {
+        val i = player.currentMediaItemIndex
+        val part = history.parts.getOrNull(i) ?: return 0L
+        return EditParts.offset(history.parts, i) + part.toTimeline(player.currentPosition)
+    }
 
     private fun seek(ms: Long) {
         val i = EditParts.indexAt(history.parts, ms)
         if (i < 0 || i >= player.mediaItemCount) return
-        player.seekTo(i, ms - EditParts.offset(history.parts, i))
+        player.seekTo(i, history.parts[i].toSource(ms - EditParts.offset(history.parts, i)))
         timeline.playhead = ms
         timeline.invalidate()
     }
 
     private fun select(index: Int) {
+        val moved = selected != index
         selected = index
         timeline.selected = index
         timeline.invalidate()
+        if (moved && (tool == 1 || tool == 2)) showPanel(tool)
     }
 
     private fun save() {
@@ -397,14 +455,21 @@ class EditorActivity : Activity() {
         }
         when (index) {
             0 -> cutPanel()
-            1 -> textPanel()
-            2 -> assetPanel()
-            else -> framePanel()
+            1 -> clipPanel()
+            2 -> colorPanel()
+            3 -> textPanel()
+            4 -> assetPanel()
+            else -> canvasPanel()
         }
     }
 
     private fun cutPanel() {
-        add(button(if (video == null) "Pilih video" else "Ganti video") { pick("video/*", REQUEST_VIDEO) })
+        if (video == null) {
+            add(button("Pilih video") { pickVideos(REQUEST_ADD) })
+        } else {
+            add(button("Tambah video") { pickVideos(REQUEST_ADD) })
+            add(button("Mulai ulang dengan video lain") { pick("video/*", REQUEST_VIDEO) })
+        }
         add(button("Belah di sini") {
             val next = EditParts.split(history.parts, position())
             if (next == null) toast("Terlalu dekat dengan ujung bagian.") else change(next)
@@ -418,6 +483,15 @@ class EditorActivity : Activity() {
             if (next == null) toast("Hanya bagian yang bersambungan di video asli yang bisa digabung.")
             else change(next)
         })
+        add(button("Pangkas awal sampai sini") {
+            edit(EditParts.trimStart(history.parts, position()), "Terlalu dekat dengan ujung bagian.")
+        })
+        add(button("Pangkas akhir dari sini") {
+            edit(EditParts.trimEnd(history.parts, position()), "Terlalu dekat dengan ujung bagian.")
+        })
+        add(button("Duplikat bagian") { edit(EditParts.duplicate(history.parts, selected), "Pilih bagian dulu.") })
+        add(button("Pindah ke kiri") { shiftPart(-1) })
+        add(button("Pindah ke kanan") { shiftPart(1) })
         add(label("Semua bagian disambung jadi satu video saat Ekspor."))
         add(button("Subtitle (layar lama)") { startActivity(Intent(this, MainActivity::class.java)) })
     }
@@ -425,6 +499,64 @@ class EditorActivity : Activity() {
     private fun change(next: List<EditParts.Part>) {
         history.change(next)
         refresh()
+    }
+
+    private fun edit(next: List<EditParts.Part>?, problem: String) {
+        if (ExportState.running) return
+        if (next == null) toast(problem) else change(next)
+    }
+
+    private fun shiftPart(step: Int) {
+        val next = EditParts.move(history.parts, selected, step) ?: return toast("Sudah di ujung.")
+        selected += step
+        change(next)
+    }
+
+    private fun adjust(edit: (EditParts.Look) -> EditParts.Look) =
+        change(EditParts.look(history.parts, selected, edit))
+
+    /** Baris "nama: nilai" dengan tombol kurang dan tambah. */
+    private fun stepper(name: String, value: String, down: () -> Unit, up: () -> Unit) {
+        add(label("$name: $value"))
+        val row = LinearLayout(this)
+        row.addView(button("\u2212", down), LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(button("+", up), LinearLayout.LayoutParams(0, -2, 1f))
+        add(row)
+    }
+
+    private fun clipPanel() {
+        val look = history.parts.getOrNull(selected)?.look ?: return add(label("Pilih video dulu."))
+        add(label("Bagian ${selected + 1}"))
+        fun speedStep(step: Int) = adjust {
+            val i = EditParts.SPEEDS.indexOf(it.speed)
+            it.copy(speed = EditParts.SPEEDS[(i + step).coerceIn(0, EditParts.SPEEDS.lastIndex)])
+        }
+        stepper("Kecepatan", "${look.speed / 100f}x", { speedStep(-1) }, { speedStep(1) })
+        fun volumeStep(by: Int) = adjust { it.copy(volume = (it.volume + by).coerceIn(0, 100)) }
+        stepper("Volume", "${look.volume}%", { volumeStep(-20) }, { volumeStep(20) })
+        add(button("Putar 90\u00b0 (${look.rotation}\u00b0)") { adjust { it.copy(rotation = (it.rotation + 90) % 360) } })
+        add(button(if (look.flip) "\u2713 Balik kiri-kanan" else "Balik kiri-kanan") { adjust { it.copy(flip = !it.flip) } })
+    }
+
+    private fun colorPanel() {
+        val look = history.parts.getOrNull(selected)?.look ?: return add(label("Pilih video dulu."))
+        add(label("Bagian ${selected + 1}. Pratinjau warna hanya perkiraan."))
+        fun bright(by: Int) = adjust { it.copy(brightness = (it.brightness + by).coerceIn(-50, 50)) }
+        stepper("Terang", "${look.brightness}", { bright(-5) }, { bright(5) })
+        fun contrast(by: Int) = adjust { it.copy(contrast = (it.contrast + by).coerceIn(-50, 50)) }
+        stepper("Kontras", "${look.contrast}", { contrast(-5) }, { contrast(5) })
+        fun saturate(by: Int) = adjust { it.copy(saturation = (it.saturation + by).coerceIn(-100, 100)) }
+        stepper("Saturasi", "${look.saturation}", { saturate(-10) }, { saturate(10) })
+        add(button("Pakai untuk semua bagian") {
+            change(history.parts.map {
+                it.copy(
+                    look = it.look.copy(
+                        brightness = look.brightness, contrast = look.contrast, saturation = look.saturation,
+                    ),
+                )
+            })
+        })
+        add(button("Warna asli") { adjust { it.copy(brightness = 0, contrast = 0, saturation = 0) } })
     }
 
     private fun textPanel() {
@@ -503,21 +635,46 @@ class EditorActivity : Activity() {
         add(label("Geser gambar dengan jari di pratinjau."))
     }
 
-    private fun framePanel() {
-        val mode = FrameSettings.mode(this)
-        Framing.NAMES.forEachIndexed { i, name ->
-            add(button(if (i == mode) "\u2713 $name" else name) {
-                FrameSettings.save(this, i, FrameSettings.position(this))
-                redraw()
+    private fun setCanvas(choice: EditCanvas.Choice) {
+        EditSettings.save(this, choice)
+        screen.canvasChoice = choice
+        showPanel(tool)
+    }
+
+    private fun canvasPanel() {
+        val now = EditSettings.load(this)
+        add(label("Rasio"))
+        EditCanvas.RATIO_NAMES.forEachIndexed { i, name ->
+            add(button(if (i == now.ratio) "\u2713 $name" else name) { setCanvas(now.copy(ratio = i)) })
+        }
+        if (now.ratio != 0) {
+            add(button(if (now.crop) "Isi: penuhi (terpotong)" else "Isi: video utuh") {
+                setCanvas(now.copy(crop = !now.crop))
             })
+            if (now.crop) {
+                fun shift(by: Int) = setCanvas(now.copy(position = (now.position + by).coerceIn(0, 100)))
+                stepper("Posisi potong", "${now.position}", { shift(-10) }, { shift(10) })
+            }
         }
-        if (mode != Framing.CROP) return
-        fun shift(by: Int) {
-            FrameSettings.save(this, mode, (FrameSettings.position(this) + by).coerceIn(0, 100))
-            screen.reload()
+        add(label("Ekspor (MP4 H.264)"))
+        val res = if (now.resolution == 0) "Asli" else "${now.resolution}p"
+        add(button("Resolusi: $res") {
+            val i = EditCanvas.RESOLUTIONS.indexOf(now.resolution)
+            setCanvas(now.copy(resolution = EditCanvas.RESOLUTIONS[(i + 1) % EditCanvas.RESOLUTIONS.size]))
+        })
+        add(button("Kualitas: ${EditCanvas.QUALITY_NAMES[now.quality]}") {
+            setCanvas(now.copy(quality = (now.quality + 1) % EditCanvas.QUALITY_NAMES.size))
+        })
+        // Perkiraan hanya bisa dihitung bila ukuran dan kualitasnya ditentukan.
+        if (now.quality != 0 && now.resolution != 0) {
+            val ratio = EditCanvas.frameRatio(now, screen.videoRatio)
+            if (ratio > 0f) {
+                val short = now.resolution
+                val long = (short * maxOf(ratio, 1f / ratio)).toInt()
+                val mb = EditCanvas.megabytes(EditCanvas.bitrate(now.quality, short, long), EditParts.total(history.parts))
+                add(label("Perkiraan ukuran: ${"%.0f".format(mb)} MB"))
+            }
         }
-        add(button("Geser potongan ke kiri") { shift(-10) })
-        add(button("Geser potongan ke kanan") { shift(10) })
     }
 
     private fun redraw() {
@@ -552,11 +709,63 @@ class EditorActivity : Activity() {
         startActivityForResult(intent, request)
     }
 
+    private fun pickVideos(request: Int) {
+        if (ExportState.running) return
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "video/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, request)
+    }
+
+    /** Video baru disisipkan berurutan sesudah bagian yang dipilih. */
+    private fun addVideos(uris: List<Uri>) {
+        var rest = uris
+        if (video == null) {
+            val first = uris.firstOrNull { durationOf(it) > 0 } ?: return toast("Video itu tidak bisa dibaca.")
+            keep(first)
+            ProjectFiles.prefs(this).edit().putString(ProjectFiles.KEY_VIDEO, first.toString()).remove(KEY_PARTS).apply()
+            EditSettings.clearSources(this)
+            load()
+            rest = uris - first
+        }
+        if (rest.isEmpty()) return showPanel(tool)
+        var parts = history.parts
+        var after = selected
+        var failed = 0
+        for (uri in rest) {
+            val duration = durationOf(uri)
+            if (duration <= 0) {
+                failed++
+                continue
+            }
+            keep(uri)
+            val part = EditParts.Part(0, duration, source = EditSettings.addSource(this, uri))
+            parts = EditParts.insert(parts, after, part)
+            after++
+        }
+        sources = EditSettings.sources(this)
+        change(parts)
+        if (failed > 0) toast("$failed video tidak bisa dibaca.")
+    }
+
+    private fun keep(uri: Uri) {
+        runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    }
+
     @Deprecated("Dipakai agar tetap ringan tanpa AndroidX")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        val uri = data?.data ?: return
         if (resultCode != RESULT_OK || ExportState.running) return
+        if (requestCode == REQUEST_ADD) {
+            val clip = data?.clipData
+            val picked = if (clip != null) (0 until clip.itemCount).map { clip.getItemAt(it).uri }
+            else listOfNotNull(data?.data)
+            return addVideos(picked)
+        }
+        val uri = data?.data ?: return
         if (requestCode == REQUEST_SOUND || requestCode == REQUEST_MUSIC) {
             runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             Layers.add(this, requestCode == REQUEST_MUSIC, uri)
@@ -641,5 +850,6 @@ class EditorActivity : Activity() {
         const val REQUEST_IMAGE = 2002
         const val REQUEST_SOUND = 2003
         const val REQUEST_MUSIC = 2004
+        const val REQUEST_ADD = 2005
     }
 }

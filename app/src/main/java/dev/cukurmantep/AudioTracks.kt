@@ -18,18 +18,18 @@ object Layers {
     /** Satu lapisan musik (diulang) atau sound (sekali putar). */
     data class Audio(val id: Int, val music: Boolean, val uri: Uri)
 
-    fun audio(c: Context): List<Audio> = prefs(c).getString("audio", "")!!.lines().mapNotNull {
+    fun audio(c: Context): List<Audio> = prefs(c).getString("lyr_audio", "")!!.lines().mapNotNull {
         val f = it.split("\t")
         if (f.size == 3) Audio(f[0].toInt(), f[1] == "m", Uri.parse(f[2])) else null
     }
 
     private fun store(c: Context, list: List<Audio>) = prefs(c).edit()
-        .putString("audio", list.joinToString("\n") { "${it.id}\t${if (it.music) "m" else "s"}\t${it.uri}" })
+        .putString("lyr_audio", list.joinToString("\n") { "${it.id}\t${if (it.music) "m" else "s"}\t${it.uri}" })
         .apply()
 
     fun add(c: Context, music: Boolean, uri: Uri) {
-        val id = prefs(c).getInt("next", 10)
-        prefs(c).edit().putInt("next", id + 1).putInt("vol$id", if (music) 40 else 100).apply()
+        val id = prefs(c).getInt("lyr_next", 10)
+        prefs(c).edit().putInt("lyr_next", id + 1).putInt("lyr_vol$id", if (music) 40 else 100).apply()
         store(c, audio(c) + Audio(id, music, uri))
     }
 
@@ -38,13 +38,14 @@ object Layers {
     fun name(c: Context, a: Audio) =
         (if (a.music) "Musik " else "Sound ") + (audio(c).filter { it.music == a.music }.indexOf(a) + 1)
 
-    private fun prefs(c: Context) = c.getSharedPreferences("lapisan", Context.MODE_PRIVATE)
-    fun on(c: Context, i: Int) = prefs(c).getBoolean("on$i", true)
-    fun toggle(c: Context, i: Int) = prefs(c).edit().putBoolean("on$i", !on(c, i)).apply()
-    fun volume(c: Context, i: Int) = prefs(c).getInt("vol$i", 100)
+    /** Disimpan di meja proyek, jadi ikut berganti saat ganti proyek. */
+    private fun prefs(c: Context) = ProjectFiles.prefs(c)
+    fun on(c: Context, i: Int) = prefs(c).getBoolean("lyr_on$i", true)
+    fun toggle(c: Context, i: Int) = prefs(c).edit().putBoolean("lyr_on$i", !on(c, i)).apply()
+    fun volume(c: Context, i: Int) = prefs(c).getInt("lyr_vol$i", 100)
     fun nextVolume(c: Context, i: Int) {
         val v = volume(c, i)
-        prefs(c).edit().putInt("vol$i", if (v <= 0) 100 else maxOf(v - 20, 0)).apply()
+        prefs(c).edit().putInt("lyr_vol$i", if (v <= 0) 100 else maxOf(v - 20, 0)).apply()
     }
     fun gain(percent: Int): List<AudioProcessor> {
         if (percent >= 100) return emptyList()

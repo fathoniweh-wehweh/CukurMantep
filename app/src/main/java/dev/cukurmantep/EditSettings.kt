@@ -1,0 +1,54 @@
+package dev.cukurmantep
+
+import android.content.Context
+import android.net.Uri
+import dev.cukurmantep.plan.EditCanvas
+import dev.cukurmantep.plan.Framing
+
+/** Kanvas dan ekspor editor, disimpan per proyek. */
+object EditSettings {
+    fun load(context: Context): EditCanvas.Choice {
+        val prefs = ProjectFiles.prefs(context)
+        // Proyek lama: ikuti pilihan bingkai yang sudah ada.
+        val old = FrameSettings.mode(context)
+        return EditCanvas.Choice(
+            ratio = prefs.getInt("edit_ratio", if (old == Framing.ORIGINAL) 0 else 1),
+            crop = prefs.getBoolean("edit_crop", old == Framing.CROP),
+            position = prefs.getInt("edit_position", FrameSettings.position(context)),
+            resolution = prefs.getInt("edit_resolution", 0),
+            quality = prefs.getInt("edit_quality", 0),
+        )
+    }
+
+    /** Semua video di garis waktu: video utama dulu, lalu tambahan. Nomornya tidak pernah bergeser. */
+    fun sources(context: Context): List<Uri> {
+        val prefs = ProjectFiles.prefs(context)
+        val main = prefs.getString(ProjectFiles.KEY_VIDEO, null) ?: return emptyList()
+        val more = prefs.getString("edit_sources", "").orEmpty().lines().filter { it.isNotBlank() }
+        return (listOf(main) + more).map { Uri.parse(it) }
+    }
+
+    /** Daftarkan video tambahan; hasilnya nomor video itu di [sources]. */
+    fun addSource(context: Context, uri: Uri): Int {
+        val all = sources(context)
+        val found = all.indexOf(uri)
+        if (found >= 0) return found
+        val more = (all.drop(1) + uri).joinToString("\n")
+        ProjectFiles.prefs(context).edit().putString("edit_sources", more).apply()
+        return all.size
+    }
+
+    fun clearSources(context: Context) {
+        ProjectFiles.prefs(context).edit().remove("edit_sources").apply()
+    }
+
+    fun save(context: Context, choice: EditCanvas.Choice) {
+        ProjectFiles.prefs(context).edit()
+            .putInt("edit_ratio", choice.ratio)
+            .putBoolean("edit_crop", choice.crop)
+            .putInt("edit_position", choice.position)
+            .putInt("edit_resolution", choice.resolution)
+            .putInt("edit_quality", choice.quality)
+            .apply()
+    }
+}
