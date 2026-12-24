@@ -78,6 +78,7 @@ class ProjectListActivity : Activity() {
         val status = when {
             item.video == null -> "Belum ada video"
             video == null -> "Video tidak bisa dibuka, pilih ulang"
+            item.editor -> "Siap diedit"
             item.cuts == 0 -> "Potongan belum disetujui"
             else -> "${item.cuts} potongan disetujui"
         }
@@ -121,8 +122,11 @@ class ProjectListActivity : Activity() {
         // Proses di latar menulis ke proyek aktif, jadi tidak boleh diganti di tengah jalan.
         if (busy() && !item.active) return toast("Tunggu transkripsi atau render selesai dulu.")
         if (!ProjectLibrary.open(this, item.id)) return toast("Proyek gagal dibuka. Cek ruang penyimpanan.")
-        startActivity(Intent(this, MainActivity::class.java))
+        startActivity(Intent(this, screenFor(item.editor)))
     }
+
+    private fun screenFor(editor: Boolean) =
+        if (editor) EditorActivity::class.java else MainActivity::class.java
 
     private fun askName() {
         if (busy()) return toast("Tunggu transkripsi atau render selesai dulu.")
@@ -150,7 +154,7 @@ class ProjectListActivity : Activity() {
                 !ProjectLibrary.create(this, name, editor) -> toast("Gagal membuat proyek. Cek ruang penyimpanan.")
                 else -> {
                     dialog.dismiss()
-                    startActivity(Intent(this, MainActivity::class.java))
+                    startActivity(Intent(this, screenFor(editor)))
                 }
             }
         }

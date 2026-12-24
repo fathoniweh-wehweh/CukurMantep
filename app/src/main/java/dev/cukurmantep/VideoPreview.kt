@@ -58,6 +58,9 @@ class VideoPreview(context: Context) : FrameLayout(context) {
     private var subtitle = SubtitleStyle.load(context)
     private var header = SubtitleStyle.load(context, SubtitleStyle.HEADER)
 
+    /** false: tidak menampilkan contoh teks (dipakai editor). */
+    var sampleHeader = true
+
     /** Diisi layar tata letak: benda bisa digeser dengan jari, lalu fungsi ini dipanggil. */
     var onMoved: (() -> Unit)? = null
 
@@ -174,7 +177,7 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         }
         val real = HeaderLayout.lines(HeaderText.load(context), title)
         // Di layar tata letak ada contoh, supaya posisinya bisa diatur sebelum teks diisi.
-        val lines = if (real.isEmpty() && onMoved != null) listOf("Contoh teks wajib") else real
+        val lines = if (real.isEmpty() && onMoved != null && sampleHeader) listOf("Contoh teks wajib") else real
         if (sample.isNotEmpty()) {
             val position = HeaderLayout.subtitlePosition(
                 subtitle.position, real.isNotEmpty() && header.position == Placement.TOP,

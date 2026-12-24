@@ -24,6 +24,7 @@ import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
@@ -33,6 +34,7 @@ import dev.cukurmantep.plan.CaptionText
 import dev.cukurmantep.plan.CutList
 import dev.cukurmantep.plan.Clip
 import dev.cukurmantep.plan.DecodeResult
+import dev.cukurmantep.plan.EditParts
 import dev.cukurmantep.plan.Framing
 import dev.cukurmantep.plan.HeaderLayout
 import dev.cukurmantep.plan.Placement
@@ -64,6 +66,8 @@ class ExportService : Service() {
         val trim: LongRange?,
         val clip: Clip? = null,
         val cut: RenderedClip? = null,
+        /** Terisi pada ekspor editor: bagian video yang disambung berurutan. */
+        val parts: List<EditParts.Part>? = null,
     )
 
     private val ui = Handler(Looper.getMainLooper())
@@ -118,9 +122,11 @@ class ExportService : Service() {
         replaced = emptySet()
         cutting = intent?.hasExtra(EXTRA_CUT_START) == true
         sub = if (cutting) ProjectFolder.READY else ProjectFolder.FINAL
+        val edit = intent?.getStringExtra(EXTRA_EDIT)
         folder = ProjectFiles.folder(this)
 
         val error = if (intent == null) "Gagal: perintah render kosong." else if (cutting) prepareCut(intent)
+        else if (edit != null) prepareEdit(edit)
         else prepareFinal(intent.getStringExtra(EXTRA_FILE).orEmpty())
         if (error != null) {
             finish(error)
@@ -153,6 +159,16 @@ class ExportService : Service() {
             project = ProjectLibrary.activeId(this),
         )
         jobs = listOf(Job(source, start, start..end, cut = record))
+        return null
+    }
+
+    private fun prepareEdit(raw: String): String? {
+        val video = ProjectFiles.prefs(this).getString(ProjectFiles.KEY_VIDEO, null)
+            ?: return "Gagal: video sumber tidak ditemukan."
+        source = Uri.parse(video)
+        val parts = EditParts.parse(raw)
+        if (parts.isEmpty()) return "Gagal: tidak ada bagian video."
+        jobs = listOf(Job(source, 0L, null, parts = parts))
         return null
     }
 
@@ -235,34 +251,56 @@ class ExportService : Service() {
                 })
                 .build()
             transformer = t
-            val edited = EditedMediaItem.Builder(builder.build())
-            val effects = ArrayList<Effect>()
-            val overlays = ArrayList<TextureOverlay>()
-            val clip = job.clip
-            if (clip == null) {
-                // Tahap potong: bingkai dulu, baru gambar, supaya letaknya dihitung dari video hasil.
-                effects.addAll(frameEffects())
-                Ornaments.load(this).forEach { overlays += OrnamentOverlay(it) }
+            val parts = job.parts
+            if (parts == null) {
+                t.start(editedItem(builder.build(), job), temp.absolutePath)
             } else {
-                // Tahap final: bingkai dan gambar sudah ada di file klip.
-                val header = HeaderLayout.lines(HeaderText.load(this), clip.contextText)
-                if (clip.subtitles.isNotEmpty()) {
-                    val style = SubtitleStyle.load(this)
-                    val position = HeaderLayout.subtitlePosition(
-                        style.position,
-                        header.isNotEmpty() && SubtitleStyle.load(this, SubtitleStyle.HEADER).position == Placement.TOP,
-                    )
-                    overlays += SubtitleOverlay(this, clip, style.copy(position = position))
+                val items = parts.map {
+                    val item = MediaItem.Builder().setUri(job.input).setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(it.startMs)
+                            .setEndPositionMs(it.endMs)
+                            .build(),
+                    ).build()
+                    editedItem(item, job)
                 }
-                if (header.isNotEmpty()) overlays += HeaderOverlay(this, header)
+                t.start(Composition.Builder(listOf(EditedMediaItemSequence(items))).build(), temp.absolutePath)
             }
-            if (overlays.isNotEmpty()) effects += OverlayEffect(overlays)
-            if (effects.isNotEmpty()) edited.setEffects(Effects(emptyList(), effects))
-            t.start(edited.build(), temp.absolutePath)
         } catch (e: Exception) {
             transformer = null
             finish("Gagal merender: ${e.message ?: e.javaClass.simpleName}")
         }
+    }
+
+    private fun editedItem(media: MediaItem, job: Job): EditedMediaItem {
+        val edited = EditedMediaItem.Builder(media)
+        val effects = ArrayList<Effect>()
+        val overlays = ArrayList<TextureOverlay>()
+        val clip = job.clip
+        if (clip == null) {
+            // Tahap potong dan editor: bingkai dulu, baru gambar, supaya letaknya dihitung dari video hasil.
+            effects.addAll(frameEffects())
+            Ornaments.load(this).forEach { overlays += OrnamentOverlay(it) }
+            if (job.parts != null) {
+                val header = HeaderLayout.lines(HeaderText.load(this), "")
+                if (header.isNotEmpty()) overlays += HeaderOverlay(this, header)
+            }
+        } else {
+            // Tahap final: bingkai dan gambar sudah ada di file klip.
+            val header = HeaderLayout.lines(HeaderText.load(this), clip.contextText)
+            if (clip.subtitles.isNotEmpty()) {
+                val style = SubtitleStyle.load(this)
+                val position = HeaderLayout.subtitlePosition(
+                    style.position,
+                    header.isNotEmpty() && SubtitleStyle.load(this, SubtitleStyle.HEADER).position == Placement.TOP,
+                )
+                overlays += SubtitleOverlay(this, clip, style.copy(position = position))
+            }
+            if (header.isNotEmpty()) overlays += HeaderOverlay(this, header)
+        }
+        if (overlays.isNotEmpty()) effects += OverlayEffect(overlays)
+        if (effects.isNotEmpty()) edited.setEffects(Effects(emptyList(), effects))
+        return edited.build()
     }
 
     private fun frameEffects(): List<Effect> {
@@ -296,16 +334,21 @@ class ExportService : Service() {
     /** Salin hasil ke galeri di thread terpisah, lalu lanjut ke klip berikutnya. */
     private fun save(temp: File, job: Job) {
         Thread {
-            val range = "${fileTime(job.startMs)}-${fileTime(job.cut?.endMs ?: job.clip!!.endMs)}"
-            val prefix = if (job.cut != null) "potongan" else "klip"
-            val saved = copyToGallery(temp, "${prefix}_${range}_$stamp.mp4")
+            val name = if (job.parts != null) {
+                "edit_$stamp.mp4"
+            } else {
+                val range = "${fileTime(job.startMs)}-${fileTime(job.cut?.endMs ?: job.clip!!.endMs)}"
+                val prefix = if (job.cut != null) "potongan" else "klip"
+                "${prefix}_${range}_$stamp.mp4"
+            }
+            val saved = copyToGallery(temp, name)
             temp.delete()
             ui.post {
                 if (!active) return@post
                 val recorded = saved != null &&
                     (job.cut == null || ClipStore.add(this, job.cut.copy(file = saved.toString()), replaced))
                 if (!recorded) return@post finish("Gagal menyimpan klip. Cek ruang penyimpanan.")
-                if (job.cut == null) ClipStore.markDone(this, job.input.toString(), "1")
+                if (job.cut == null && job.parts == null) ClipStore.markDone(this, job.input.toString(), "1")
                 done++
                 index++
                 exportNext()
@@ -356,7 +399,7 @@ class ExportService : Service() {
     private fun report(percent: Int) {
         if (index >= jobs.size) return
         val suffix = if (percent >= 0) " $percent%" else ""
-        val text = if (cutting) "Memotong klip...$suffix" else "Render final ${index + 1}/${jobs.size}...$suffix"
+        val text = if (cutting) "Memotong klip...$suffix" else if (jobs[index].parts != null) "Mengekspor video...$suffix" else "Render final ${index + 1}/${jobs.size}...$suffix"
         ExportState.text = text
         ExportState.percent = (index * 100 + percent.coerceAtLeast(0)) / jobs.size
         manager().notify(NOTIF_ID, progressNotification(text, percent))
@@ -420,6 +463,7 @@ class ExportService : Service() {
         const val EXTRA_CUT_TITLE = "cut_title"
         const val EXTRA_REPLACED = "replaced"
         const val EXTRA_FILE = "clip_file"
+        const val EXTRA_EDIT = "edit_parts"
         private const val CHANNEL_ID = "proses"
         private const val NOTIF_ID = 3
         private const val DONE_ID = 4

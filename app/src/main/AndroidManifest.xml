@@ -30,6 +30,12 @@
             android:exported="false"
             android:launchMode="singleTop" />
         <activity
+            android:name=".EditorActivity"
+            android:exported="false"
+            android:theme="@style/TemaEditor"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode" />
+        <activity
             android:name=".CutActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize"
