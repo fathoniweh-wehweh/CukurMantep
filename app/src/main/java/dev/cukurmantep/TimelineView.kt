@@ -7,6 +7,8 @@ import android.graphics.Paint
 import android.view.MotionEvent
 import android.view.View
 import dev.cukurmantep.plan.Cut
+import dev.cukurmantep.plan.CutList
+import dev.cukurmantep.plan.Ruler
 import kotlin.math.abs
 
 /**
@@ -33,7 +35,8 @@ class TimelineView(context: Context, private val draggable: Boolean) : View(cont
     private fun x(ms: Long) = (ms - from).toFloat() / (to - from).coerceAtLeast(1) * width
 
     override fun onDraw(canvas: Canvas) {
-        val h = height.toFloat()
+        // Bagian bawah dipakai mistar waktu.
+        val h = height - RULER * density
         paint.color = Color.parseColor("#DCE3E1")
         canvas.drawRect(0f, h * 0.2f, width.toFloat(), h * 0.8f, paint)
         paint.textSize = 12 * density
@@ -42,7 +45,7 @@ class TimelineView(context: Context, private val draggable: Boolean) : View(cont
             val left = x(c.startMs)
             val right = x(c.endMs)
             paint.color = Color.parseColor(when {
-                i == selected -> "#00695C"
+                i == selected -> "#F48FB1"
                 i % 2 == 0 -> "#80A8A0"
                 else -> "#5F8F86"
             })
@@ -54,21 +57,21 @@ class TimelineView(context: Context, private val draggable: Boolean) : View(cont
             val left = x(c.startMs)
             val right = x(c.endMs)
             val yellow = used.any { minOf(it.last, c.endMs) - maxOf(it.first, c.startMs) > (c.endMs - c.startMs) / 2 }
-            // Garis bawah gelap supaya klip terpilih tetap terlihat walau sudah kuning.
+            // Garis bawah pink tua supaya klip terpilih tetap terlihat walau sudah kuning.
             if (i == selected) {
-                paint.color = Color.parseColor("#004D40")
-                canvas.drawRect(left, h * 0.68f, right, h * 0.8f, paint)
+                paint.color = Color.parseColor("#C2185B")
+                canvas.drawRect(left, h * 0.66f, right, h * 0.8f, paint)
             }
             // Sekat antar potongan.
             paint.color = Color.WHITE
             canvas.drawRect(left, h * 0.2f, left + density, h * 0.8f, paint)
             val label = if (draggable) "Clip ${i + 1}" else "${i + 1}"
             if (right - left > paint.measureText(label)) {
-                paint.color = if (yellow) Color.BLACK else Color.WHITE
+                paint.color = if (yellow || i == selected) Color.BLACK else Color.WHITE
                 canvas.drawText(label, (left + right) / 2, h / 2 + 4 * density, paint)
             }
             if (draggable && i == selected) {
-                paint.color = Color.parseColor("#004D40")
+                paint.color = Color.parseColor("#C2185B")
                 canvas.drawRect(left - 4 * density, 0f, left + 4 * density, h, paint)
                 canvas.drawRect(right - 4 * density, 0f, right + 4 * density, h, paint)
             }
@@ -76,6 +79,29 @@ class TimelineView(context: Context, private val draggable: Boolean) : View(cont
         paint.color = Color.RED
         val p = x(playhead)
         canvas.drawRect(p - density, 0f, p + density, h, paint)
+        drawRuler(canvas, h)
+    }
+
+    private fun drawRuler(canvas: Canvas, top: Float) {
+        val span = (to - from).coerceAtLeast(1)
+        val step = Ruler.step(span, width.toFloat(), 64 * density)
+        paint.color = Color.parseColor("#5A6663")
+        paint.textSize = 10 * density
+        // Garis kecil lima kali lebih rapat daripada angkanya.
+        val small = step / 5
+        var ms = (from + small - 1) / small * small
+        while (ms <= to) {
+            val at = x(ms).coerceIn(0f, width - density)
+            val major = ms % step == 0L
+            canvas.drawRect(at, top, at + density, top + (if (major) 5 else 3) * density, paint)
+            if (major) {
+                val label = CutList.time(ms)
+                val half = paint.measureText(label) / 2
+                // Angka di ujung digeser ke dalam supaya tidak terpotong.
+                canvas.drawText(label, at.coerceIn(half, maxOf(half, width - half)), height - 2 * density, paint)
+            }
+            ms += small
+        }
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -99,5 +125,10 @@ class TimelineView(context: Context, private val draggable: Boolean) : View(cont
             }
         }
         return true
+    }
+
+    private companion object {
+        /** Tinggi mistar dalam dp. */
+        const val RULER = 18
     }
 }

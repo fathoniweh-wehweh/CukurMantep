@@ -24,6 +24,9 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.ScrollView
+import android.text.TextUtils
+import android.view.MotionEvent
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -31,6 +34,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import dev.cukurmantep.plan.Cut
 import dev.cukurmantep.plan.CutList
+import dev.cukurmantep.plan.ManualCut
 import dev.cukurmantep.plan.PlanValidator
 import dev.cukurmantep.plan.RenderedClip
 import dev.cukurmantep.plan.TranscriptMerge
@@ -48,6 +52,8 @@ class CutActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var count: TextView
     private lateinit var jumpInput: EditText
+    private lateinit var manualInput: EditText
+    private var manualShown = ""
     private lateinit var list: ListView
     private lateinit var rows: ArrayAdapter<String>
     private lateinit var screen: VideoPreview
@@ -55,6 +61,7 @@ class CutActivity : Activity() {
     private lateinit var body: LinearLayout
     private lateinit var topPane: LinearLayout
     private lateinit var sidePane: LinearLayout
+    private lateinit var sideScroll: ScrollView
     private lateinit var timelines: LinearLayout
     private var fullHeight = 0
 
@@ -191,34 +198,67 @@ class CutActivity : Activity() {
         rows = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
                 super.getView(position, convertView, parent).apply {
+                    // Satu clip satu baris, supaya tiga baris selalu pas.
+                    (this as TextView).apply {
+                        textSize = 14f
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    }
                     val cut = cuts.getOrNull(position)
                     setBackgroundColor(
                         when {
-                            position == selected -> Color.parseColor("#B2DFDB")
+                            position == selected -> Color.parseColor("#F8BBD0")
                             cut != null && usedShare(cut) > 0.5 -> Color.parseColor("#FFE082")
                             else -> Color.TRANSPARENT
                         },
                     )
                 }
         }
-        list = ListView(this).apply {
+        list = object : ListView(this) {
+            // Di dalam bagian yang juga bisa digulir, jari di daftar menggulir daftarnya.
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) parent?.requestDisallowInterceptTouchEvent(true)
+                return super.dispatchTouchEvent(event)
+            }
+        }.apply {
             adapter = rows
             setOnItemClickListener { _, _, position, _ -> goTo(position) }
         }
+        manualInput = EditText(this).apply {
+            hint = "clip 1 01:00-02:30"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            setOnEditorActionListener { _, _, _ ->
+                applyManual()
+                true
+            }
+        }
+        val manualRow = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(manualInput, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(button("Terapkan") { applyManual() }, LinearLayout.LayoutParams(-2, -2))
+        }
+        val manualHelp = TextView(this).apply {
+            textSize = 12f
+            text = "Atur waktu manual. Nomor yang ada = ubah clip itu; tanpa nomor = clip baru."
+        }
         // Bagian atas tidak ikut digulir, jadi video selalu terlihat.
         val timelines = column(info, overview, detail, transport)
-        overview.layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(this, 32))
-        detail.layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(this, 48)).apply { topMargin = Ui.dp(this@CutActivity, 6) }
+        overview.layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(this, 46))
+        detail.layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(this, 62)).apply { topMargin = Ui.dp(this@CutActivity, 6) }
         this.timelines = timelines
         topPane = column(screen, timelines)
-        sidePane = column(speeds, manage, renderButton, status, count, jumpRow, list)
-        list.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        sidePane = column(speeds, manage, renderButton, status, count, jumpRow, list, manualHelp, manualRow)
+        list.layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(this, 48) * LIST_ROWS + list.dividerHeight * (LIST_ROWS - 1))
+        sideScroll = ScrollView(this).apply { addView(sidePane) }
         body = LinearLayout(this).apply {
             fitsSystemWindows = true
+            // Supaya keyboard tidak terbuka sendiri dan fokus tidak pindah ke kolom lain.
+            isFocusableInTouchMode = true
             val pad = Ui.dp(this@CutActivity, 10)
             setPadding(pad, pad, pad, pad)
             addView(topPane)
-            addView(sidePane)
+            addView(sideScroll)
         }
         // Saat keyboard terbuka, garis waktu disembunyikan supaya kolom isian dan video muat.
         body.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
@@ -244,7 +284,7 @@ class CutActivity : Activity() {
         body.orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
         if (wide) {
             topPane.layoutParams = LinearLayout.LayoutParams(0, -1, 1.2f)
-            sidePane.layoutParams = LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = gap }
+            sideScroll.layoutParams = LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = gap }
             screen.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         } else {
             // Tablet punya ruang lebih, jadi videonya dibuat lebih besar daripada di HP.
@@ -252,7 +292,7 @@ class CutActivity : Activity() {
             val videoHeight = if (config.smallestScreenWidthDp >= 600) height * 2 / 5
             else minOf(Ui.dp(this, 210), height * 3 / 10)
             topPane.layoutParams = LinearLayout.LayoutParams(-1, -2)
-            sidePane.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            sideScroll.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
             screen.layoutParams = LinearLayout.LayoutParams(-1, videoHeight)
         }
         fullHeight = 0
@@ -301,6 +341,36 @@ class CutActivity : Activity() {
         jumpInput.setText("")
         jumpInput.clearFocus()
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(jumpInput.windowToken, 0)
+    }
+
+    private fun applyManual() {
+        when (val r = ManualCut.apply(cuts, manualInput.text.toString(), durationMs)) {
+            is ManualCut.Result.Error -> toast(r.message)
+            is ManualCut.Result.Ok -> {
+                cuts.clear()
+                cuts.addAll(r.cuts)
+                selected = r.index
+                stopAt = 0L
+                player.seekTo(cuts[selected].startMs)
+                manualInput.clearFocus()
+                getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(manualInput.windowToken, 0)
+                manualShown = ""
+                refresh()
+                toast(if (r.added) "Ditambahkan sebagai clip ${selected + 1}." else "Clip ${selected + 1} diubah.")
+            }
+        }
+    }
+
+    /** Kolom manual mengikuti clip terpilih, kecuali sedang diketik. */
+    private fun showManual() {
+        val c = cuts.getOrNull(selected)
+        val text = if (c == null) "" else "clip ${selected + 1} ${CutList.time(c.startMs)}-${CutList.time(c.endMs)}"
+        // Fokus tanpa mengubah apa pun bukan berarti sedang mengetik.
+        val typing = manualInput.hasFocus() && manualInput.text.toString() != manualShown
+        if (text != manualShown && !typing) {
+            manualShown = text
+            manualInput.setText(text)
+        }
     }
 
     private fun moveEdge(start: Boolean, ms: Long) {
@@ -377,13 +447,14 @@ class CutActivity : Activity() {
         rows.clear()
         cuts.forEachIndexed { i, c ->
             val mark = if (usedShare(c) > 0.5) "  \u2713 sudah dirender" else ""
-            val title = if (c.title.isEmpty()) "" else "\n${c.title}"
+            val title = if (c.title.isEmpty()) "" else "  ${c.title}"
             rows.add("Clip ${i + 1}   ${CutList.time(c.startMs)}-${CutList.time(c.endMs)}$mark$title")
         }
         rows.notifyDataSetChanged()
         // Daftar hanya digulir bila pilihan berganti, supaya tidak melawan jari.
         if (selected != listed && selected >= 0) list.smoothScrollToPosition(selected)
         listed = selected
+        showManual()
     }
 
     private fun showInfo() {
@@ -392,7 +463,8 @@ class CutActivity : Activity() {
         val rate = if (speed == 1f) "" else if (speed > 1f) " (5x cepat)" else " (5x lambat)"
         info.text = if (c == null) "Posisi $now$rate. Belum ada clip dipilih." else {
             val long = if (c.endMs - c.startMs > TranscriptMerge.MAX_CLIP_MS) " (lebih dari 3 menit: tidak bisa ditranskrip)" else ""
-            "Posisi $now$rate. Clip ${selected + 1}: ${(c.endMs - c.startMs) / 1000} dtk$long"
+            "Posisi $now$rate. Clip ${selected + 1}: ${CutList.time(c.startMs)}-${CutList.time(c.endMs)} " +
+                "(${(c.endMs - c.startMs) / 1000} dtk)$long"
         }
     }
 
@@ -538,5 +610,6 @@ class CutActivity : Activity() {
     companion object {
         const val EXTRA_RANGES = "ranges"
         const val EXTRA_DURATION = "duration"
+        private const val LIST_ROWS = 3
     }
 }
