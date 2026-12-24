@@ -512,9 +512,10 @@ class CutActivity : Activity() {
         if (old.isEmpty()) return startRender(cut, emptyList())
         val names = old.joinToString { "${CutList.time(it.startMs)}-${CutList.time(it.endMs)}" }
         AlertDialog.Builder(this)
-            .setTitle("Area ini sudah dipakai")
+            .setTitle(if (ProjectType.editor(this)) "Sudah pernah dibuat" else "Area ini sudah dipakai")
             .setMessage(
-                "Sebagian besar bagian ini sudah jadi klip ($names). Membuat klip baru sama dengan " +
+                if (ProjectType.editor(this)) "Sebagian besar bagian ini sudah jadi klip ($names). Ganti hasil lama?"
+                else "Sebagian besar bagian ini sudah jadi klip ($names). Membuat klip baru sama dengan " +
                     "upload ulang.\n\nKalau hasil lama belum diupload, kamu bisa menggantinya.",
             )
             .setPositiveButton("Ganti hasil lama") { _, _ -> startRender(cut, old.map { it.file }) }

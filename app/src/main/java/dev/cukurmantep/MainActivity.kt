@@ -169,11 +169,15 @@ class MainActivity : Activity() {
         prefs.getString(KEY_REQUIREMENT_FILES, "").orEmpty()
             .lines().filter { it.isNotEmpty() }.forEach { requirementFiles.add(Uri.parse(it)) }
 
+        val editorMode = ProjectType.editor(this)
+        if (editorMode) {
+            for (v in listOf(fileButton, requirementInput)) v.visibility = View.GONE
+        }
         val projectCard = Ui.card(
-            this, "Proyek dan prasyarat",
+            this, if (editorMode) "Video" else "Proyek dan prasyarat",
             nameInput, fileButton, fileInfo, clearFilesButton, requirementInput, pickButton, videoInfo, folderInfo,
         )
-        val linkCard = Ui.card(this, "Link video", linkInput)
+        val linkCard = Ui.card(this, if (editorMode) "Link video (opsional)" else "Link video", linkInput)
         val cutCard = Ui.card(this, "Perintah potong", modeGroup, aiBox, manualBox, preview, agreeButton)
         val version = TextView(this).apply {
             textSize = 12f
@@ -357,8 +361,9 @@ class MainActivity : Activity() {
     /** Kembali ke daftar proyek; isian disimpan lebih dulu oleh onPause. */
     private fun openHome() {
         startActivity(
-            Intent(this, HomeActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            Intent(this, ProjectListActivity::class.java)
+                .putExtra(ProjectListActivity.EXTRA_EDITOR, ProjectType.editor(this))
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
         )
         finish()
     }
@@ -394,10 +399,11 @@ class MainActivity : Activity() {
         val length = AI_LENGTHS[lengthSpinner.selectedItemPosition].second
         val seconds = if (length >= 0) length else lengthInput.text.toString().toIntOrNull() ?: 0
         if (length < 0 && seconds <= 0) return toast("Isi detik per klip.")
-        val requirements = requirementInput.text.toString().trim()
+        val editorMode = ProjectType.editor(this)
+        val requirements = if (editorMode) "" else requirementInput.text.toString().trim()
         saveInputs()
-        val files = ProjectFiles.files(this, requirement = true)
-        if (!confirmed && requirements.isEmpty() && files.isEmpty()) {
+        val files = if (editorMode) emptyList() else ProjectFiles.files(this, requirement = true)
+        if (!editorMode && !confirmed && requirements.isEmpty() && files.isEmpty()) {
             AlertDialog.Builder(this)
                 .setTitle("Belum ada syarat kampanye")
                 .setMessage("AI akan memilih momen tanpa aturan dari pemilik kampanye.")
@@ -411,7 +417,7 @@ class MainActivity : Activity() {
             return toast("Ada file syarat yang tidak bisa dibuka. Hapus lalu tambahkan lagi.")
         }
         archiveFiles()
-        val prompt = MomentPrompt.build(link, requirements, names.filterNotNull(), seconds)
+        val prompt = MomentPrompt.build(link, requirements, names.filterNotNull(), seconds, campaign = !editorMode)
         val clip = ClipData.newPlainText("Permintaan momen", prompt)
         (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
 
@@ -467,6 +473,11 @@ class MainActivity : Activity() {
     }
 
     private fun showRequirementFiles() {
+        if (ProjectType.editor(this)) {
+            fileInfo.visibility = View.GONE
+            clearFilesButton.visibility = View.GONE
+            return
+        }
         fileInfo.text = requirementFiles.joinToString("\n") { displayName(it) ?: "(file tidak bisa dibuka)" }
         val visible = if (requirementFiles.isEmpty()) View.GONE else View.VISIBLE
         fileInfo.visibility = visible

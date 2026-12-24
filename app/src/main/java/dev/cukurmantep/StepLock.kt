@@ -19,7 +19,8 @@ object StepLock {
     }
 
     fun locked(context: Context, step: Int): Boolean =
-        key(step)?.let { ProjectFiles.prefs(context).getBoolean(it, false) } ?: false
+        // Editor video biasa tidak punya aturan baku.
+        !ProjectType.editor(context) && key(step)?.let { ProjectFiles.prefs(context).getBoolean(it, false) } ?: false
 
     fun set(context: Context, step: Int, locked: Boolean) {
         key(step)?.let { ProjectFiles.prefs(context).edit().putBoolean(it, locked).apply() }

@@ -28,7 +28,9 @@ object ProjectLibrary {
     /** Pengaturan selera yang ikut dibawa ke proyek baru. */
     private val CARRIED = listOf("sub_", "head_", "cut_manual_mode", "ai_length", "ai_seconds")
 
-    class Item(val id: String, val name: String, val video: String?, val cuts: Int, val active: Boolean)
+    class Item(
+        val id: String, val name: String, val video: String?, val cuts: Int, val active: Boolean, val editor: Boolean,
+    )
 
     private fun state(context: Context) = context.getSharedPreferences(STATE, Context.MODE_PRIVATE)
     private fun root(context: Context) = File(context.filesDir, DIR)
@@ -66,6 +68,7 @@ object ProjectLibrary {
                 values[ProjectFiles.KEY_VIDEO] as? String,
                 (values[RenderPlan.KEY_RANGES] as? String).orEmpty().lines().count { it.isNotBlank() },
                 id == active,
+                values[ProjectType.KEY_EDITOR] as? Boolean ?: false,
             )
         }
     }
@@ -76,13 +79,14 @@ object ProjectLibrary {
         return list(context).any { ProjectFolder.name(it.name).equals(wanted, ignoreCase = true) }
     }
 
-    fun create(context: Context, name: String): Boolean {
+    fun create(context: Context, name: String, editor: Boolean): Boolean {
         if (!saveActive(context)) return false
         val id = newId()
         val target = dir(context, id).apply { mkdirs() }
         val values: MutableMap<String, Any?> = ProjectFiles.prefs(context).all
             .filterKeys { key -> CARRIED.any { key.startsWith(it) } }.toMutableMap()
         values[ProjectFiles.KEY_PROJECT] = name
+        values[ProjectType.KEY_EDITOR] = editor
         if (!PlannerInputStore.writeAtomic(File(target, PREFS_FILE), PrefsCodec.encode(values))) return false
         return load(context, id)
     }

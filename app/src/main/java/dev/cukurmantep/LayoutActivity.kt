@@ -127,7 +127,8 @@ class LayoutActivity : Activity() {
         sidePane = column(ScrollView(this).apply { addView(settings) })
         sidePane.getChildAt(0).layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         // Di luar bagian yang digulir, supaya selalu terlihat.
-        val lockLabel = if (StepLock.locked(this, Nav.LAYOUT)) "Lanjut ke Potong" else "Kunci tata letak dan lanjut"
+        val lockLabel = if (ProjectType.editor(this) || StepLock.locked(this, Nav.LAYOUT)) "Lanjut ke Potong"
+        else "Kunci tata letak dan lanjut"
         sidePane.addView(button(lockLabel) {
             StepLock.set(this, Nav.LAYOUT, true)
             Nav.open(this, Nav.CUT)
@@ -224,7 +225,8 @@ class LayoutActivity : Activity() {
     private fun buildAssetPanel(): LinearLayout {
         val prefs = ProjectFiles.prefs(this)
         headerInput = EditText(this).apply {
-            hint = "Teks wajib di atas video (boleh kosong)"
+            hint = if (ProjectType.editor(this@LayoutActivity)) "Teks di atas video (boleh kosong)"
+            else "Teks wajib di atas video (boleh kosong)"
             filters = arrayOf(InputFilter.LengthFilter(HeaderLayout.MAX_PERSISTENT_CHARS))
             setText(HeaderText.load(this@LayoutActivity))
             addTextChangedListener(object : TextWatcher {
@@ -240,7 +242,7 @@ class LayoutActivity : Activity() {
         }
         assetList = column()
         return column(
-            styleSection("Teks wajib", SubtitleStyle.HEADER),
+            styleSection(if (ProjectType.editor(this)) "Teks atas" else "Teks wajib", SubtitleStyle.HEADER),
             headerInput,
             heading("Gambar dan aset"),
             assetList,
@@ -326,7 +328,7 @@ class LayoutActivity : Activity() {
             assetList.addView(row)
             line.mapNotNull { it.first }.firstOrNull { it.id == opened }?.let { addDetail(it) }
         }
-        if (items.isEmpty()) assetList.addView(label("Tambahkan logo, ornamen, musik, atau teks dari pemilik kampanye."))
+        if (items.isEmpty()) assetList.addView(label("Tambahkan logo, ornamen, musik, atau teks."))
     }
 
     private fun mark(kind: AssetKind.Kind) = when (kind) {

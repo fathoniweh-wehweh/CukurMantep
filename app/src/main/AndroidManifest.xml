@@ -23,6 +23,9 @@
             </intent-filter>
         </activity>
         <activity
+            android:name=".ProjectListActivity"
+            android:exported="false" />
+        <activity
             android:name=".MainActivity"
             android:exported="false"
             android:launchMode="singleTop" />

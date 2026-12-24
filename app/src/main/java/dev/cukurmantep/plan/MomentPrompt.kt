@@ -13,7 +13,9 @@ object MomentPrompt {
         requirements: String = "",
         fileNames: List<String> = emptyList(),
         partSeconds: Int = 0,
+        campaign: Boolean = true,
     ): String {
+        if (!campaign) return plain(videoUrl, partSeconds)
         val sb = StringBuilder()
         sb.append("Tonton video ini: ").append(videoUrl.trim()).append("\n")
         sb.append("Pilih momen untuk dijadikan klip pendek SESUAI SYARAT KAMPANYE.\n\n")
@@ -47,5 +49,15 @@ object MomentPrompt {
             """.trimMargin(),
         )
         return sb.toString()
+    }
+
+    /** Editor video biasa: pilih momen menarik saja. Awal kalimatnya sama supaya tetap dikenali. */
+    private fun plain(videoUrl: String, partSeconds: Int): String {
+        val length = if (partSeconds > 0) "sekitar $partSeconds detik" else "30-90 detik"
+        return "Tonton video ini: " + videoUrl.trim() + "\n" +
+            "Pilih maksimal 10 momen paling menarik, tiap momen " + length + ", utuh dan tidak tumpang tindih.\n" +
+            "Bila videonya tidak bisa kamu buka, katakan itu dan berhenti. Jangan mengarang.\n" +
+            "Balas daftar momen satu per baris, persis format ini:\n" +
+            "02:10-03:05 | judul singkat"
     }
 }

@@ -12,6 +12,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.view.Gravity
 import android.view.View
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -20,6 +21,7 @@ import android.widget.Toast
 object Nav {
     private val LOCKED = Color.parseColor("#C2185B")
 
+    const val HOME = 0
     const val PROJECT = 1
     const val LAYOUT = 2
     const val CUT = 3
@@ -41,6 +43,16 @@ object Nav {
         val bar = activity.actionBar ?: return
         val wide = activity.resources.configuration.screenWidthDp >= 600
         val row = LinearLayout(activity)
+        // Rumah: kembali ke layar pembuka. Isian layar ini diperiksa dulu lewat [leave].
+        row.addView(
+            ImageView(activity).apply {
+                setImageResource(R.drawable.ic_rumah)
+                scaleType = ImageView.ScaleType.CENTER
+                contentDescription = "Beranda"
+                setOnClickListener { leave(HOME) { home(activity) } }
+            },
+            LinearLayout.LayoutParams(Ui.dp(activity, 40), -1),
+        )
         val tabs = NAMES.indices.map { i ->
             val step = i + 1
             TextView(activity).apply {
@@ -110,6 +122,14 @@ object Nav {
                 setLayerHeight(layers.lastIndex, Ui.dp(activity, 3))
             }
         }
+    }
+
+    private fun home(activity: Activity) {
+        activity.startActivity(
+            Intent(activity, HomeActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        )
+        activity.finish()
     }
 
     /** Pindah langkah dari tombol di dalam layar. */
