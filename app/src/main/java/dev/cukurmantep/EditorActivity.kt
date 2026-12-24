@@ -56,6 +56,7 @@ class EditorActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
 
     private var tickCount = 0
+    private val tracks by lazy { TrackPreview(this) }
     private var menuHidden = false
 
     /** Gambar dibaca dari penyimpanan, jadi cukup tiap 2 detik saja. */
@@ -71,6 +72,10 @@ class EditorActivity : Activity() {
             timeline.invalidate()
             playButton.text = if (player.playWhenReady) "Jeda" else "Putar"
             showExport()
+            player.volume = if (Layers.on(this@EditorActivity, Layers.VIDEO)) {
+                Layers.volume(this@EditorActivity, Layers.VIDEO) / 100f
+            } else 0f
+            tracks.sync(player.isPlaying, position())
             ui.postDelayed(this, 200)
         }
     }
@@ -157,7 +162,7 @@ class EditorActivity : Activity() {
             setPadding(pad, pad, pad, pad)
         }
         // Garis waktu berlapis; lebih pendek bila layarnya rendah (HP mendatar).
-        val track = Ui.dp(this, if (config.screenHeightDp < 500) 110 else 170)
+        val track = Ui.dp(this, if (config.screenHeightDp < 500) 150 else 210)
         root.addView(actions)
         if (wide) {
             // Kiri: menu dan isinya. Kanan: pratinjau besar.
@@ -355,6 +360,16 @@ class EditorActivity : Activity() {
     }
 
     private fun assetPanel() {
+        for ((i, code) in listOf(Layers.SOUND to REQUEST_SOUND, Layers.MUSIC to REQUEST_MUSIC)) {
+            val name = Layers.NAMES[i]
+            add(button(if (Layers.file(this, i) == null) "Tambah $name" else "Ganti $name") { pick("audio/*", code) })
+            if (Layers.file(this, i) != null) {
+                add(button("Hapus $name") {
+                    Layers.setFile(this, i, null)
+                    showPanel(tool)
+                })
+            }
+        }
         add(button("Tambah gambar") {
             if (Ornaments.list(this).size >= Ornaments.MAX) toast("Maksimal ${Ornaments.MAX} gambar di video.")
             else pick("image/*", REQUEST_IMAGE)
@@ -428,7 +443,11 @@ class EditorActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data ?: return
         if (resultCode != RESULT_OK || ExportState.running) return
-        if (requestCode == REQUEST_IMAGE) {
+        if (requestCode == REQUEST_SOUND || requestCode == REQUEST_MUSIC) {
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            Layers.setFile(this, if (requestCode == REQUEST_SOUND) Layers.SOUND else Layers.MUSIC, uri)
+            showPanel(tool)
+        } else if (requestCode == REQUEST_IMAGE) {
             if (!Ornaments.add(this, uri)) toast("File itu bukan gambar yang bisa dibaca.")
             redraw()
         } else if (requestCode == REQUEST_VIDEO) {
@@ -492,6 +511,7 @@ class EditorActivity : Activity() {
         player.pause()
         save()
         ProjectFiles.sync(this)
+        tracks.release()
         super.onPause()
     }
 
@@ -505,5 +525,7 @@ class EditorActivity : Activity() {
         const val KEY_EDIT_VIDEO = "edit_video"
         const val REQUEST_VIDEO = 2001
         const val REQUEST_IMAGE = 2002
+        const val REQUEST_SOUND = 2003
+        const val REQUEST_MUSIC = 2004
     }
 }

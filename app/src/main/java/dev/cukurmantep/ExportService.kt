@@ -264,7 +264,27 @@ class ExportService : Service() {
                     ).build()
                     editedItem(item, job)
                 }
-                t.start(Composition.Builder(listOf(EditedMediaItemSequence(items))).build(), temp.absolutePath)
+                val sequences = mutableListOf(EditedMediaItemSequence(items))
+                val length = job.parts!!.sumOf { it.endMs - it.startMs }
+                for (i in listOf(Layers.SOUND, Layers.MUSIC)) {
+                    val uri = Layers.file(this, i) ?: continue
+                    if (!Layers.on(this, i)) continue
+                    val media = MediaItem.Builder().setUri(uri)
+                    // Sound yang lebih panjang dari video dipotong supaya hasil tidak memanjang.
+                    if (i == Layers.SOUND) {
+                        media.setClippingConfiguration(
+                            MediaItem.ClippingConfiguration.Builder().setEndPositionMs(length).build(),
+                        )
+                    }
+                    val sound = EditedMediaItem.Builder(media.build())
+                        .setRemoveVideo(true)
+                        .setEffects(Effects(Layers.gain(Layers.volume(this, i)), emptyList()))
+                        .build()
+                    sequences += EditedMediaItemSequence(listOf(sound), i == Layers.MUSIC)
+                }
+                val composition = Composition.Builder(sequences)
+                if (sequences.size > 1 || !Layers.on(this, Layers.VIDEO)) composition.experimentalSetForceAudioTrack(true)
+                t.start(composition.build(), temp.absolutePath)
             }
         } catch (e: Exception) {
             transformer = null
@@ -280,8 +300,9 @@ class ExportService : Service() {
         if (clip == null) {
             // Tahap potong dan editor: bingkai dulu, baru gambar, supaya letaknya dihitung dari video hasil.
             effects.addAll(frameEffects())
-            Ornaments.load(this).forEach { overlays += OrnamentOverlay(it) }
-            if (job.parts != null) {
+            val editor = job.parts != null
+            if (!editor || Layers.on(this, Layers.IMAGE)) Ornaments.load(this).forEach { overlays += OrnamentOverlay(it) }
+            if (editor && Layers.on(this, Layers.TEXT)) {
                 val header = HeaderLayout.lines(HeaderText.load(this), "")
                 if (header.isNotEmpty()) overlays += HeaderOverlay(this, header)
             }
@@ -299,7 +320,11 @@ class ExportService : Service() {
             if (header.isNotEmpty()) overlays += HeaderOverlay(this, header)
         }
         if (overlays.isNotEmpty()) effects += OverlayEffect(overlays)
-        if (effects.isNotEmpty()) edited.setEffects(Effects(emptyList(), effects))
+        // Volume dan bisu suara asli hanya berlaku untuk ekspor editor.
+        val editing = job.parts != null
+        val audio = if (editing) Layers.gain(Layers.volume(this, Layers.VIDEO)) else emptyList()
+        if (editing && !Layers.on(this, Layers.VIDEO)) edited.setRemoveAudio(true)
+        if (effects.isNotEmpty() || audio.isNotEmpty()) edited.setEffects(Effects(audio, effects))
         return edited.build()
     }
 
