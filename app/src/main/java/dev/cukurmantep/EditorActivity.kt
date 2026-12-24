@@ -56,6 +56,7 @@ class EditorActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
 
     private var tickCount = 0
+    private var menuHidden = false
 
     /** Gambar dibaca dari penyimpanan, jadi cukup tiap 2 detik saja. */
     private fun updateLanes() {
@@ -146,6 +147,8 @@ class EditorActivity : Activity() {
                 bar.getChildAt(i).layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             }
         }
+        tools.visibility = View.VISIBLE
+        panelScroll.visibility = View.VISIBLE
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             fitsSystemWindows = true
@@ -162,7 +165,16 @@ class EditorActivity : Activity() {
             left.addView(tools)
             left.addView(panelScroll, LinearLayout.LayoutParams(-1, 0, 1f))
             val row = LinearLayout(this)
+            val handle = menuHandle()
+            left.visibility = if (menuHidden) View.GONE else View.VISIBLE
+            handle.text = if (menuHidden) "⇒" else "⇐"
+            handle.setOnClickListener {
+                menuHidden = !menuHidden
+                left.visibility = if (menuHidden) View.GONE else View.VISIBLE
+                handle.text = if (menuHidden) "⇒" else "⇐"
+            }
             row.addView(left, LinearLayout.LayoutParams(0, -1, 2f))
+            row.addView(handle, LinearLayout.LayoutParams(Ui.dp(this, 36), -1))
             row.addView(screen, LinearLayout.LayoutParams(0, -1, 3f))
             root.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
             root.addView(status)
@@ -171,10 +183,28 @@ class EditorActivity : Activity() {
             root.addView(screen, LinearLayout.LayoutParams(-1, 0, 3f))
             root.addView(status)
             root.addView(timeline, LinearLayout.LayoutParams(-1, track))
+            val handle = menuHandle()
+            fun apply() {
+                panelScroll.visibility = if (menuHidden) View.GONE else View.VISIBLE
+                tools.visibility = panelScroll.visibility
+                handle.text = if (menuHidden) "Perlihatkan menu ⇑" else "Sembunyikan menu ⇓"
+            }
+            handle.setOnClickListener { menuHidden = !menuHidden; apply() }
+            apply()
+            root.addView(handle, LinearLayout.LayoutParams(-1, Ui.dp(this, 36)))
             root.addView(panelScroll, LinearLayout.LayoutParams(-1, 0, 2f))
             root.addView(tools)
         }
         setContentView(root)
+    }
+
+    private fun menuHandle() = Button(this).apply {
+        Ui.style(this, false)
+        setPadding(0, 0, 0, 0)
+        minWidth = 0
+        minimumWidth = 0
+        minHeight = 0
+        minimumHeight = 0
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
