@@ -211,6 +211,14 @@ class AudioActivity : Activity() {
         }
         button("Putar") { play(uri) }
         button("Stop") { stopPlayer() }
+        button("Efek") {
+            stopPlayer()
+            startActivity(
+                Intent(this, EffectActivity::class.java).setData(uri)
+                    .putExtra(EffectActivity.EXTRA_FOLDER, folder())
+                    .putExtra(EffectActivity.EXTRA_NAME, fileName),
+            )
+        }
         button("Hapus") {
             AlertDialog.Builder(this)
                 .setMessage("Hapus $fileName?")
