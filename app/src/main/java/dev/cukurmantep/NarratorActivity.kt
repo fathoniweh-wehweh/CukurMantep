@@ -2,6 +2,7 @@ package dev.cukurmantep
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -22,6 +23,7 @@ class NarratorActivity : Activity() {
 
     companion object {
         const val EXTRA_FOLDER = "folder"
+        private const val GOOGLE = "com.google.android.tts"
     }
 
     private lateinit var input: EditText
@@ -46,7 +48,11 @@ class NarratorActivity : Activity() {
         listen = button("Dengarkan", true) { speak() }
         val stop = button("Stop", false) { tts?.stop() }
         save = button("Simpan jadi file", false) { export() }
-        val download = button("Unduh / atur suara HP", false) { openSettings() }
+        val engine = button("1. Pasang Google Speech Services", false) { openStore() }
+        val download = button("2. Unduh suara Indonesia", false) {
+            open(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).setPackage(GOOGLE))
+        }
+        val settings = button("Pengaturan suara HP", false) { open(Intent("com.android.settings.TTS_SETTINGS")) }
         listen.isEnabled = false
         save.isEnabled = false
         val pad = Ui.dp(this, 16)
@@ -55,7 +61,7 @@ class NarratorActivity : Activity() {
             setPadding(pad, pad, pad, pad)
             addView(Ui.card(this@NarratorActivity, "Naskah", input))
             addView(Ui.card(this@NarratorActivity, "Kecepatan bicara", speed))
-            addView(Ui.card(this@NarratorActivity, "Suara", status, listen, stop, save, download))
+            addView(Ui.card(this@NarratorActivity, "Suara", status, listen, stop, save, engine, download, settings))
         }
         setContentView(ScrollView(this).apply { addView(box) })
     }
@@ -72,7 +78,11 @@ class NarratorActivity : Activity() {
         tts?.shutdown()
         listen.isEnabled = false
         save.isEnabled = false
-        tts = TextToSpeech(applicationContext) { result -> runOnUiThread { ready(result) } }
+        // Pakai mesin Google bila terpasang, walau mesin utama HP lain.
+        val google = runCatching { packageManager.getPackageInfo(GOOGLE, 0) }.isSuccess
+        tts = TextToSpeech(
+            applicationContext, { result -> runOnUiThread { ready(result) } }, if (google) GOOGLE else null,
+        )
     }
 
     private fun ready(result: Int) {
@@ -149,11 +159,16 @@ class NarratorActivity : Activity() {
         }
     }
 
-    private fun openSettings() {
-        val install = Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)
-        runCatching { startActivity(install) }.onFailure {
-            runCatching { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
-                .onFailure { status.text = "Buka Pengaturan HP, cari: Text-to-speech." }
+    private fun openStore() {
+        val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$GOOGLE"))
+        runCatching { startActivity(market) }.onFailure {
+            open(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$GOOGLE")))
+        }
+    }
+
+    private fun open(target: Intent) {
+        runCatching { startActivity(target) }.onFailure {
+            status.text = "Tidak bisa dibuka. Di Pengaturan HP, cari: Text-to-speech."
         }
     }
 

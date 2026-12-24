@@ -18,6 +18,7 @@ import kotlin.math.sqrt
 /** Nilai 0..100 (persen). pitch 1 = suara asli. */
 data class EffectSettings(
     val noise: Int, val bass: Int, val treble: Int, val echo: Int, val studio: Int, val pitch: Float,
+    val tune: Int = 0, val root: Int = -1, val minor: Boolean = false,
 )
 
 /** Efek suara sederhana, diproses sedikit demi sedikit supaya hemat RAM. Hasilnya WAV mono 16-bit. */
@@ -195,7 +196,7 @@ object VoiceEffects {
                             emit(block, block.size)
                         }
                     }
-                    fun feed(block: ShortArray, count: Int) {
+                    fun shift(block: ShortArray, count: Int) {
                         if (sonic == null) return emit(block, count)
                         val buffer = ByteBuffer.allocateDirect(count * 2).order(ByteOrder.nativeOrder())
                         buffer.asShortBuffer().put(block, 0, count)
@@ -203,6 +204,12 @@ object VoiceEffects {
                             sonic.queueInput(buffer)
                             drain(sonic)
                         }
+                    }
+                    val tuner = if (s.tune == 0) null else AutoTune(rate, s.tune / 100f, s.root, s.minor)
+                    fun feed(block: ShortArray, count: Int) {
+                        if (tuner == null) return shift(block, count)
+                        val tuned = tuner.run(block, count)
+                        if (tuned.isNotEmpty()) shift(tuned, tuned.size)
                     }
                     val frame = 2 * f.channels
                     val raw = ByteArray(2048 * frame)
@@ -219,6 +226,10 @@ object VoiceEffects {
                             mono[i] = (sum / f.channels).toShort()
                         }
                         feed(mono, count)
+                    }
+                    if (tuner != null) {
+                        val rest = tuner.finish()
+                        shift(rest, rest.size)
                     }
                     if (sonic != null) {
                         sonic.queueEndOfStream()
