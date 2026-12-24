@@ -5,6 +5,8 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ContentUris
 import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -71,6 +73,12 @@ class AudioActivity : Activity() {
             setPadding(pad, pad, pad, pad)
             addView(Ui.card(this@AudioActivity, "Proyek", name, show))
             addView(Ui.card(this@AudioActivity, "Rekam", status, level, record))
+            val narrator = Button(this@AudioActivity).apply {
+                text = "Narator (teks jadi suara)"
+                Ui.style(this, false)
+                setOnClickListener { askNarrator() }
+            }
+            addView(Ui.card(this@AudioActivity, "Fitur narator", narrator))
             addView(Ui.card(this@AudioActivity, "Hasil rekaman", list))
         }
         setContentView(ScrollView(this).apply { addView(box) })
@@ -147,7 +155,7 @@ class AudioActivity : Activity() {
                 mic.release()
             }
             // Rekaman yang sudah ada tetap disimpan walau mikrofon bermasalah.
-            val saved = save(temp, target, fileName)
+            val saved = saveToDownloads(this, temp, target, fileName)
             runOnUiThread {
                 recording = false
                 record.text = "Mulai rekam"
@@ -169,26 +177,6 @@ class AudioActivity : Activity() {
         recording = false
         record.isEnabled = false
         status.text = "Menyimpan..."
-    }
-
-    private fun save(temp: File, target: String, fileName: String): Boolean {
-        if (!temp.exists()) return false
-        var uri: Uri? = null
-        return try {
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                put(MediaStore.MediaColumns.MIME_TYPE, "audio/x-wav")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, target)
-            }
-            val item = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
-            uri = item
-            contentResolver.openOutputStream(item)!!.use { out -> temp.inputStream().use { it.copyTo(out) } }
-            temp.delete()
-            true
-        } catch (e: Exception) {
-            uri?.let { contentResolver.delete(it, null, null) }
-            false
-        }
     }
 
     private fun refresh() {
@@ -252,6 +240,30 @@ class AudioActivity : Activity() {
         player = null
     }
 
+    private fun askNarrator() {
+        if (recording) return toast("Sedang merekam.")
+        AlertDialog.Builder(this)
+            .setTitle("Peringatan lisensi")
+            .setMessage(
+                "Narator memakai suara bawaan HP. Gratis dicoba, tapi izin untuk video yang " +
+                    "menghasilkan uang belum jelas. Pakai untuk belajar dan coba-coba saja. " +
+                    "Suara Indonesia mungkin perlu diunduh lewat pengaturan HP.",
+            )
+            .setPositiveButton("Ya, lanjut") { _, _ ->
+                startActivity(
+                    Intent(this, NarratorActivity::class.java)
+                        .putExtra(NarratorActivity.EXTRA_FOLDER, folder()),
+                )
+            }
+            .setNegativeButton("Lewati", null)
+            .show()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refresh()
+    }
+
     override fun onStop() {
         // Tidak merekam di latar belakang: simpan begitu layar ditinggal.
         if (recording) stopRecording()
@@ -260,4 +272,25 @@ class AudioActivity : Activity() {
     }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+}
+
+/** Menyalin file sementara ke folder Download, lalu menghapus yang sementara. */
+fun saveToDownloads(context: Context, temp: File, target: String, fileName: String): Boolean {
+    if (!temp.exists()) return false
+    var uri: Uri? = null
+    return try {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+            put(MediaStore.MediaColumns.MIME_TYPE, "audio/x-wav")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, target)
+        }
+        val item = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
+        uri = item
+        context.contentResolver.openOutputStream(item)!!.use { out -> temp.inputStream().use { it.copyTo(out) } }
+        temp.delete()
+        true
+    } catch (e: Exception) {
+        uri?.let { context.contentResolver.delete(it, null, null) }
+        false
+    }
 }
