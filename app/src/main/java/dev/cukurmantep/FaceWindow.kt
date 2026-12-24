@@ -2,6 +2,7 @@ package dev.cukurmantep
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Matrix
 import android.graphics.PixelFormat
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.*
@@ -18,6 +19,25 @@ class FaceWindow(private val context: Context, private val onStop: () -> Unit) {
     private var closed = false
     private val main = Handler(Looper.getMainLooper())
 
+    private val prefs = context.getSharedPreferences("live", Context.MODE_PRIVATE)
+    private var turned = -1
+
+    @Suppress("DEPRECATION")
+    private fun rotation() = windows.defaultDisplay.rotation
+
+    /** Meluruskan gambar mengikuti putaran layar, ditambah koreksi manual lewat ketuk dua kali. */
+    private fun straighten() {
+        turned = rotation()
+        val degrees = (360 - turned * 90 + prefs.getInt("putar", 0)) % 360
+        val w = view.width.toFloat()
+        val h = view.height.toFloat()
+        if (w == 0f || h == 0f) return
+        val matrix = Matrix()
+        if (degrees % 180 != 0) matrix.postScale(h / w, w / h, w / 2, h / 2)
+        matrix.postRotate(degrees.toFloat(), w / 2, h / 2)
+        view.setTransform(matrix)
+    }
+
     fun show() {
         val d = context.resources.displayMetrics.density
         val place = WindowManager.LayoutParams(
@@ -29,6 +49,11 @@ class FaceWindow(private val context: Context, private val onStop: () -> Unit) {
         val gesture = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent) = true
             override fun onLongPress(e: MotionEvent) = onStop()
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                prefs.edit().putInt("putar", (prefs.getInt("putar", 0) + 90) % 360).apply()
+                straighten()
+                return true
+            }
             override fun onScroll(a: MotionEvent?, b: MotionEvent, dx: Float, dy: Float): Boolean {
                 place.x += dx.toInt()
                 place.y += dy.toInt()
@@ -38,9 +63,14 @@ class FaceWindow(private val context: Context, private val onStop: () -> Unit) {
         })
         view.setOnTouchListener { _, event -> gesture.onTouchEvent(event) }
         view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-            override fun onSurfaceTextureAvailable(s: SurfaceTexture, w: Int, h: Int) = open(s)
+            override fun onSurfaceTextureAvailable(s: SurfaceTexture, w: Int, h: Int) {
+                straighten()
+                open(s)
+            }
             override fun onSurfaceTextureSizeChanged(s: SurfaceTexture, w: Int, h: Int) {}
-            override fun onSurfaceTextureUpdated(s: SurfaceTexture) {}
+            override fun onSurfaceTextureUpdated(s: SurfaceTexture) {
+                if (rotation() != turned) straighten()
+            }
             override fun onSurfaceTextureDestroyed(s: SurfaceTexture) = true
         }
         windows.addView(view, place)
