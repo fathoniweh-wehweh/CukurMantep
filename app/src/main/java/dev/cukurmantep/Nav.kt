@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.LayerDrawable
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -17,6 +18,8 @@ import android.widget.Toast
 
 /** Lima langkah di kepala aplikasi. Setiap langkah bisa diketuk, tanpa tombol kembali atau lanjut. */
 object Nav {
+    private val LOCKED = Color.parseColor("#C2185B")
+
     const val PROJECT = 1
     const val LAYOUT = 2
     const val CUT = 3
@@ -45,14 +48,10 @@ object Nav {
                 maxLines = 2
                 textSize = if (wide) 15f else 11f
                 setTextColor(Color.WHITE)
-                if (step == current) {
-                    typeface = Typeface.DEFAULT_BOLD
-                    background = underline(activity)
-                } else {
-                    alpha = 0.7f
-                }
+                if (step == current) typeface = Typeface.DEFAULT_BOLD
                 setOnClickListener {
-                    if (step != current || subPage) leave(step) { go(activity, step) }
+                    if (step == current && !subPage) return@setOnClickListener
+                    StepLock.confirm(activity, step) { leave(step) { go(activity, step) } }
                 }
                 row.addView(this, LinearLayout.LayoutParams(0, -1, 1f))
             }
@@ -74,7 +73,10 @@ object Nav {
                         else -> " $percent%"
                     }
                     val name = (if (wide) " " else "\n") + NAMES[i]
-                    val label = "${i + 1}$name$suffix"
+                    val locked = StepLock.locked(activity, i + 1)
+                    val mark = if (locked) " \u2713" else ""
+                    val label = "${i + 1}$name$suffix$mark"
+                    mark(activity, tab, i + 1 == current, locked)
                     if (tab.text.toString() != label) tab.text = label
                 }
                 row.postDelayed(this, 1000)
@@ -93,11 +95,25 @@ object Nav {
         bar.setCustomView(row, ActionBar.LayoutParams(-1, -1))
     }
 
-    private fun underline(activity: Activity) =
-        LayerDrawable(arrayOf(ColorDrawable(Color.WHITE))).apply {
-            setLayerGravity(0, Gravity.BOTTOM)
-            setLayerHeight(0, Ui.dp(activity, 3))
+    /** Terkunci = blok warna di belakang tulisan; layar sekarang = garis bawah putih. */
+    private fun mark(activity: Activity, tab: TextView, current: Boolean, locked: Boolean) {
+        tab.alpha = if (current || locked) 1f else 0.7f
+        val state = "$current$locked"
+        if (tab.tag == state) return
+        tab.tag = state
+        val layers = ArrayList<Drawable>()
+        if (locked) layers.add(ColorDrawable(LOCKED))
+        if (current) layers.add(ColorDrawable(Color.WHITE))
+        tab.background = if (layers.isEmpty()) null else LayerDrawable(layers.toTypedArray()).apply {
+            if (current) {
+                setLayerGravity(layers.lastIndex, Gravity.BOTTOM)
+                setLayerHeight(layers.lastIndex, Ui.dp(activity, 3))
+            }
         }
+    }
+
+    /** Pindah langkah dari tombol di dalam layar. */
+    fun open(activity: Activity, step: Int) = go(activity, step)
 
     fun duration(activity: Activity, uri: Uri): Long {
         val retriever = MediaMetadataRetriever()

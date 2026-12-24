@@ -157,7 +157,7 @@ class MainActivity : Activity() {
 
         preview = TextView(this)
         agreeButton = button("Setujui potongan") {
-            approve { toast("Potongan disetujui. Lanjutkan lewat langkah di atas.") }
+            approve { Nav.open(this, Nav.LAYOUT) }
         }
         answerInput.addTextChangedListener(afterChange { showPreview() })
         partInput.addTextChangedListener(afterChange { showPreview() })
@@ -347,6 +347,7 @@ class MainActivity : Activity() {
             return
         }
         rangesText = text
+        StepLock.set(this, Nav.PROJECT, true)
         saveInputs()
         archiveFiles()
         render()
@@ -507,6 +508,7 @@ class MainActivity : Activity() {
         // Rentang dan transkrip milik video lama tidak berlaku untuk video lain.
         if (uri != videoUri) {
             rangesText = ""
+            StepLock.set(this, Nav.PROJECT, false)
             TranscribeState.ready = false
             TranscribeState.text = ""
         }

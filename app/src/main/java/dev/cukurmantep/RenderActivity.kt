@@ -28,6 +28,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import dev.cukurmantep.plan.CaptionText
 import dev.cukurmantep.plan.Cut
 import dev.cukurmantep.plan.CutList
+import dev.cukurmantep.plan.Subtitle
+import dev.cukurmantep.plan.SubtitleCues
 import dev.cukurmantep.plan.PlanValidator
 import dev.cukurmantep.plan.RenderedClip
 
@@ -56,6 +58,8 @@ class RenderActivity : Activity() {
     private var stopAt = 0L
     private var hasCampaign = false
     private var clips: List<RenderedClip> = emptyList()
+    private var subtitles: List<Subtitle> = emptyList()
+    private var drawn = ""
     private var wasRunning = false
     private val ui = Handler(Looper.getMainLooper())
 
@@ -71,7 +75,8 @@ class RenderActivity : Activity() {
             position.text = "Posisi ${CutList.time(now)}"
             playButton.text = if (player.playWhenReady) "Jeda" else "Putar"
             showState()
-            ui.postDelayed(this, 300)
+            showSubtitle()
+            ui.postDelayed(this, 200)
         }
     }
 
@@ -183,7 +188,25 @@ class RenderActivity : Activity() {
     private fun language() = ProjectFiles.prefs(this).getString("video_language", "id") ?: "id"
 
     private fun drawLayer() {
-        screen.show(cuts.getOrNull(selected)?.title.orEmpty().take(PlanValidator.MAX_CONTEXT_CHARS))
+        val title = cuts.getOrNull(selected)?.title.orEmpty().take(PlanValidator.MAX_CONTEXT_CHARS)
+        drawn = subtitleNow()
+        screen.show(title, drawn)
+    }
+
+    /** Gambar ulang hanya saat teksnya berganti, supaya tetap ringan. */
+    private fun showSubtitle() {
+        if (subtitleNow() != drawn) drawLayer()
+    }
+
+    private fun subtitleNow(): String {
+        val cut = cuts.getOrNull(selected) ?: return ""
+        val now = player.currentPosition
+        val text = SubtitleCues.textAt(subtitles, now)
+        // Saat diam di awal clip, ucapan belum mulai; tampilkan baris pertama sebagai contoh.
+        if (text.isEmpty() && !player.playWhenReady && now <= cut.startMs + 500) {
+            return subtitles.firstOrNull { it.startMs >= cut.startMs && it.startMs < cut.endMs }?.text.orEmpty()
+        }
+        return text
     }
 
     private fun showClips() {
@@ -200,6 +223,7 @@ class RenderActivity : Activity() {
         )
         emptyInfo.visibility = if (clips.isEmpty()) View.VISIBLE else View.GONE
         timeline.cuts = cuts
+        subtitles = RenderPlan.load(this, videoMs)?.clips?.flatMap { it.subtitles }.orEmpty().sortedBy { it.startMs }
         pick(selected)
     }
 
@@ -296,6 +320,9 @@ class RenderActivity : Activity() {
         showClips()
         ui.post(tick)
     }
+
+    @Deprecated("Dipakai agar tetap ringan tanpa AndroidX")
+    override fun onBackPressed() = StepLock.confirm(this, Nav.PROJECT) { finish() }
 
     override fun onPause() {
         ui.removeCallbacks(tick)

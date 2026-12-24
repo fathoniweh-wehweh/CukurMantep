@@ -126,6 +126,12 @@ class LayoutActivity : Activity() {
         videoPane = column(preview, transport)
         sidePane = column(ScrollView(this).apply { addView(settings) })
         sidePane.getChildAt(0).layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        // Di luar bagian yang digulir, supaya selalu terlihat.
+        val lockLabel = if (StepLock.locked(this, Nav.LAYOUT)) "Lanjut ke Potong" else "Kunci tata letak dan lanjut"
+        sidePane.addView(button(lockLabel) {
+            StepLock.set(this, Nav.LAYOUT, true)
+            Nav.open(this, Nav.CUT)
+        }.also { Ui.style(it, main = true) })
         body = LinearLayout(this).apply {
             fitsSystemWindows = true
             val pad = Ui.dp(this@LayoutActivity, 10)
@@ -485,6 +491,9 @@ class LayoutActivity : Activity() {
             addView(v, LinearLayout.LayoutParams(if (weight > 0) 0 else -2, -2, weight))
         }
     }
+
+    @Deprecated("Dipakai agar tetap ringan tanpa AndroidX")
+    override fun onBackPressed() = StepLock.confirm(this, Nav.PROJECT) { finish() }
 
     override fun onPause() {
         if (::player.isInitialized) {

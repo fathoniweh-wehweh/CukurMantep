@@ -567,6 +567,9 @@ class CutActivity : Activity() {
         ui.post(tick)
     }
 
+    @Deprecated("Dipakai agar tetap ringan tanpa AndroidX")
+    override fun onBackPressed() = StepLock.confirm(this, Nav.PROJECT) { finish() }
+
     override fun onPause() {
         ui.removeCallbacks(tick)
         player.pause()
