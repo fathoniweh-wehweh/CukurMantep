@@ -32,6 +32,10 @@ class HomeActivity : Activity() {
             addView(tile(
                 "Editor video", "Potong, subtitle, dan teks. Tanpa aturan kampanye", "#283593", editor = true,
             ))
+            addView(tile(
+                "Rekam audio", "Rekam suaramu sendiri", "#6A1B9A", editor = false,
+                target = Intent(this@HomeActivity, AudioActivity::class.java),
+            ))
         }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
@@ -40,13 +44,15 @@ class HomeActivity : Activity() {
         })
     }
 
-    private fun tile(name: String, info: String, color: String, editor: Boolean): View =
+    private fun tile(
+        name: String, info: String, color: String, editor: Boolean, target: Intent? = null,
+    ): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             val pad = Ui.dp(this@HomeActivity, 20)
             setPadding(pad, pad, pad, pad)
-            minimumHeight = Ui.dp(this@HomeActivity, 160)
+            minimumHeight = Ui.dp(this@HomeActivity, 130)
             val shape = GradientDrawable().apply {
                 setColor(Color.parseColor(color))
                 cornerRadius = Ui.dp(this@HomeActivity, 16).toFloat()
@@ -56,7 +62,7 @@ class HomeActivity : Activity() {
             addView(line(info, 14f))
             setOnClickListener {
                 startActivity(
-                    Intent(this@HomeActivity, ProjectListActivity::class.java)
+                    target ?: Intent(this@HomeActivity, ProjectListActivity::class.java)
                         .putExtra(ProjectListActivity.EXTRA_EDITOR, editor),
                 )
             }
