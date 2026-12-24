@@ -13,6 +13,7 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 
 /** Layar pembuka: pilih mau mengerjakan apa. */
 class HomeActivity : Activity() {
@@ -23,26 +24,44 @@ class HomeActivity : Activity() {
         ProjectLibrary.prepare(this)
 
         val pad = Ui.dp(this, 16)
+        val tiles = listOf(
+            tile("Proyek kliping", "Klip kampanye", "#00695C", editor = false),
+            tile("Editor video", "Potong dan teks", "#283593", editor = true),
+            tile(
+                "Rekam audio", "Rekam dan efek suara", "#6A1B9A", editor = false,
+                target = Intent(this, AudioActivity::class.java),
+            ),
+            soon("Kamera", "#AD1457"),
+            soon("Konverter", "#E65100"),
+        )
+        // Tablet dan layar mendatar: 3 kolom. HP tegak: 2 kolom.
+        val columns = if (resources.configuration.screenWidthDp >= 600) 3 else 2
+        val side = (resources.displayMetrics.widthPixels - pad * 2) / columns - pad / 2
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
-            addView(tile(
-                "Proyek kliping", "Klip sesuai aturan pemilik kampanye", "#00695C", editor = false,
-            ))
-            addView(tile(
-                "Editor video", "Potong, subtitle, dan teks. Tanpa aturan kampanye", "#283593", editor = true,
-            ))
-            addView(tile(
-                "Rekam audio", "Rekam suaramu sendiri", "#6A1B9A", editor = false,
-                target = Intent(this@HomeActivity, AudioActivity::class.java),
-            ))
+        }
+        tiles.chunked(columns).forEach { group ->
+            val row = LinearLayout(this)
+            group.forEach {
+                row.addView(it, LinearLayout.LayoutParams(side, side).apply { setMargins(pad / 4, pad / 4, pad / 4, pad / 4) })
+            }
+            box.addView(row)
         }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
-            isFillViewport = true
             addView(box)
         })
     }
+
+    /** Kotak untuk fitur yang belum dibuat. */
+    private fun soon(name: String, color: String): View =
+        tile(name, "Belum aktif", color, editor = false).apply {
+            alpha = 0.5f
+            setOnClickListener {
+                Toast.makeText(this@HomeActivity, "$name belum dibuat.", Toast.LENGTH_SHORT).show()
+            }
+        }
 
     private fun tile(
         name: String, info: String, color: String, editor: Boolean, target: Intent? = null,
@@ -52,7 +71,6 @@ class HomeActivity : Activity() {
             gravity = Gravity.CENTER
             val pad = Ui.dp(this@HomeActivity, 20)
             setPadding(pad, pad, pad, pad)
-            minimumHeight = Ui.dp(this@HomeActivity, 130)
             val shape = GradientDrawable().apply {
                 setColor(Color.parseColor(color))
                 cornerRadius = Ui.dp(this@HomeActivity, 16).toFloat()
@@ -66,7 +84,6 @@ class HomeActivity : Activity() {
                         .putExtra(ProjectListActivity.EXTRA_EDITOR, editor),
                 )
             }
-            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = pad }
         }
 
     private fun line(value: String, size: Float) = TextView(this).apply {
