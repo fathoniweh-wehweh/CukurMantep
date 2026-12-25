@@ -133,8 +133,12 @@ class ExportService : Service() {
         captionText = ""
         replaced = emptySet()
         cutting = intent?.hasExtra(EXTRA_CUT_START) == true
-        sub = if (cutting) ProjectFolder.READY else ProjectFolder.FINAL
         val edit = intent?.getStringExtra(EXTRA_EDIT)
+        sub = when {
+            cutting -> ProjectFolder.READY
+            edit != null && ProjectType.editor(this) -> ProjectFolder.EDIT_RESULT
+            else -> ProjectFolder.FINAL
+        }
         folder = ProjectFiles.folder(this)
 
         val error = if (intent == null) "Gagal: perintah render kosong." else if (cutting) prepareCut(intent)
@@ -559,7 +563,7 @@ class ExportService : Service() {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "caption_$stamp.txt")
             put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/${ProjectFolder.FINAL}")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/$sub")
         }
         val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val uri = contentResolver.insert(collection, values) ?: error("tidak bisa membuat berkas")

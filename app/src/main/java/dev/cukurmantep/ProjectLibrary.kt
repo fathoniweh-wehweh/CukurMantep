@@ -89,7 +89,9 @@ object ProjectLibrary {
         values[ProjectFiles.KEY_PROJECT] = name
         values[ProjectType.KEY_EDITOR] = editor
         if (!PlannerInputStore.writeAtomic(File(target, PREFS_FILE), PrefsCodec.encode(values))) return false
-        return load(context, id)
+        if (!load(context, id)) return false
+        ProjectFiles.makeFolders(context)
+        return true
     }
 
     fun open(context: Context, id: String): Boolean {
@@ -118,7 +120,7 @@ object ProjectLibrary {
     private fun deleteFiles(context: Context, name: String) {
         val folder = ProjectFolder.path(name)
         val subs = listOf(ProjectFolder.SOURCE, ProjectFolder.ASSETS, ProjectFolder.RULES,
-            ProjectFolder.READY, ProjectFolder.FINAL)
+            ProjectFolder.READY, ProjectFolder.FINAL, ProjectFolder.EDIT_RESULT) + ProjectFolder.MEDIA
         val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         // Cocok persis per subfolder, supaya folder proyek lain tidak tersentuh.
         for (path in listOf("$folder/") + subs.map { "$folder/$it/" }) {

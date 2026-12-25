@@ -11,7 +11,10 @@ import android.provider.OpenableColumns
 object MediaLibrary {
     const val VIDEO = "v"
     const val IMAGE = "i"
+    /** Musik (diulang). */
     const val AUDIO = "a"
+    /** Sound (sekali putar). */
+    const val SOUND = "s"
     private const val KEY = "edit_library"
     private const val SIDE = 240
 
@@ -34,10 +37,15 @@ object MediaLibrary {
         EditSettings.sources(context).forEach { add(Item(VIDEO, it)) }
         Ornaments.list(context).filter { it.uri != Ornaments.LEGACY }.forEach { add(Item(IMAGE, Uri.parse(it.uri))) }
         VideoLayers.list(context).forEach { add(Item(VIDEO, it.uri)) }
-        Layers.audio(context).forEach { add(Item(AUDIO, it.uri)) }
+        Layers.audio(context).forEach { add(Item(if (it.music) AUDIO else SOUND, it.uri)) }
     }
 
-    fun list(context: Context): List<Item> = (stored(context) + used(context)).distinct()
+    fun list(context: Context): List<Item> {
+        val used = used(context)
+        // Suara lama yang ternyata dipakai sebagai sound tidak ditampilkan dua kali.
+        val kept = stored(context).filterNot { s -> used.any { it.uri == s.uri && it.kind != s.kind } }
+        return (kept + used).distinct()
+    }
 
     fun add(context: Context, item: Item) = store(context, (stored(context) + item).distinct())
 

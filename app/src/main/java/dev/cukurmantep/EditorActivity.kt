@@ -33,6 +33,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
+import dev.cukurmantep.plan.ProjectFolder
 import dev.cukurmantep.plan.AssetLayout
 import dev.cukurmantep.plan.EditCanvas
 import dev.cukurmantep.plan.EditParts
@@ -60,6 +61,9 @@ class EditorActivity : Activity() {
     private var revealMenu: () -> Unit = {}
     /** Jenis tombol samping yang sedang menunggu hasil impor. */
     private var pending: String? = null
+    /** Jenis aset yang ditampilkan panel; null berarti semua. */
+    private var filter: String? = null
+    private val shortcutButtons = HashMap<String, Button>()
     private lateinit var exportButton: Button
     private lateinit var clipsButton: Button
     private var history = EditParts.History(emptyList())
@@ -253,13 +257,14 @@ class EditorActivity : Activity() {
                 b.minHeight = 0
                 b.minimumHeight = 0
                 if (name == "Video") videoShortcut = b
+                shortcutButtons[name] = b
                 line.addView(b, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(2, 2, 2, 2) })
             }
             side.addView(line, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         fill(
             bottom,
-            button("Aset") { showPanel(ASSETS) } to R.drawable.ed_add,
+            button("Aset") { filter = null; revealMenu(); showPanel(ASSETS) } to R.drawable.ed_add,
             button("Belah") {
                 edit(EditParts.split(history.parts, position()), "Terlalu dekat dengan ujung bagian.")
             } to R.drawable.ed_split,
@@ -309,6 +314,8 @@ class EditorActivity : Activity() {
         ).forEachIndexed { i, (name, res) ->
             val b = button(name) { showPanel(i) }
             icon(b, res)
+            // Aset dan Teks sudah ada di bawah.
+            if (i == ASSETS || i == TEXT) b.visibility = View.GONE
             toolButtons.add(b)
             tools.addView(b)
         }
@@ -321,6 +328,7 @@ class EditorActivity : Activity() {
 
         arrange(resources.configuration)
         load()
+        ProjectFiles.makeFolders(this)
         showPanel(ASSETS)
     }
 
@@ -547,6 +555,9 @@ class EditorActivity : Activity() {
         toolButtons.forEachIndexed { i, b -> dark(b, i == index) }
         for (b in toolButtons) b.textSize = 12f
         panel.removeAllViews()
+        for ((name, b) in shortcutButtons) {
+            dark(b, if (name == "Teks") index == TEXT else index == ASSETS && filter != null && name != "Sub" && filter == kindOf(name))
+        }
         if (ExportState.running) {
             panel.addView(label("Pengaturan dikunci selama video diproses."))
             return
@@ -694,7 +705,7 @@ class EditorActivity : Activity() {
                         }
                         VideoLayers.remove(this, id)
                         Layers.audio(this).filter { it.id == id }.forEach {
-                            MediaLibrary.add(this, MediaLibrary.Item(MediaLibrary.AUDIO, it.uri))
+                            MediaLibrary.add(this, MediaLibrary.Item(if (it.music) MediaLibrary.AUDIO else MediaLibrary.SOUND, it.uri))
                         }
                         Layers.remove(this, id)
                     }
@@ -715,22 +726,16 @@ class EditorActivity : Activity() {
     private fun kindOf(target: String) = when (target) {
         "Gambar" -> MediaLibrary.IMAGE
         "Video" -> MediaLibrary.VIDEO
+        "Sound" -> MediaLibrary.SOUND
         else -> MediaLibrary.AUDIO
     }
 
-    /** Daftar aset pustaka sesuai tombol; yang dipilih langsung masuk trek. */
+    /** Tampilkan aset sejenis di panel; dari sana bisa diseret atau ditambahkan. */
     private fun shortcut(target: String) {
-        if (ExportState.running) return toast("Pengaturan dikunci selama video diproses.")
         if (target == "Video" && !VideoLayers.multi(this)) return toast("Aktifkan Multi trek video di Pengaturan dulu.")
-        val items = MediaLibrary.list(this).filter { it.kind == kindOf(target) }
-        val names = items.map { nameOf(it.uri) } + "+ Impor baru"
-        AlertDialog.Builder(this)
-            .setTitle("Tambah $target ke trek")
-            .setItems(names.toTypedArray()) { _, which ->
-                if (which < items.size) addToTrack(target, items[which]) else importAssets(target)
-            }
-            .setNegativeButton("Batal", null)
-            .show()
+        filter = kindOf(target)
+        revealMenu()
+        showPanel(ASSETS)
     }
 
     private fun addToTrack(target: String, item: MediaLibrary.Item) {
@@ -759,15 +764,10 @@ class EditorActivity : Activity() {
                 else if (!added && !Ornaments.add(this, item.uri)) toast("File itu bukan gambar yang bisa dibaca.")
                 redraw()
             }
-            else -> AlertDialog.Builder(this)
-                .setTitle(nameOf(item.uri))
-                .setItems(arrayOf("Musik (diulang)", "Sound (sekali)")) { _, which ->
-                    Layers.add(this, which == 0, item.uri)
-                    redraw()
-                }
-                .setNegativeButton("Batal", null)
-                .show()
-                .let { }
+            else -> {
+                Layers.add(this, item.kind == MediaLibrary.AUDIO, item.uri)
+                redraw()
+            }
         }
     }
 
@@ -797,15 +797,18 @@ class EditorActivity : Activity() {
     }
 
     private fun assetPanel() {
-        add(button("+ Impor video, gambar, atau suara") { importAssets() })
-        val items = MediaLibrary.list(this)
+        val only = shortcutButtons.keys.firstOrNull { it != "Sub" && it != "Teks" && kindOf(it) == filter }
+        add(button(if (only == null) "+ Impor video, gambar, atau suara" else "+ Impor $only") { importAssets(only) })
+        val items = MediaLibrary.list(this).filter { filter == null || it.kind == filter }
         if (items.isEmpty()) return add(label("Pustaka masih kosong. Impor dulu, lalu ketuk untuk memasukkan ke trek."))
         add(label("Ketuk aset, atau tahan lalu seret ke trek."))
         val used = MediaLibrary.used(this)
         val columns = if (resources.configuration.screenWidthDp >= 600) 3 else 2
         for ((kind, title) in listOf(
-            MediaLibrary.VIDEO to "Video", MediaLibrary.IMAGE to "Gambar", MediaLibrary.AUDIO to "Suara",
+            MediaLibrary.VIDEO to "Video", MediaLibrary.IMAGE to "Gambar",
+            MediaLibrary.AUDIO to "Musik", MediaLibrary.SOUND to "Sound",
         )) {
+            if (filter != null && filter != kind) continue
             val group = items.filter { it.kind == kind }
             if (group.isEmpty()) continue
             add(label(title))
@@ -832,6 +835,18 @@ class EditorActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
         })
         setOnClickListener { assetDialog(item) }
+        addView(button("+ Tambah") {
+            if (ExportState.running) return@button
+            val target = when (item.kind) {
+                MediaLibrary.VIDEO -> "Video"
+                MediaLibrary.IMAGE -> "Gambar"
+                MediaLibrary.SOUND -> "Sound"
+                else -> "Musik"
+            }
+            // Video menjadi layer hanya dari tombol Video; selain itu masuk trek utama.
+            if (target == "Video" && filter != MediaLibrary.VIDEO) addVideos(listOf(item.uri))
+            else addToTrack(target, item)
+        })
         // Tahan lalu seret ke trek.
         setOnLongClickListener {
             !ExportState.running && startDragAndDrop(null, View.DragShadowBuilder(this), item, 0)
@@ -932,7 +947,7 @@ class EditorActivity : Activity() {
             val mimes = when (target?.let { kindOf(it) }) {
                 MediaLibrary.VIDEO -> arrayOf("video/*")
                 MediaLibrary.IMAGE -> arrayOf("image/*")
-                MediaLibrary.AUDIO -> arrayOf("audio/*")
+                MediaLibrary.AUDIO, MediaLibrary.SOUND -> arrayOf("audio/*")
                 else -> arrayOf("video/*", "image/*", "audio/*")
             }
             putExtra(Intent.EXTRA_MIME_TYPES, mimes)
@@ -957,9 +972,17 @@ class EditorActivity : Activity() {
                 continue
             }
             keep(uri)
-            val item = MediaLibrary.Item(kind, uri)
+            val wanted = pending?.let { kindOf(it) }
+            val item = MediaLibrary.Item(if (kind == MediaLibrary.AUDIO && wanted == MediaLibrary.SOUND) MediaLibrary.SOUND else kind, uri)
+            val sub = when (item.kind) {
+                MediaLibrary.VIDEO -> ProjectFolder.ASSET_VIDEO
+                MediaLibrary.IMAGE -> ProjectFolder.ASSET_IMAGE
+                MediaLibrary.SOUND -> ProjectFolder.ASSET_SOUND
+                else -> ProjectFolder.ASSET_MUSIC
+            }
+            ProjectFiles.keepAsset(this, uri, sub) { ui.post { toast("Aset gagal disalin ke folder proyek.") } }
             MediaLibrary.add(this, item)
-            pending?.let { if (kindOf(it) == kind) addToTrack(it, item) }
+            pending?.let { if (kindOf(it) == item.kind) addToTrack(it, item) }
         }
         pending = null
         showPanel(ASSETS)

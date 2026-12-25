@@ -10,6 +10,7 @@ import android.provider.OpenableColumns
 import dev.cukurmantep.plan.AssetKind
 import dev.cukurmantep.plan.ProjectFolder
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.util.concurrent.Executors
 
 /**
@@ -70,6 +71,21 @@ object ProjectFiles {
             .putStringSet(KEY_AS_REQUIREMENT, if (toRequirement) yes + id else yes - id)
             .putStringSet(KEY_AS_ASSET, if (toRequirement) no - id else no + id)
             .apply()
+    }
+
+    /** Empat folder aset dan satu folder hasil. Aman dipanggil berulang. */
+    fun makeFolders(context: Context) {
+        if (!ProjectType.editor(context)) return
+        val root = File(Environment.getExternalStorageDirectory(), folder(context))
+        for (sub in ProjectFolder.MEDIA + ProjectFolder.EDIT_RESULT) runCatching { File(root, sub).mkdirs() }
+    }
+
+    /** Salin aset yang diimpor ke folder jenisnya. [onFailed] dipanggil dari thread latar. */
+    fun keepAsset(context: Context, uri: Uri, sub: String, onFailed: () -> Unit) {
+        val app = context.applicationContext
+        if (!ProjectType.editor(app)) return
+        val dir = "${folder(app)}/$sub"
+        queue.execute { if (!copy(app, uri, dir)) onFailed() }
     }
 
     /** Samakan isi folder proyek dengan isian terbaru. [onFailed] dipanggil dari thread latar. */
