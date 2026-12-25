@@ -13,9 +13,9 @@ object ProjectFolder {
     const val EDIT_RESULT = "hasil"
     const val ASSET_VIDEO = "aset/video"
     const val ASSET_IMAGE = "aset/gambar"
-    const val ASSET_MUSIC = "aset/musik"
-    const val ASSET_SOUND = "aset/sound"
-    val MEDIA = listOf(ASSET_VIDEO, ASSET_IMAGE, ASSET_MUSIC, ASSET_SOUND)
+    const val ASSET_AUDIO = "aset/audio"
+    const val ASSET_ANIM = "aset/animasi"
+    val MEDIA = listOf(ASSET_VIDEO, ASSET_IMAGE, ASSET_AUDIO, ASSET_ANIM)
     private const val MAX_NAME = 40
     private val FORBIDDEN = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]+")
 

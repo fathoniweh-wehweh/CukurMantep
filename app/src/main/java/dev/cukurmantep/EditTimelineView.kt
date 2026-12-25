@@ -243,7 +243,7 @@ class EditTimelineView(context: Context) : View(context) {
                     bar(left, maxOf(left + 2 * density, right - density), fill, "${n + 1} ${names.getOrElse(n) { "" }}", ink)
                 }
                 else -> if (row.name.startsWith("Video")) bar(label, end, "#0F5F58", "Layer")
-                    else if (row.name.startsWith("Musik")) bar(label, end, "#80452F", "Diulang")
+                    else if (Layers.audio(context).any { it.id == row.id && it.music }) bar(label, end, "#80452F", "Diulang")
                     else bar(label, label + (end - label) / 4, "#563B7A", "Sekali")
             }
         }

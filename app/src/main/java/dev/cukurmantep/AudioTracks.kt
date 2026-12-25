@@ -35,7 +35,7 @@ object Layers {
     fun remove(c: Context, id: Int) = store(c, audio(c).filter { it.id != id })
 
     fun name(c: Context, a: Audio) =
-        (if (a.music) "Musik " else "Sound ") + (audio(c).filter { it.music == a.music }.indexOf(a) + 1)
+        "Audio " + (audio(c).indexOf(a) + 1)
 
     fun order(c: Context): List<Int> =
         prefs(c).getString("lyr_order", "")!!.split(",").mapNotNull { it.toIntOrNull() }

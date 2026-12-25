@@ -156,6 +156,15 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         return true
     }
 
+    private var time = 0L
+
+    /** Gambar ulang bila ada GIF dan posisi putar berubah. */
+    fun animate(ms: Long) {
+        if (ms == time || dragged != null || !showImages || placed.none { it.movie != null }) return
+        time = ms
+        render()
+    }
+
     /** Baca ulang gambar dan bingkai setelah pengaturan berubah. */
     fun reload() {
         placed = Ornaments.load(context)
@@ -217,7 +226,7 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         for (item in if (showImages) placed else emptyList()) {
             val box = Ornaments.box(item, w, h)
             val target = Rect(box.left, box.top, box.left + box.width, box.top + box.height)
-            canvas.drawBitmap(item.bitmap, null, target, Paint(Paint.FILTER_BITMAP_FLAG))
+            canvas.drawBitmap(item.at(time), null, target, Paint(Paint.FILTER_BITMAP_FLAG))
             // Bingkai penuh tidak digeser.
             if (AssetLayout.CORNERS[item.corner] == "Bingkai penuh") continue
             spots.add(Spot(target, { x, y ->

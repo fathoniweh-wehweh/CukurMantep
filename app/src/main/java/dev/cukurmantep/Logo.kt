@@ -2,6 +2,10 @@ package dev.cukurmantep
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Rect
+import android.graphics.Paint
+import android.graphics.Movie
+import android.graphics.Canvas
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.media3.common.util.Size
@@ -24,7 +28,23 @@ object Ornaments {
     private const val MAX_SIDE = 1280
 
     data class Entry(val uri: String, val corner: Int, val size: Int, val x: Float = 0.5f, val y: Float = 0.5f)
-    class Placed(val uri: String, val bitmap: Bitmap, var corner: Int, val size: Int, var x: Float, var y: Float)
+    class Placed(
+        val uri: String, val bitmap: Bitmap, var corner: Int, val size: Int, var x: Float, var y: Float,
+        /** Terisi bila gambarnya GIF. */
+        val movie: Movie? = null,
+    ) {
+        private var frame: Bitmap? = null
+
+        /** Gambar pada waktu [ms]; GIF diulang terus. */
+        fun at(ms: Long): Bitmap {
+            val m = movie ?: return bitmap
+            val out = frame ?: Bitmap.createBitmap(m.width(), m.height(), Bitmap.Config.ARGB_8888).also { frame = it }
+            out.eraseColor(0)
+            m.setTime((ms % m.duration().coerceAtLeast(1)).toInt())
+            m.draw(Canvas(out), 0f, 0f)
+            return out
+        }
+    }
 
     private fun file(context: Context, uri: String) =
         File(File(context.filesDir, DIR).apply { mkdirs() }, uri.hashCode().toString(16))
@@ -84,11 +104,20 @@ object Ornaments {
     fun clear(context: Context) = list(context).forEach { remove(context, it.uri) }
 
     fun load(context: Context): List<Placed> = list(context).mapNotNull { e ->
-        decode(file(context, e.uri))?.let { Placed(e.uri, it, e.corner, e.size, e.x, e.y) }
+        val f = file(context, e.uri)
+        decode(f)?.let { Placed(e.uri, it, e.corner, e.size, e.x, e.y, movie(f)) }
     }
 
     fun box(item: Placed, width: Int, height: Int): AssetLayout.Box =
         AssetLayout.logo(width, height, item.bitmap.width, item.bitmap.height, item.corner, item.size, item.x, item.y)
+
+    /** GIF sampai 8 MB yang dianimasikan; yang lebih besar tampil diam supaya RAM aman. */
+    private fun movie(file: File): Movie? = runCatching {
+        if (file.length() > 8L * 1024 * 1024) return@runCatching null
+        val data = file.readBytes()
+        if (String(data, 0, 3) != "GIF") return@runCatching null
+        Movie.decodeByteArray(data, 0, data.size)?.takeIf { it.duration() > 0 && it.width() > 0 }
+    }.getOrNull()
 
     private fun decode(file: File): Bitmap? {
         if (!file.isFile) return null
@@ -109,7 +138,8 @@ class OrnamentOverlay(private val item: Ornaments.Placed) : BitmapOverlay() {
 
     override fun configure(videoSize: Size) {
         val box = Ornaments.box(item, videoSize.width, videoSize.height)
-        bitmap = Bitmap.createScaledBitmap(item.bitmap, box.width, box.height, true)
+        bitmap = if (item.movie != null) Bitmap.createBitmap(box.width, box.height, Bitmap.Config.ARGB_8888)
+        else Bitmap.createScaledBitmap(item.bitmap, box.width, box.height, true)
         // Sudut kiri atas gambar ditaruh di titik (left, top) video.
         position = OverlaySettings.Builder()
             .setBackgroundFrameAnchor(box.left * 2f / videoSize.width - 1f, 1f - box.top * 2f / videoSize.height)
@@ -117,7 +147,16 @@ class OrnamentOverlay(private val item: Ornaments.Placed) : BitmapOverlay() {
             .build()
     }
 
-    override fun getBitmap(presentationTimeUs: Long): Bitmap = bitmap
+    override fun getBitmap(presentationTimeUs: Long): Bitmap {
+        if (item.movie != null) {
+            bitmap.eraseColor(0)
+            Canvas(bitmap).drawBitmap(
+                item.at(presentationTimeUs / 1000), null,
+                Rect(0, 0, bitmap.width, bitmap.height), Paint(Paint.FILTER_BITMAP_FLAG),
+            )
+        }
+        return bitmap
+    }
 
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = position
 }

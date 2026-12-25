@@ -120,7 +120,7 @@ object ProjectLibrary {
     private fun deleteFiles(context: Context, name: String) {
         val folder = ProjectFolder.path(name)
         val subs = listOf(ProjectFolder.SOURCE, ProjectFolder.ASSETS, ProjectFolder.RULES,
-            ProjectFolder.READY, ProjectFolder.FINAL, ProjectFolder.EDIT_RESULT) + ProjectFolder.MEDIA
+            ProjectFolder.READY, ProjectFolder.FINAL, ProjectFolder.EDIT_RESULT, "aset/musik", "aset/sound") + ProjectFolder.MEDIA
         val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         // Cocok persis per subfolder, supaya folder proyek lain tidak tersentuh.
         for (path in listOf("$folder/") + subs.map { "$folder/$it/" }) {

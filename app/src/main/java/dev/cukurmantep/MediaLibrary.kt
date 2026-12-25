@@ -13,8 +13,10 @@ object MediaLibrary {
     const val IMAGE = "i"
     /** Musik (diulang). */
     const val AUDIO = "a"
-    /** Sound (sekali putar). */
-    const val SOUND = "s"
+    /** Animasi GIF; di trek ikut lapisan gambar. */
+    const val ANIM = "g"
+    fun imageKind(context: Context, uri: Uri) =
+        if (runCatching { context.contentResolver.getType(uri) }.getOrNull() == "image/gif") ANIM else IMAGE
     private const val KEY = "edit_library"
     private const val SIDE = 240
 
@@ -23,7 +25,8 @@ object MediaLibrary {
     private fun stored(context: Context): List<Item> =
         ProjectFiles.prefs(context).getString(KEY, "").orEmpty().lines().mapNotNull {
             val f = it.split('\t')
-            if (f.size == 2) Item(f[0], Uri.parse(f[1])) else null
+            // "s" = sound dari versi sebelumnya.
+            if (f.size == 2) Item(if (f[0] == "s") AUDIO else f[0], Uri.parse(f[1])) else null
         }
 
     private fun store(context: Context, items: List<Item>) {
@@ -35,9 +38,9 @@ object MediaLibrary {
     /** Yang dipakai di trek selalu ikut tampil, juga bila diimpor sebelum ada pustaka. */
     fun used(context: Context): Set<Item> = buildSet {
         EditSettings.sources(context).forEach { add(Item(VIDEO, it)) }
-        Ornaments.list(context).filter { it.uri != Ornaments.LEGACY }.forEach { add(Item(IMAGE, Uri.parse(it.uri))) }
+        Ornaments.list(context).filter { it.uri != Ornaments.LEGACY }.forEach { add(Item(imageKind(context, Uri.parse(it.uri)), Uri.parse(it.uri))) }
         VideoLayers.list(context).forEach { add(Item(VIDEO, it.uri)) }
-        Layers.audio(context).forEach { add(Item(if (it.music) AUDIO else SOUND, it.uri)) }
+        Layers.audio(context).forEach { add(Item(AUDIO, it.uri)) }
     }
 
     fun list(context: Context): List<Item> {
@@ -69,7 +72,7 @@ object MediaLibrary {
                     retriever.release()
                 }
             }
-            IMAGE -> {
+            IMAGE, ANIM -> {
                 fun open() = context.contentResolver.openInputStream(item.uri)
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 open()?.use { BitmapFactory.decodeStream(it, null, bounds) }
