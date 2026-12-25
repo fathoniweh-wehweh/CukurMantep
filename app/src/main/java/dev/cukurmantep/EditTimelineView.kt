@@ -33,6 +33,16 @@ class EditTimelineView(context: Context) : View(context) {
     var sourceEnds: List<Long> = emptyList()
 
     var onSeek: (Long) -> Unit = {}
+    var canUndo = false
+    var canRedo = false
+    var onUndo: () -> Unit = {}
+    var onRedo: () -> Unit = {}
+    /** Trek yang perlu digulir sampai terlihat pada gambar berikutnya. */
+    private var wanted: Int? = Layers.VIDEO
+    fun reveal(id: Int) {
+        wanted = id
+        invalidate()
+    }
     var onVolume: (Int) -> Unit = {}
     /** Bagian [from] dipindah ke posisi sisip [slot]. */
     var onReorder: (from: Int, slot: Int) -> Unit = { _, _ -> }
@@ -50,8 +60,12 @@ class EditTimelineView(context: Context) : View(context) {
     private val header get() = 20 * density
     /** Bagian bawah: tong sampah di kiri, tampilan dekat di kanan. */
     private val bin get() = 56 * density
+    /** Lebar satu tombol di kiri bawah: tong sampah, undo, redo. */
+    private val slot get() = 40 * density
     private fun picture(res: Int) = context.getDrawable(res)!!.mutate()
     private val trash = picture(R.drawable.ed_delete)
+    private val undo = picture(R.drawable.ed_undo)
+    private val redo = picture(R.drawable.ed_redo)
     private val loud = picture(R.drawable.ed_volume)
     private val muted = picture(R.drawable.ed_mute)
     private val trackOn = picture(R.drawable.ed_track_on)
@@ -112,12 +126,12 @@ class EditTimelineView(context: Context) : View(context) {
     private var scrolling = false
     private var movingRow = false
 
-    private fun laneHeight(count: Int) = maxOf((height - header - bin) / maxOf(count, 3), 34 * density)
+    private fun laneHeight() = maxOf((height - header - bin) / 2, 34 * density)
 
     private fun rowAt(y: Float): Row? {
         if (y < header || y >= height - bin) return null
         val rows = rows()
-        return rows.getOrNull(((y - header + scroll) / laneHeight(rows.size)).toInt())
+        return rows.getOrNull(((y - header + scroll) / laneHeight()).toInt())
     }
 
     private fun timeAt(x: Float): Long {
@@ -146,7 +160,7 @@ class EditTimelineView(context: Context) : View(context) {
         val span = (to - from).coerceAtLeast(1)
         val step = Ruler.step(span, right - left, 64 * density)
         val small = step / 5
-        paint.color = color("#5A6663")
+        paint.color = color("#8A9AAB")
         paint.textSize = 10 * density
         var ms = (from + small - 1) / small * small
         while (ms <= to) {
@@ -165,11 +179,19 @@ class EditTimelineView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         val total = EditParts.total(parts)
         val rows = rows()
-        val lane = laneHeight(rows.size)
+        val lane = laneHeight()
+        wanted?.let { id ->
+            val i = rows.indexOfFirst { it.id == id }
+            if (i >= 0 && height > 0) {
+                scroll = (i - 1) * lane
+                chosen = id
+                wanted = null
+            }
+        }
         val end = width.toFloat()
-        canvas.drawColor(Color.WHITE)
+        canvas.drawColor(color("#16202A"))
         paint.textSize = 11 * density
-        paint.color = Color.BLACK
+        paint.color = color("#DCE7F2")
         canvas.drawText("${CutList.time(playhead)} / ${CutList.time(total)}", 6 * density, 13 * density, paint)
         if (total > 0) ruler(canvas, 0, total, label, end, 0f, header - 3 * density)
         scroll = scroll.coerceIn(0f, maxOf(0f, rows.size * lane - (height - header - bin)))
@@ -177,7 +199,7 @@ class EditTimelineView(context: Context) : View(context) {
         canvas.clipRect(0f, header, end, height - bin)
         if (parts.isEmpty()) {
             paint.textSize = 12 * density
-            paint.color = color("#5A6663")
+            paint.color = color("#8A9AAB")
             val y = header + rows.size * lane + 18 * density - scroll
             canvas.drawText("Seret video dari Aset ke sini.", label, y, paint)
         }
@@ -186,51 +208,49 @@ class EditTimelineView(context: Context) : View(context) {
             val middle = y + lane / 2 + 4 * density
             val on = Layers.on(context, row.id)
             paint.textSize = 11 * density
-            if (row.id == chosen) {
-                paint.color = color("#E0F2F1")
-                canvas.drawRect(0f, y, label, y + lane, paint)
-            }
-            paint.color = color("#DCE3E1")
+            paint.color = color(if (row.id == chosen) "#0F4F4A" else "#1C2733")
+            canvas.drawRect(0f, y, label, y + lane, paint)
+            paint.color = color("#2A3947")
             canvas.drawRect(0f, y + lane - density, end, y + lane, paint)
-            paint.color = Color.BLACK
+            paint.color = color("#DCE7F2")
             canvas.drawText(fit(row.name, 56 * density), 6 * density, middle, paint)
             if (row.id >= Layers.VIDEO) {
                 val volume = Layers.volume(context, row.id)
-                paint.color = color("#EEF2F1")
+                paint.color = color("#16202A")
                 canvas.drawRoundRect(64 * density, y + 3 * density, 102 * density, y + lane - 4 * density, 6 * density, 6 * density, paint)
-                icon(canvas, if (volume == 0) muted else loud, 72 * density, y + lane / 2, 13 * density, color("#00695C"))
-                paint.color = Color.BLACK
+                icon(canvas, if (volume == 0) muted else loud, 72 * density, y + lane / 2, 13 * density, color("#10CBB8"))
+                paint.color = color("#DCE7F2")
                 paint.textSize = 10 * density
                 canvas.drawText("$volume", 81 * density, middle, paint)
                 paint.textSize = 11 * density
             }
             icon(canvas, if (on) trackOn else trackOff, 115 * density, y + lane / 2, minOf(28 * density, lane), null)
-            fun bar(from: Float, to: Float, fill: String, text: String, ink: Int = Color.BLACK) {
-                paint.color = color(if (on) fill else "#C9D1CF")
+            fun bar(from: Float, to: Float, fill: String, text: String, ink: Int = color("#DCE7F2")) {
+                paint.color = color(if (on) fill else "#2A3947")
                 canvas.drawRect(from, y + 4 * density, to, y + lane - 5 * density, paint)
-                paint.color = if (on) ink else color("#5A6663")
+                paint.color = if (on) ink else color("#8A9AAB")
                 canvas.drawText(fit(text, to - from - 8 * density), from + 4 * density, middle, paint)
             }
             when (row.id) {
-                Layers.IMAGE -> bar(label, end, "#BBDEFB", "Gambar")
-                Layers.TEXT -> bar(label, end, "#FFE082", "Teks")
+                Layers.IMAGE -> bar(label, end, "#2B5C8A", "Gambar")
+                Layers.TEXT -> bar(label, end, "#7A5E1C", "Teks")
                 Layers.VIDEO -> parts.forEachIndexed { n, p ->
                     val left = xOf(EditParts.offset(parts, n))
                     val right = xOf(EditParts.offset(parts, n) + p.length)
                     val moving = dragging && !movingRow && pressedRow == Layers.VIDEO && n == pressedPart
-                    val fill = if (moving) "#FBC02D" else if (n == selected) "#F48FB1" else if (n % 2 == 0) "#80A8A0" else "#5F8F86"
-                    val ink = if (moving || n == selected) Color.BLACK else Color.WHITE
+                    val fill = if (moving) "#FBC02D" else if (n == selected) "#10CBB8" else if (n % 2 == 0) "#1F6F68" else "#2A5560"
+                    val ink = if (moving || n == selected) color("#0B1218") else Color.WHITE
                     bar(left, maxOf(left + 2 * density, right - density), fill, "${n + 1} ${names.getOrElse(n) { "" }}", ink)
                 }
-                else -> if (row.name.startsWith("Video")) bar(label, end, "#B2DFDB", "Layer")
-                    else if (row.name.startsWith("Musik")) bar(label, end, "#FFCCBC", "Diulang")
-                    else bar(label, label + (end - label) / 4, "#E1BEE7", "Sekali")
+                else -> if (row.name.startsWith("Video")) bar(label, end, "#0F5F58", "Layer")
+                    else if (row.name.startsWith("Musik")) bar(label, end, "#80452F", "Diulang")
+                    else bar(label, label + (end - label) / 4, "#563B7A", "Sekali")
             }
         }
         // Sekat di atas trek suara.
         val firstAudio = rows.indexOfFirst { r -> Layers.audio(context).any { it.id == r.id } }
         if (firstAudio >= 0) {
-            paint.color = color("#90A4AE")
+            paint.color = color("#3A4B5C")
             val y = header + firstAudio * lane - scroll
             canvas.drawRect(0f, y - density, end, y + density, paint)
         }
@@ -282,7 +302,7 @@ class EditTimelineView(context: Context) : View(context) {
     private fun drawStrip(canvas: Canvas) {
         val top = height - bin
         val end = width.toFloat()
-        paint.color = color("#90A4AE")
+        paint.color = color("#3A4B5C")
         canvas.drawRect(0f, top, end, top + density, paint)
         if (dragging && !movingRow) {
             paint.color = color(if (touchY >= top) "#E53935" else "#EF9A9A")
@@ -293,26 +313,28 @@ class EditTimelineView(context: Context) : View(context) {
             canvas.drawText("Lepas di sini untuk hapus", label, top + bin / 2 + 5 * density, paint)
             return
         }
-        icon(canvas, trash, 24 * density, top + bin / 2, 24 * density, color("#C2185B"))
+        val middle = top + bin / 2
+        icon(canvas, trash, slot / 2, middle, 22 * density, color("#FF6B8A"))
+        icon(canvas, undo, slot * 1.5f, middle, 22 * density, color(if (canUndo) "#DCE7F2" else "#4A5866"))
+        icon(canvas, redo, slot * 2.5f, middle, 22 * density, color(if (canRedo) "#DCE7F2" else "#4A5866"))
         val p = parts.getOrNull(selected) ?: return
-        paint.color = color("#5A6663")
-        paint.textSize = 10 * density
-        canvas.drawText("Klip ${selected + 1}", 48 * density, top + 24 * density, paint)
         if (edge == 0) frame()
         val from = if (edge == 0) p.startMs else trimStart
         val to = if (edge == 0) p.endMs else trimEnd
-        canvas.drawText(CutList.time(to - from), 48 * density, top + 38 * density, paint)
         val bar = top + 6 * density
         val base = top + 38 * density
-        paint.color = color("#DCE3E1")
+        paint.color = color("#2A3947")
         canvas.drawRect(stripLeft, bar + 4 * density, stripRight, base - 4 * density, paint)
         val left = stripX(from)
         val right = stripX(to)
-        paint.color = color("#F48FB1")
+        paint.color = color("#0F6E66")
         canvas.drawRect(left, bar + 4 * density, right, base - 4 * density, paint)
-        paint.color = color("#C2185B")
+        paint.color = color("#10CBB8")
         canvas.drawRect(left - 4 * density, bar, left + 4 * density, base, paint)
         canvas.drawRect(right - 4 * density, bar, right + 4 * density, base, paint)
+        paint.color = Color.WHITE
+        paint.textSize = 10 * density
+        canvas.drawText(fit("Klip ${selected + 1} \u00b7 ${CutList.time(to - from)}", stripRight - stripLeft - 16 * density), stripLeft + 8 * density, top + 26 * density, paint)
         val at = EditParts.offset(parts, selected)
         if (edge == 0 && playhead in at..at + p.length) {
             paint.color = Color.RED
@@ -379,10 +401,16 @@ class EditTimelineView(context: Context) : View(context) {
         }
         if (onStrip) {
             if (downX < label) {
-                // Ketuk tong sampah: buang yang sedang dipilih.
-                if (event.actionMasked == MotionEvent.ACTION_UP && event.y >= height - bin && event.x < label && !ExportState.running) {
-                    val target = if (rows().any { it.id == chosen }) chosen else Layers.VIDEO
-                    onDelete(target, selected)
+                // Tong sampah, undo, redo: jari harus diangkat di tombol yang sama.
+                val button = (downX / slot).toInt()
+                if (event.actionMasked == MotionEvent.ACTION_UP && event.y >= height - bin &&
+                    (event.x / slot).toInt() == button && !ExportState.running
+                ) {
+                    when (button) {
+                        0 -> onDelete(if (rows().any { it.id == chosen }) chosen else Layers.VIDEO, selected)
+                        1 -> if (canUndo) onUndo()
+                        2 -> if (canRedo) onRedo()
+                    }
                 }
             } else touchStrip(event)
             return true
@@ -408,10 +436,7 @@ class EditTimelineView(context: Context) : View(context) {
                         postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                     }
                 } else if (event.x < label) {
-                    if (row != null && !ExportState.running) {
-                        if (event.x > 102 * density) Layers.toggle(context, row.id)
-                        else if (event.x > 62 * density && row.id >= Layers.VIDEO) onVolume(row.id)
-                    }
+                    // Volume dan saklar trek diproses saat jari diangkat, supaya tidak kena waktu menggulir.
                 } else if (row != null) {
                     pressedRow = row.id
                     pressedPart = if (row.id == Layers.VIDEO) EditParts.indexAt(parts, timeAt(event.x)) else -1
@@ -423,7 +448,8 @@ class EditTimelineView(context: Context) : View(context) {
                 invalidate()
             }
             MotionEvent.ACTION_MOVE -> {
-                if (!dragging && !scrubbing && downX < label && abs(event.y - downY) > slop) {
+                val vertical = abs(event.y - downY) > slop && abs(event.y - downY) > abs(event.x - downX)
+                if (!dragging && !scrubbing && !scrolling && vertical && downY >= header) {
                     removeCallbacks(longPress)
                     scrolling = true
                 }
@@ -432,7 +458,7 @@ class EditTimelineView(context: Context) : View(context) {
                     invalidate()
                 }
                 lastY = event.y
-                if (!dragging && !scrubbing && downX >= label && downY < height - bin &&
+                if (!dragging && !scrubbing && !scrolling && downX >= label && downY < height - bin &&
                     (abs(event.x - downX) > slop || abs(event.y - downY) > slop)
                 ) {
                     removeCallbacks(longPress)
@@ -452,8 +478,13 @@ class EditTimelineView(context: Context) : View(context) {
                 } else if (dragging && row != null) {
                     if (event.y >= height - bin) onDelete(row, pressedPart)
                     else if (row == Layers.VIDEO) onReorder(pressedPart, EditParts.slotAt(parts, timeAt(event.x)))
-                } else if (!scrubbing && row != null) {
+                } else if (!scrubbing && !scrolling && row != null) {
                     onSeek(timeAt(event.x))
+                } else if (!scrubbing && !scrolling && downX < label && !ExportState.running) {
+                    rowAt(downY)?.let {
+                        if (downX > 102 * density) Layers.toggle(context, it.id)
+                        else if (downX > 62 * density && it.id >= Layers.VIDEO) onVolume(it.id)
+                    }
                 }
                 release()
             }
