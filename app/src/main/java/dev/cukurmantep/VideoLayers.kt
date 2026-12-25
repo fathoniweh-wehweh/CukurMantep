@@ -41,8 +41,13 @@ object VideoLayers {
     fun remove(c: Context, id: Int) = store(c, list(c).filter { it.id != id })
     fun name(c: Context, id: Int) = "Video " + (list(c).indexOfFirst { it.id == id } + 2)
 
+    /** Pengaturan "Multi trek video". Bila mati, trek tambahan disimpan tetapi tidak dipakai. */
+    fun multi(c: Context) = ProjectFiles.prefs(c).getBoolean("lyr_multi", true)
+    fun setMulti(c: Context, on: Boolean) = ProjectFiles.prefs(c).edit().putBoolean("lyr_multi", on).apply()
+
     /** Yang aktif, dari paling belakang ke paling depan. */
     fun stack(c: Context): List<Layer> {
+        if (!multi(c)) return emptyList()
         val order = Layers.order(c)
         return list(c).filter { Layers.on(c, it.id) }.sortedByDescending { order.indexOf(it.id) }
     }

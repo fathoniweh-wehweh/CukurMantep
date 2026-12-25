@@ -1,6 +1,5 @@
 package dev.cukurmantep
 
-import android.view.Choreographer
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
@@ -22,6 +21,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.SeekBar
 import android.widget.LinearLayout
@@ -38,7 +38,7 @@ import dev.cukurmantep.plan.EditCanvas
 import dev.cukurmantep.plan.EditParts
 import dev.cukurmantep.plan.HeaderLayout
 
-/** Editor video satu layar: menu di kiri, pratinjau di tengah, simpan dan undo di kanan. */
+/** Editor video satu layar: bilah atas, menu, pratinjau, dan garis waktu. */
 class EditorActivity : Activity() {
 
     private lateinit var player: ExoPlayer
@@ -58,6 +58,7 @@ class EditorActivity : Activity() {
     private lateinit var undoButton: Button
     private lateinit var redoButton: Button
     private lateinit var exportButton: Button
+    private lateinit var clipsButton: Button
     private var history = EditParts.History(emptyList())
     private var video: Uri? = null
     private var selected = 0
@@ -67,21 +68,6 @@ class EditorActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
 
     private var tickCount = 0
-    private val fpsView by lazy { TextView(this).apply { textSize = 12f; text = "FPS --" } }
-    private var frames = 0
-    private var since = 0L
-    private val fpsMeter = object : Choreographer.FrameCallback {
-        override fun doFrame(now: Long) {
-            if (since == 0L) since = now
-            else frames++
-            if (now - since >= 1_000_000_000L) {
-                fpsView.text = "FPS ${frames * 1_000_000_000L / (now - since)}"
-                frames = 0
-                since = now
-            }
-            Choreographer.getInstance().postFrameCallback(this)
-        }
-    }
     private val tracks by lazy { TrackPreview(this) }
     private var menuHidden = false
 
@@ -177,7 +163,8 @@ class EditorActivity : Activity() {
         }
         undoButton = button("Undo") { history.undo(); refresh() }
         redoButton = button("Redo") { history.redo(); refresh() }
-        exportButton = button("Ekspor") { export() }
+        exportButton = button("Render") { export() }
+        clipsButton = button("Render per klip") { export(perClip = true) }
         actions = LinearLayout(this)
         transport = LinearLayout(this)
         side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -188,17 +175,34 @@ class EditorActivity : Activity() {
                 bar.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(2, 2, 2, 2) })
             }
         }
-        actions.addView(TextView(this).apply {
-            text = "Editor Video"
-            textSize = 18f
-        }, LinearLayout.LayoutParams(0, -2, 2f))
-        actions.addView(fpsView, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = Ui.dp(this@EditorActivity, 8) })
-        fill(
-            actions,
-            button("Keluar") { finish() } to R.drawable.ed_close,
+        // Bilah atas: Home dan Pengaturan di kiri, Simpan dan Render di kanan.
+        actions.setBackgroundColor(0xFF16202A.toInt())
+        val square = Ui.dp(this, 48)
+        val tall = Ui.dp(this, 56)
+        fun iconButton(res: Int, name: String, action: () -> Unit) = ImageButton(this).apply {
+            setImageResource(res)
+            setColorFilter(0xFFDCE7F2.toInt())
+            contentDescription = name
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = Ui.dp(context, 10).toFloat()
+                setColor(0xFF1C2733.toInt())
+            }
+            setOnClickListener { action() }
+            actions.addView(this, LinearLayout.LayoutParams(square, tall).apply { setMargins(2, 2, 2, 2) })
+        }
+        iconButton(R.drawable.ic_rumah, "Home") { home() }
+        iconButton(R.drawable.ed_settings, "Pengaturan") { settings() }
+        actions.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        for ((b, res) in listOf(
             button("Simpan") { save(); toast("Proyek tersimpan.") } to R.drawable.ed_save,
-            exportButton to R.drawable.ed_export,
-        )
+            clipsButton to R.drawable.ed_render_clip,
+            exportButton to R.drawable.ed_render,
+        )) {
+            icon(b, res)
+            b.textSize = 11f
+            b.maxLines = 2
+            actions.addView(b, LinearLayout.LayoutParams(Ui.dp(this, 80), tall).apply { setMargins(2, 2, 2, 2) })
+        }
         fill(
             transport,
             button("Lambat") { changeSpeed(-1) } to R.drawable.ed_speed,
@@ -244,9 +248,14 @@ class EditorActivity : Activity() {
         }
         timeline.onDropAsset = { item, slot -> drop(item, slot) }
         timeline.onDropLayer = { item ->
-            keep(item.uri)
-            VideoLayers.add(this, item.uri)
-            redraw()
+            // Multi trek mati: video masuk ke trek utama.
+            if (!VideoLayers.multi(this)) {
+                addVideos(listOf(item.uri))
+            } else {
+                keep(item.uri)
+                VideoLayers.add(this, item.uri)
+                redraw()
+            }
         }
         timeline.onVolume = { id -> volumeDialog(id) }
 
@@ -772,7 +781,8 @@ class EditorActivity : Activity() {
         val used = item in MediaLibrary.used(this)
         when (item.kind) {
             MediaLibrary.VIDEO -> {
-                choice("Jadikan trek video baru (layer)") { timeline.onDropLayer(item) }
+                val multi = VideoLayers.multi(this)
+                if (multi) choice("Jadikan trek video baru (layer)") { timeline.onDropLayer(item) }
                 if (VideoLayers.list(this).any { it.uri == item.uri }) {
                     choice("Lepas layer video ini") {
                         MediaLibrary.add(this, item)
@@ -1038,7 +1048,47 @@ class EditorActivity : Activity() {
         }
     }
 
-    private fun export() {
+    private fun home() {
+        startActivity(
+            Intent(this, HomeActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        )
+        finish()
+    }
+
+    /** Pengaturan editor; ketuk baris untuk menyalakan atau mematikan. */
+    private fun settings() {
+        if (ExportState.running) return toast("Pengaturan dikunci selama video diproses.")
+        fun name() = "Multi trek video: " + if (VideoLayers.multi(this)) "Aktif" else "Mati"
+        val row = button(name()) {}
+        fun show() {
+            row.text = name()
+            val dot = getDrawable(if (VideoLayers.multi(this)) R.drawable.ed_track_on else R.drawable.ed_track_off)!!
+            dot.setBounds(0, 0, Ui.dp(this, 24), Ui.dp(this, 24))
+            row.setCompoundDrawables(dot, null, null, null)
+        }
+        row.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12))
+        row.setOnClickListener {
+            VideoLayers.setMulti(this, !VideoLayers.multi(this))
+            show()
+            timeline.invalidate()
+            redraw()
+        }
+        show()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = Ui.dp(context, 16)
+            setPadding(pad, pad, pad, pad)
+            addView(row, LinearLayout.LayoutParams(-1, -2))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Pengaturan")
+            .setView(box)
+            .setPositiveButton("Selesai", null)
+            .show()
+    }
+
+    private fun export(perClip: Boolean = false) {
         if (ExportState.running) {
             ExportState.cancelRequested = true
             return
@@ -1056,7 +1106,8 @@ class EditorActivity : Activity() {
         ExportState.begin()
         startForegroundService(
             Intent(this, ExportService::class.java)
-                .putExtra(ExportService.EXTRA_EDIT, EditParts.format(history.parts)),
+                .putExtra(ExportService.EXTRA_EDIT, EditParts.format(history.parts))
+                .putExtra(ExportService.EXTRA_PER_CLIP, perClip),
         )
         showExport()
     }
@@ -1067,7 +1118,8 @@ class EditorActivity : Activity() {
             wasRunning = running
             showPanel(tool)
         }
-        exportButton.text = if (running) "Batal" else "Ekspor"
+        exportButton.text = if (running) "Batal" else "Render"
+        clipsButton.isEnabled = !running
         if (status.text.toString() != ExportState.text) status.text = ExportState.text
         status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
     }
@@ -1075,9 +1127,6 @@ class EditorActivity : Activity() {
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
     override fun onResume() {
-        since = 0L
-        frames = 0
-        Choreographer.getInstance().postFrameCallback(fpsMeter)
         super.onResume()
         // Layar lama bisa mengganti video atau teks.
         val current = ProjectFiles.prefs(this).getString(ProjectFiles.KEY_VIDEO, null)
@@ -1089,7 +1138,6 @@ class EditorActivity : Activity() {
     }
 
     override fun onPause() {
-        Choreographer.getInstance().removeFrameCallback(fpsMeter)
         ui.removeCallbacks(tick)
         player.pause()
         save()

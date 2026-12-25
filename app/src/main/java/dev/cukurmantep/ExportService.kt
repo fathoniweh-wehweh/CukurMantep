@@ -138,7 +138,7 @@ class ExportService : Service() {
         folder = ProjectFiles.folder(this)
 
         val error = if (intent == null) "Gagal: perintah render kosong." else if (cutting) prepareCut(intent)
-        else if (edit != null) prepareEdit(edit)
+        else if (edit != null) prepareEdit(edit, intent.getBooleanExtra(EXTRA_PER_CLIP, false))
         else prepareFinal(intent.getStringExtra(EXTRA_FILE).orEmpty())
         if (error != null) {
             finish(error)
@@ -174,7 +174,7 @@ class ExportService : Service() {
         return null
     }
 
-    private fun prepareEdit(raw: String): String? {
+    private fun prepareEdit(raw: String, perClip: Boolean): String? {
         val video = ProjectFiles.prefs(this).getString(ProjectFiles.KEY_VIDEO, null)
             ?: return "Gagal: video sumber tidak ditemukan."
         source = Uri.parse(video)
@@ -182,7 +182,12 @@ class ExportService : Service() {
         if (parts.isEmpty()) return "Gagal: tidak ada bagian video."
         sources = EditSettings.sources(this)
         if (parts.any { it.source !in sources.indices }) return "Gagal: salah satu video sumber tidak ditemukan."
-        jobs = listOf(Job(source, 0L, null, parts = parts))
+        // Untuk editor, startMs = letak awal hasil ini di garis waktu.
+        jobs = if (perClip) {
+            parts.mapIndexed { i, part -> Job(source, EditParts.offset(parts, i), null, parts = listOf(part)) }
+        } else {
+            listOf(Job(source, 0L, null, parts = parts))
+        }
         return null
     }
 
@@ -291,18 +296,16 @@ class ExportService : Service() {
                             .setEndPositionMs(it.endMs)
                             .build(),
                     ).build()
-                    editedItem(item, job, it.look, output, sources[it.source], EditParts.offset(parts, index))
+                    editedItem(item, job, it.look, output, sources[it.source], job.startMs + EditParts.offset(parts, index))
                 }
                 val sequences = mutableListOf(EditedMediaItemSequence(items))
                 val length = EditParts.total(parts)
                 for (layer in Layers.audio(this)) {
                     if (!Layers.on(this, layer.id)) continue
                     val media = MediaItem.Builder().setUri(layer.uri)
-                    // Sound yang lebih panjang dari video dipotong supaya hasil tidak memanjang.
+                    // Sound dipotong mengikuti letak video di garis waktu; musik diulang dari awal.
                     if (!layer.music) {
-                        media.setClippingConfiguration(
-                            MediaItem.ClippingConfiguration.Builder().setEndPositionMs(length).build(),
-                        )
+                        media.setClippingConfiguration(window(layer.uri, job.startMs, length) ?: continue)
                     }
                     val sound = EditedMediaItem.Builder(media.build())
                         .setRemoveVideo(true)
@@ -312,9 +315,9 @@ class ExportService : Service() {
                 }
                 for (layer in VideoLayers.stack(this)) {
                     if (Layers.volume(this, layer.id) == 0 || !hasAudio(layer.uri)) continue
-                    val media = MediaItem.Builder().setUri(layer.uri).setClippingConfiguration(
-                        MediaItem.ClippingConfiguration.Builder().setEndPositionMs(length).build(),
-                    ).build()
+                    val media = MediaItem.Builder().setUri(layer.uri)
+                        .setClippingConfiguration(window(layer.uri, job.startMs, length) ?: continue)
+                        .build()
                     sequences += EditedMediaItemSequence(
                         listOf(
                             EditedMediaItem.Builder(media).setRemoveVideo(true)
@@ -332,6 +335,27 @@ class ExportService : Service() {
             transformer = null
             finish("Gagal merender: ${e.message ?: e.javaClass.simpleName}")
         }
+    }
+
+    /** Bagian file tambahan yang jatuh di [start, start + length]; null bila filenya sudah habis. */
+    private fun window(uri: Uri, start: Long, length: Long): MediaItem.ClippingConfiguration? {
+        val builder = MediaItem.ClippingConfiguration.Builder()
+        if (start > 0) {
+            val reader = android.media.MediaMetadataRetriever()
+            val duration = try {
+                reader.setDataSource(this, uri)
+                reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            } catch (_: Exception) {
+                0L
+            } finally {
+                reader.release()
+            }
+            if (start >= duration) return null
+            builder.setStartPositionMs(start).setEndPositionMs(minOf(duration, start + length))
+        } else {
+            builder.setEndPositionMs(length)
+        }
+        return builder.build()
     }
 
     private fun hasAudio(uri: Uri): Boolean {
@@ -485,7 +509,7 @@ class ExportService : Service() {
     private fun save(temp: File, job: Job) {
         Thread {
             val name = if (job.parts != null) {
-                "edit_$stamp.mp4"
+                if (jobs.size > 1) "edit_${stamp}_klip${index + 1}.mp4" else "edit_$stamp.mp4"
             } else {
                 val range = "${fileTime(job.startMs)}-${fileTime(job.cut?.endMs ?: job.clip!!.endMs)}"
                 val prefix = if (job.cut != null) "potongan" else "klip"
@@ -549,7 +573,7 @@ class ExportService : Service() {
     private fun report(percent: Int) {
         if (index >= jobs.size) return
         val suffix = if (percent >= 0) " $percent%" else ""
-        val text = if (cutting) "Memotong klip...$suffix" else if (jobs[index].parts != null) "Mengekspor video...$suffix" else "Render final ${index + 1}/${jobs.size}...$suffix"
+        val text = if (cutting) "Memotong klip...$suffix" else if (jobs[index].parts != null && jobs.size > 1) "Render klip ${index + 1}/${jobs.size}...$suffix" else if (jobs[index].parts != null) "Mengekspor video...$suffix" else "Render final ${index + 1}/${jobs.size}...$suffix"
         ExportState.text = text
         ExportState.percent = (index * 100 + percent.coerceAtLeast(0)) / jobs.size
         manager().notify(NOTIF_ID, progressNotification(text, percent))
@@ -614,6 +638,7 @@ class ExportService : Service() {
         const val EXTRA_REPLACED = "replaced"
         const val EXTRA_FILE = "clip_file"
         const val EXTRA_EDIT = "edit_parts"
+        const val EXTRA_PER_CLIP = "per_clip"
         private const val CHANNEL_ID = "proses"
         private const val NOTIF_ID = 3
         private const val DONE_ID = 4

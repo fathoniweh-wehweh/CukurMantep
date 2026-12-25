@@ -73,7 +73,9 @@ class EditTimelineView(context: Context) : View(context) {
         val list = ArrayList<Row>()
         if (hasAsset) list += Row(Layers.IMAGE, "Gambar")
         if (hasText) list += Row(Layers.TEXT, "Teks")
-        VideoLayers.list(context).forEach { list += Row(it.id, VideoLayers.name(context, it.id)) }
+        if (VideoLayers.multi(context)) {
+            VideoLayers.list(context).forEach { list += Row(it.id, VideoLayers.name(context, it.id)) }
+        }
         list += Row(Layers.VIDEO, "Video 1")
         Layers.audio(context).forEach { list += Row(it.id, Layers.name(context, it)) }
         // Urutan pilihan pengguna; trek suara selalu di bawah sekat.
