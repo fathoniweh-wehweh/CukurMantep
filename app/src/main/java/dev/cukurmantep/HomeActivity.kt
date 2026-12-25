@@ -35,6 +35,10 @@ class HomeActivity : Activity() {
                 "Kamera", "Filter dan avatar", "#AD1457", editor = false,
                 target = Intent(this, WebcamActivity::class.java),
             ),
+            tile(
+                "Edit foto", "Potong, spidol, cahaya", "#2E7D32", editor = false,
+                target = Intent(this, PhotoActivity::class.java),
+            ),
             soon("Konverter", "#E65100"),
         )
         // Tablet dan layar mendatar: 3 kolom. HP tegak: 2 kolom.
