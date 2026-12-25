@@ -73,6 +73,16 @@ object EditParts {
     fun trimEnd(parts: List<Part>, ms: Long): List<Part>? =
         cutPoint(parts, ms)?.let { (i, at) -> replace(parts, i, parts[i].copy(endMs = at)) }
 
+    /** Geser tepi klip [index] ke waktu sumber baru; boleh melebar lagi sampai [sourceEnd]. */
+    fun resize(parts: List<Part>, index: Int, startMs: Long, endMs: Long, sourceEnd: Long): List<Part>? {
+        val p = parts.getOrNull(index) ?: return null
+        val last = maxOf(sourceEnd, p.endMs)
+        val start = startMs.coerceIn(0L, maxOf(0L, last - MIN_MS))
+        val end = endMs.coerceIn(minOf(last, start + MIN_MS), last)
+        if (end <= start || (start == p.startMs && end == p.endMs)) return null
+        return replace(parts, index, p.copy(startMs = start, endMs = end))
+    }
+
     fun duplicate(parts: List<Part>, index: Int): List<Part>? {
         val p = parts.getOrNull(index) ?: return null
         return parts.subList(0, index + 1) + p + parts.subList(index + 1, parts.size)

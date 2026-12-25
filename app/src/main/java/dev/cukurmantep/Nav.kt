@@ -51,14 +51,14 @@ object Nav {
                 contentDescription = "Beranda"
                 setOnClickListener { leave(HOME) { home(activity) } }
             },
-            LinearLayout.LayoutParams(Ui.dp(activity, 40), -1),
+            LinearLayout.LayoutParams(Ui.dp(activity, 36), -1),
         )
         val tabs = NAMES.indices.map { i ->
             val step = i + 1
             TextView(activity).apply {
                 gravity = Gravity.CENTER
                 maxLines = 2
-                textSize = if (wide) 15f else 11f
+                textSize = if (wide) 13f else 11f
                 setTextColor(Color.WHITE)
                 if (step == current) typeface = Typeface.DEFAULT_BOLD
                 setOnClickListener {

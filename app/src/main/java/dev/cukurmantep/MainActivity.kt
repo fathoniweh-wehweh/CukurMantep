@@ -147,7 +147,7 @@ class MainActivity : Activity() {
         val quick = LinearLayout(this).apply {
             for ((label, seconds) in listOf("30 dtk" to 30, "1 mnt" to 60, "90 dtk" to 90, "3 mnt" to 180)) {
                 val chip = button(label) { partInput.setText(seconds.toString()) }
-                chip.textSize = 14f
+                chip.textSize = 13f
                 chip.minWidth = 0
                 chip.minimumWidth = 0
                 addView(chip, LinearLayout.LayoutParams(0, -2, 1f))

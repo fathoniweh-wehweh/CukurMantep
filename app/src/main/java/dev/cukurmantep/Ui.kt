@@ -34,10 +34,17 @@ object Ui {
         button.background = RippleDrawable(ripple, shape, null)
         button.setTextColor(ColorStateList(states, intArrayOf(OFF_TEXT, if (main) Color.WHITE else PRIMARY)))
         button.isAllCaps = false
-        button.textSize = 16f
+        // Layar kliping dibuat ringkas seperti editor; alat lain tetap seperti semula.
+        val compact = context is MainActivity || context is LayoutActivity || context is CutActivity ||
+            context is TranscribeActivity || context is RenderActivity || context is PlannerActivity ||
+            context is SubtitleEditorActivity || context is ProjectListActivity
+        button.textSize = if (compact) 13f else 16f
         button.stateListAnimator = null
-        button.minHeight = dp(context, 48)
-        button.setPadding(dp(context, 12), dp(context, 8), dp(context, 12), dp(context, 8))
+        button.minHeight = dp(context, if (compact) 40 else 48)
+        button.minimumHeight = button.minHeight
+        val side = dp(context, if (compact) 10 else 12)
+        val edge = dp(context, if (compact) 4 else 8)
+        button.setPadding(side, edge, side, edge)
     }
 
     /** Bidang putih tanpa judul, gaya yang sama dengan kartu. */

@@ -321,7 +321,7 @@ class CutActivity : Activity() {
         player.setPlaybackSpeed(value)
         for ((v, button) in speedButtons) {
             Ui.style(button, main = v == speed)
-            button.textSize = 14f
+            button.textSize = 13f
         }
     }
 
@@ -601,7 +601,7 @@ class CutActivity : Activity() {
         text = label
         setOnClickListener { action() }
         Ui.style(this, main = false)
-        textSize = 14f
+        textSize = 13f
         minWidth = 0
         minimumWidth = 0
     }

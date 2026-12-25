@@ -193,7 +193,7 @@ class LayoutActivity : Activity() {
             Spinner(this).apply {
                 adapter = ArrayAdapter(this@LayoutActivity, android.R.layout.simple_spinner_dropdown_item, items)
                 setSelection(selected)
-                minimumHeight = Ui.dp(this@LayoutActivity, 48)
+                minimumHeight = Ui.dp(this@LayoutActivity, 40)
                 onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                     override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                         keep(current().change(position))

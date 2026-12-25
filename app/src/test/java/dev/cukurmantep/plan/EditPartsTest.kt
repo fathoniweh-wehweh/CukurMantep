@@ -97,4 +97,14 @@ class EditPartsTest {
         assertEquals(3000L, EditParts.reorder(parts, 2, 0)!![0].startMs)
         assertEquals(null, EditParts.reorder(parts, 1, 2))
     }
+
+    @Test
+    fun resizeStaysInsideSourceAndMinimum() {
+        val parts = listOf(EditParts.Part(2000, 5000))
+        assertEquals(listOf(EditParts.Part(0, 5000)), EditParts.resize(parts, 0, -100, 5000, 10000))
+        assertEquals(listOf(EditParts.Part(2000, 10000)), EditParts.resize(parts, 0, 2000, 99999, 10000))
+        assertEquals(listOf(EditParts.Part(2000, 2500)), EditParts.resize(parts, 0, 2000, 2100, 10000))
+        assertNull(EditParts.resize(parts, 0, 2000, 5000, 10000))
+        assertNull(EditParts.resize(parts, 3, 0, 1000, 10000))
+    }
 }

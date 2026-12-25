@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.drawable.Drawable
 import android.view.DragEvent
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -11,11 +12,14 @@ import android.view.View
 import android.view.ViewConfiguration
 import dev.cukurmantep.plan.CutList
 import dev.cukurmantep.plan.EditParts
+import dev.cukurmantep.plan.Ruler
 import kotlin.math.abs
 
 /**
- * Garis waktu editor. Ketuk atau geser untuk pindah posisi; tahan lalu seret untuk menukar urutan
- * klip atau membuangnya ke tong sampah; aset dari pustaka bisa dijatuhkan ke sini.
+ * Garis waktu editor, bergaya sama dengan garis waktu kliping: mistar waktu di atas, trek di tengah,
+ * dan tampilan dekat klip terpilih di bawah dengan tepi yang bisa digeser. Ketuk atau geser untuk
+ * pindah posisi; tahan lalu seret untuk menukar urutan klip atau membuangnya ke tong sampah; aset
+ * dari pustaka bisa dijatuhkan ke sini. Trek hanya tampil bila sudah ada isinya.
  */
 class EditTimelineView(context: Context) : View(context) {
     var parts: List<EditParts.Part> = emptyList()
@@ -25,6 +29,8 @@ class EditTimelineView(context: Context) : View(context) {
     var hasAsset = false
     /** Nama file tiap bagian video, untuk ditulis di klipnya. */
     var names: List<String> = emptyList()
+    /** Lama video sumber tiap bagian, batas saat tepi klip ditarik keluar. */
+    var sourceEnds: List<Long> = emptyList()
 
     var onSeek: (Long) -> Unit = {}
     var onVolume: (Int) -> Unit = {}
@@ -36,12 +42,20 @@ class EditTimelineView(context: Context) : View(context) {
     var onDropAsset: (MediaLibrary.Item, Int) -> Unit = { _, _ -> }
 
     var onDropLayer: (MediaLibrary.Item) -> Unit = {}
+    /** Tepi klip selesai digeser; waktu dalam video sumber. */
+    var onTrim: (part: Int, startMs: Long, endMs: Long) -> Unit = { _, _, _ -> }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val density = resources.displayMetrics.density
     private val label get() = 128 * density
-    private val header get() = 18 * density
-    private val bin get() = 36 * density
-    private val trash = context.getDrawable(R.drawable.ed_delete)!!.mutate()
+    private val header get() = 20 * density
+    /** Bagian bawah: tong sampah di kiri, tampilan dekat di kanan. */
+    private val bin get() = 56 * density
+    private fun picture(res: Int) = context.getDrawable(res)!!.mutate()
+    private val trash = picture(R.drawable.ed_delete)
+    private val loud = picture(R.drawable.ed_volume)
+    private val muted = picture(R.drawable.ed_mute)
+    private val trackOn = picture(R.drawable.ed_track_on)
+    private val trackOff = picture(R.drawable.ed_track_off)
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
     private class Row(val id: Int, val name: String)
@@ -57,6 +71,15 @@ class EditTimelineView(context: Context) : View(context) {
     private var dragging = false
     /** Posisi aset pustaka yang sedang melayang di atas garis waktu. */
     private var dropX: Float? = null
+
+    private var onStrip = false
+    /** 0 = tidak ada, 1 = tepi awal, 2 = tepi akhir. */
+    private var edge = 0
+    private var trimIndex = -1
+    private var trimStart = 0L
+    private var trimEnd = 0L
+    private var viewFrom = 0L
+    private var viewTo = 1L
 
     private val longPress = Runnable {
         if (pressedRow == null || ExportState.running) return@Runnable
@@ -76,7 +99,7 @@ class EditTimelineView(context: Context) : View(context) {
         if (VideoLayers.multi(context)) {
             VideoLayers.list(context).forEach { list += Row(it.id, VideoLayers.name(context, it.id)) }
         }
-        list += Row(Layers.VIDEO, "Video 1")
+        if (parts.isNotEmpty()) list += Row(Layers.VIDEO, "Video 1")
         Layers.audio(context).forEach { list += Row(it.id, Layers.name(context, it)) }
         // Urutan pilihan pengguna; trek suara selalu di bawah sekat.
         val order = Layers.order(context)
@@ -110,88 +133,125 @@ class EditTimelineView(context: Context) : View(context) {
         return if (count >= text.length) text else if (count > 2) text.take(count - 1) + "\u2026" else ""
     }
 
+    private fun color(hex: String) = Color.parseColor(hex)
+
+    private fun icon(canvas: Canvas, picture: Drawable, x: Float, y: Float, size: Float, tint: Int?) {
+        if (tint != null) picture.setTint(tint)
+        picture.setBounds((x - size / 2).toInt(), (y - size / 2).toInt(), (x + size / 2).toInt(), (y + size / 2).toInt())
+        picture.draw(canvas)
+    }
+
+    /** Garis dan angka waktu untuk rentang [from]..[to] yang dibentang dari [left] sampai [right]. */
+    private fun ruler(canvas: Canvas, from: Long, to: Long, left: Float, right: Float, top: Float, bottom: Float) {
+        val span = (to - from).coerceAtLeast(1)
+        val step = Ruler.step(span, right - left, 64 * density)
+        val small = step / 5
+        paint.color = color("#5A6663")
+        paint.textSize = 10 * density
+        var ms = (from + small - 1) / small * small
+        while (ms <= to) {
+            val at = left + (ms - from).toFloat() / span * (right - left)
+            val major = ms % step == 0L
+            canvas.drawRect(at, top, at + density, top + (if (major) 5 else 3) * density, paint)
+            if (major) {
+                val text = CutList.time(ms)
+                val half = paint.measureText(text) / 2
+                canvas.drawText(text, at.coerceIn(left + half, maxOf(left + half, right - half)), bottom, paint)
+            }
+            ms += small
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
-        val total = EditParts.total(parts).coerceAtLeast(1)
+        val total = EditParts.total(parts)
         val rows = rows()
         val lane = laneHeight(rows.size)
         val end = width.toFloat()
+        canvas.drawColor(Color.WHITE)
         paint.textSize = 11 * density
-        canvas.drawColor(Color.parseColor("#16202A"))
-        paint.color = Color.WHITE
-        canvas.drawText("${CutList.time(playhead)} / ${CutList.time(total)}", label, 13 * density, paint)
+        paint.color = Color.BLACK
+        canvas.drawText("${CutList.time(playhead)} / ${CutList.time(total)}", 6 * density, 13 * density, paint)
+        if (total > 0) ruler(canvas, 0, total, label, end, 0f, header - 3 * density)
         scroll = scroll.coerceIn(0f, maxOf(0f, rows.size * lane - (height - header - bin)))
         canvas.save()
         canvas.clipRect(0f, header, end, height - bin)
+        if (parts.isEmpty()) {
+            paint.textSize = 12 * density
+            paint.color = color("#5A6663")
+            val y = header + rows.size * lane + 18 * density - scroll
+            canvas.drawText("Seret video dari Aset ke sini.", label, y, paint)
+        }
         rows.forEachIndexed { i, row ->
             val y = header + i * lane - scroll
             val middle = y + lane / 2 + 4 * density
             val on = Layers.on(context, row.id)
-            paint.color = Color.parseColor(if (row.id == chosen) "#2B3A4A" else "#1C2733")
-            canvas.drawRect(0f, y + density, end, y + lane, paint)
-            paint.color = Color.WHITE
+            paint.textSize = 11 * density
+            if (row.id == chosen) {
+                paint.color = color("#E0F2F1")
+                canvas.drawRect(0f, y, label, y + lane, paint)
+            }
+            paint.color = color("#DCE3E1")
+            canvas.drawRect(0f, y + lane - density, end, y + lane, paint)
+            paint.color = Color.BLACK
             canvas.drawText(fit(row.name, 56 * density), 6 * density, middle, paint)
             if (row.id >= Layers.VIDEO) {
-                paint.color = Color.parseColor("#33475B")
-                canvas.drawRoundRect(64 * density, y + 3 * density, 100 * density, y + lane - 2 * density, 6 * density, 6 * density, paint)
-                paint.color = Color.WHITE
-                canvas.drawText("\u266a${Layers.volume(context, row.id)}", 69 * density, middle, paint)
-            }
-            paint.color = Color.parseColor(if (on) "#43A047" else "#E53935")
-            canvas.drawCircle(114 * density, y + lane / 2, minOf(8 * density, lane / 3), paint)
-            fun bar(from: Float, to: Float, color: String, text: String) {
-                paint.color = Color.parseColor(if (on) color else "#616161")
-                canvas.drawRect(from, y + density, to, y + lane, paint)
+                val volume = Layers.volume(context, row.id)
+                paint.color = color("#EEF2F1")
+                canvas.drawRoundRect(64 * density, y + 3 * density, 102 * density, y + lane - 4 * density, 6 * density, 6 * density, paint)
+                icon(canvas, if (volume == 0) muted else loud, 72 * density, y + lane / 2, 13 * density, color("#00695C"))
                 paint.color = Color.BLACK
+                paint.textSize = 10 * density
+                canvas.drawText("$volume", 81 * density, middle, paint)
+                paint.textSize = 11 * density
+            }
+            icon(canvas, if (on) trackOn else trackOff, 115 * density, y + lane / 2, minOf(28 * density, lane), null)
+            fun bar(from: Float, to: Float, fill: String, text: String, ink: Int = Color.BLACK) {
+                paint.color = color(if (on) fill else "#C9D1CF")
+                canvas.drawRect(from, y + 4 * density, to, y + lane - 5 * density, paint)
+                paint.color = if (on) ink else color("#5A6663")
                 canvas.drawText(fit(text, to - from - 8 * density), from + 4 * density, middle, paint)
             }
             when (row.id) {
-                Layers.IMAGE -> bar(label, end, "#90CAF9", "Gambar")
-                Layers.TEXT -> bar(label, end, "#FFD54F", "Teks")
+                Layers.IMAGE -> bar(label, end, "#BBDEFB", "Gambar")
+                Layers.TEXT -> bar(label, end, "#FFE082", "Teks")
                 Layers.VIDEO -> parts.forEachIndexed { n, p ->
                     val left = xOf(EditParts.offset(parts, n))
                     val right = xOf(EditParts.offset(parts, n) + p.length)
-                    val color = if (dragging && pressedRow == Layers.VIDEO && n == pressedPart) "#FFB74D"
-                        else if (n == selected) "#10CBB8" else "#4F8FD6"
-                    bar(left + density, right - density, color, "${n + 1} ${names.getOrElse(n) { "" }}")
+                    val moving = dragging && !movingRow && pressedRow == Layers.VIDEO && n == pressedPart
+                    val fill = if (moving) "#FBC02D" else if (n == selected) "#F48FB1" else if (n % 2 == 0) "#80A8A0" else "#5F8F86"
+                    val ink = if (moving || n == selected) Color.BLACK else Color.WHITE
+                    bar(left, maxOf(left + 2 * density, right - density), fill, "${n + 1} ${names.getOrElse(n) { "" }}", ink)
                 }
-                else -> if (row.name.startsWith("Video")) bar(label, end, "#80CBC4", "Layer")
-                    else if (row.name.startsWith("Musik")) bar(label, end, "#FFAB91", "Diulang")
-                    else bar(label, label + (end - label) / 4, "#CE93D8", "Sekali")
+                else -> if (row.name.startsWith("Video")) bar(label, end, "#B2DFDB", "Layer")
+                    else if (row.name.startsWith("Musik")) bar(label, end, "#FFCCBC", "Diulang")
+                    else bar(label, label + (end - label) / 4, "#E1BEE7", "Sekali")
             }
         }
         // Sekat di atas trek suara.
         val firstAudio = rows.indexOfFirst { r -> Layers.audio(context).any { it.id == r.id } }
         if (firstAudio >= 0) {
-            paint.color = Color.parseColor("#90A4AE")
+            paint.color = color("#90A4AE")
             val y = header + firstAudio * lane - scroll
             canvas.drawRect(0f, y - density, end, y + density, paint)
         }
         canvas.restore()
-        // Garis kuning: tempat klip akan disisipkan.
-        val insert = dropX ?: touchX.takeIf { dragging && pressedRow == Layers.VIDEO && !movingRow && touchY < height - bin }
-        if (insert != null) {
-            val slot = EditParts.slotAt(parts, timeAt(insert))
-            val x = xOf(EditParts.offset(parts, slot))
-            paint.color = Color.YELLOW
-            canvas.drawRect(x - 2 * density, header, x + 2 * density, height - bin, paint)
+        if (total > 0) {
+            // Garis tempat klip akan disisipkan.
+            val insert = dropX ?: touchX.takeIf { dragging && pressedRow == Layers.VIDEO && !movingRow && touchY < height - bin }
+            if (insert != null) {
+                val slot = EditParts.slotAt(parts, timeAt(insert))
+                val x = xOf(EditParts.offset(parts, slot))
+                paint.color = color("#FBC02D")
+                canvas.drawRect(x - 2 * density, header, x + 2 * density, height - bin, paint)
+            }
+            paint.color = Color.RED
+            val x = xOf(playhead)
+            canvas.drawRect(x - density, 0f, x + density, height - bin, paint)
         }
-        paint.color = Color.RED
-        val x = xOf(playhead)
-        canvas.drawRect(x - density, header - 2 * density, x + density, height - bin, paint)
-
-        // Tong sampah di bawah semua trek.
-        val over = dragging && !movingRow && touchY >= height - bin
-        paint.color = Color.parseColor(if (over) "#E53935" else if (dragging) "#7A2E2E" else "#1C2733")
-        canvas.drawRect(0f, height - bin + 2 * density, end, height.toFloat(), paint)
-        val size = (24 * density).toInt()
-        val left = ((width - size) / 2)
-        val top = (height - bin + 7 * density).toInt()
-        trash.setTint(Color.WHITE)
-        trash.setBounds(left, top, left + size, top + size)
-        trash.draw(canvas)
+        drawStrip(canvas)
         // Trek yang diseret mengikuti jari.
         if (dragging) {
-            paint.color = Color.parseColor("#CCFFB74D")
+            paint.color = color("#CCFBC02D")
             canvas.drawRoundRect(
                 touchX - 30 * density, touchY - 30 * density, touchX + 30 * density, touchY - 8 * density,
                 6 * density, 6 * density, paint,
@@ -199,9 +259,134 @@ class EditTimelineView(context: Context) : View(context) {
         }
     }
 
+    private val stripLeft get() = label + 8 * density
+    private val stripRight get() = width - 8 * density
+
+    private fun stripX(ms: Long) = stripLeft + (ms - viewFrom).toFloat() / (viewTo - viewFrom).coerceAtLeast(1) * (stripRight - stripLeft)
+
+    private fun stripTime(x: Float): Long {
+        val fraction = (x - stripLeft) / (stripRight - stripLeft).coerceAtLeast(1f)
+        return (viewFrom + (fraction * (viewTo - viewFrom)).toLong()).coerceIn(viewFrom, viewTo)
+    }
+
+    private fun sourceEnd(index: Int) = maxOf(sourceEnds.getOrElse(index) { 0L }, parts[index].endMs)
+
+    /** Rentang tampilan dekat: klip terpilih ditambah sedikit ruang di kiri dan kanannya. */
+    private fun frame() {
+        val p = parts.getOrNull(selected) ?: return
+        val pad = maxOf((p.endMs - p.startMs) / 4, 2000L)
+        viewFrom = maxOf(0L, p.startMs - pad)
+        viewTo = minOf(sourceEnd(selected), p.endMs + pad)
+    }
+
+    private fun drawStrip(canvas: Canvas) {
+        val top = height - bin
+        val end = width.toFloat()
+        paint.color = color("#90A4AE")
+        canvas.drawRect(0f, top, end, top + density, paint)
+        if (dragging && !movingRow) {
+            paint.color = color(if (touchY >= top) "#E53935" else "#EF9A9A")
+            canvas.drawRect(0f, top + density, end, height.toFloat(), paint)
+            icon(canvas, trash, 24 * density, top + bin / 2, 26 * density, Color.WHITE)
+            paint.color = Color.WHITE
+            paint.textSize = 13 * density
+            canvas.drawText("Lepas di sini untuk hapus", label, top + bin / 2 + 5 * density, paint)
+            return
+        }
+        icon(canvas, trash, 24 * density, top + bin / 2, 24 * density, color("#C2185B"))
+        val p = parts.getOrNull(selected) ?: return
+        paint.color = color("#5A6663")
+        paint.textSize = 10 * density
+        canvas.drawText("Klip ${selected + 1}", 48 * density, top + 24 * density, paint)
+        if (edge == 0) frame()
+        val from = if (edge == 0) p.startMs else trimStart
+        val to = if (edge == 0) p.endMs else trimEnd
+        canvas.drawText(CutList.time(to - from), 48 * density, top + 38 * density, paint)
+        val bar = top + 6 * density
+        val base = top + 38 * density
+        paint.color = color("#DCE3E1")
+        canvas.drawRect(stripLeft, bar + 4 * density, stripRight, base - 4 * density, paint)
+        val left = stripX(from)
+        val right = stripX(to)
+        paint.color = color("#F48FB1")
+        canvas.drawRect(left, bar + 4 * density, right, base - 4 * density, paint)
+        paint.color = color("#C2185B")
+        canvas.drawRect(left - 4 * density, bar, left + 4 * density, base, paint)
+        canvas.drawRect(right - 4 * density, bar, right + 4 * density, base, paint)
+        val at = EditParts.offset(parts, selected)
+        if (edge == 0 && playhead in at..at + p.length) {
+            paint.color = Color.RED
+            val x = stripX(p.startMs + p.toSource(playhead - at))
+            canvas.drawRect(x - density, bar, x + density, base, paint)
+        }
+        ruler(canvas, viewFrom, viewTo, stripLeft, stripRight, base + 2 * density, height - 3 * density)
+    }
+
+    /** Pindahkan posisi putar ke titik [source] milik klip terpilih, bila titik itu ada di dalamnya. */
+    private fun peek(source: Long) {
+        val p = parts.getOrNull(selected) ?: return
+        val inside = source.coerceIn(p.startMs, maxOf(p.startMs, p.endMs - 1))
+        onSeek(EditParts.offset(parts, selected) + p.toTimeline(inside - p.startMs))
+    }
+
+    private fun touchStrip(event: MotionEvent) {
+        val p = parts.getOrNull(selected) ?: return
+        if (downX < label) return
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                frame()
+                val a = abs(event.x - stripX(p.startMs))
+                val b = abs(event.x - stripX(p.endMs))
+                if (minOf(a, b) < 24 * density && !ExportState.running) {
+                    edge = if (a <= b) 1 else 2
+                    trimIndex = selected
+                    trimStart = p.startMs
+                    trimEnd = p.endMs
+                } else peek(stripTime(event.x))
+            }
+            MotionEvent.ACTION_MOVE -> if (edge == 0) peek(stripTime(event.x)) else {
+                val ms = stripTime(event.x)
+                if (edge == 1) trimStart = ms.coerceIn(0L, maxOf(0L, trimEnd - EditParts.MIN_MS))
+                else trimEnd = ms.coerceIn(trimStart + EditParts.MIN_MS, maxOf(trimStart + EditParts.MIN_MS, sourceEnd(trimIndex)))
+                peek(if (edge == 1) trimStart else trimEnd)
+            }
+            MotionEvent.ACTION_UP -> {
+                val moved = edge != 0 && (trimStart != p.startMs || trimEnd != p.endMs)
+                edge = 0
+                if (moved) onTrim(trimIndex, trimStart, trimEnd)
+            }
+            MotionEvent.ACTION_CANCEL -> edge = 0
+        }
+        invalidate()
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         touchX = event.x
         touchY = event.y
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            onStrip = event.y >= height - bin
+            if (onStrip) {
+                parent.requestDisallowInterceptTouchEvent(true)
+                downX = event.x
+                downY = event.y
+                pressedRow = null
+                dragging = false
+                scrubbing = false
+                movingRow = false
+                scrolling = false
+                edge = 0
+            }
+        }
+        if (onStrip) {
+            if (downX < label) {
+                // Ketuk tong sampah: buang yang sedang dipilih.
+                if (event.actionMasked == MotionEvent.ACTION_UP && event.y >= height - bin && event.x < label && !ExportState.running) {
+                    val target = if (rows().any { it.id == chosen }) chosen else Layers.VIDEO
+                    onDelete(target, selected)
+                }
+            } else touchStrip(event)
+            return true
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent.requestDisallowInterceptTouchEvent(true)
@@ -213,7 +398,6 @@ class EditTimelineView(context: Context) : View(context) {
                 scrolling = false
                 movingRow = false
                 lastY = event.y
-                if (event.y >= height - bin) return true
                 val row = rowAt(event.y)
                 if (row != null) chosen = row.id
                 if (event.x < 62 * density) {
@@ -268,10 +452,6 @@ class EditTimelineView(context: Context) : View(context) {
                 } else if (dragging && row != null) {
                     if (event.y >= height - bin) onDelete(row, pressedPart)
                     else if (row == Layers.VIDEO) onReorder(pressedPart, EditParts.slotAt(parts, timeAt(event.x)))
-                } else if (!scrubbing && downY >= height - bin && event.y >= height - bin) {
-                    // Ketuk tong sampah: buang yang sedang dipilih.
-                    val target = if (rows().any { it.id == chosen }) chosen else Layers.VIDEO
-                    if (!ExportState.running) onDelete(target, selected)
                 } else if (!scrubbing && row != null) {
                     onSeek(timeAt(event.x))
                 }

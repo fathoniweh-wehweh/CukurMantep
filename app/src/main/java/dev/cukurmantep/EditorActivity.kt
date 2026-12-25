@@ -73,7 +73,8 @@ class EditorActivity : Activity() {
 
     /** Gambar dibaca dari penyimpanan, jadi cukup tiap 2 detik saja. */
     private fun updateLanes() {
-        timeline.hasText = HeaderLayout.lines(HeaderText.load(this), "").isNotEmpty()
+        // Trek teks muncul begitu fitur Teks dibuka, dan tetap ada selama teksnya terisi.
+        timeline.hasText = tool == TEXT || HeaderLayout.lines(HeaderText.load(this), "").isNotEmpty()
         timeline.hasAsset = Ornaments.list(this).isNotEmpty()
     }
 
@@ -102,6 +103,7 @@ class EditorActivity : Activity() {
     private val ratios = HashMap<Uri?, Float>()
     private var loaded = emptyList<Triple<Int, Long, Long>>()
     private var sources = emptyList<Uri>()
+    private val lengths = HashMap<Uri, Long>()
 
     /** Samakan pratinjau dengan pengaturan bagian yang sedang diputar. */
     private fun applyPart() {
@@ -258,6 +260,9 @@ class EditorActivity : Activity() {
             }
         }
         timeline.onVolume = { id -> volumeDialog(id) }
+        timeline.onTrim = { i, start, end ->
+            EditParts.resize(history.parts, i, start, end, timeline.sourceEnds.getOrElse(i) { 0L })?.let { edit(it, "") }
+        }
 
         tools = LinearLayout(this)
         // Urutan di sini sama dengan nomor panel.
@@ -304,7 +309,7 @@ class EditorActivity : Activity() {
             setPadding(pad, pad, pad, pad)
         }
         // Garis waktu berlapis; lebih pendek bila layarnya rendah (HP mendatar).
-        val track = Ui.dp(this, if (config.screenHeightDp < 500) 160 else 220)
+        val track = Ui.dp(this, if (config.screenHeightDp < 500) 176 else 250)
         root.addView(actions)
         val handle = menuHandle()
         val menu = LinearLayout(this)
@@ -457,6 +462,9 @@ class EditorActivity : Activity() {
         applyPart()
         timeline.parts = history.parts
         timeline.names = history.parts.map { part -> sources.getOrNull(part.source)?.let { nameOf(it) }.orEmpty() }
+        timeline.sourceEnds = history.parts.map { part ->
+            sources.getOrNull(part.source)?.let { source -> lengths.getOrPut(source) { durationOf(source) } } ?: 0L
+        }
         select(selected.coerceIn(0, maxOf(0, history.parts.lastIndex)))
         undoButton.isEnabled = history.canUndo
         redoButton.isEnabled = history.canRedo
@@ -496,6 +504,7 @@ class EditorActivity : Activity() {
 
     private fun showPanel(index: Int) {
         tool = index
+        updateLanes()
         toolButtons.forEachIndexed { i, b -> dark(b, i == index) }
         for (b in toolButtons) b.textSize = 12f
         panel.removeAllViews()
@@ -690,9 +699,9 @@ class EditorActivity : Activity() {
     private fun showThumb(view: ImageView, item: MediaLibrary.Item) {
         view.tag = item.uri
         val icon = when (item.kind) {
-            MediaLibrary.VIDEO -> R.drawable.ed_play
+            MediaLibrary.VIDEO -> R.drawable.ed_video
             MediaLibrary.IMAGE -> R.drawable.ed_image
-            else -> R.drawable.ed_audio
+            else -> R.drawable.ed_music
         }
         view.scaleType = ImageView.ScaleType.CENTER
         view.setImageResource(icon)
