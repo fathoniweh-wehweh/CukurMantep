@@ -771,15 +771,19 @@ class EditorActivity : Activity() {
         }
         val used = item in MediaLibrary.used(this)
         when (item.kind) {
-            MediaLibrary.VIDEO -> choice("Jadikan trek video baru (layer)") { timeline.onDropLayer(item) }
-                if (VideoLayers.list(this).any { it.uri == item.uri }) choice("Lepas layer video ini") {
-                    MediaLibrary.add(this, item)
-                    VideoLayers.list(this).filter { it.uri == item.uri }.forEach { VideoLayers.remove(this, it.id) }
-                    redraw()
+            MediaLibrary.VIDEO -> {
+                choice("Jadikan trek video baru (layer)") { timeline.onDropLayer(item) }
+                if (VideoLayers.list(this).any { it.uri == item.uri }) {
+                    choice("Lepas layer video ini") {
+                        MediaLibrary.add(this, item)
+                        VideoLayers.list(this).filter { it.uri == item.uri }.forEach { VideoLayers.remove(this, it.id) }
+                        redraw()
+                    }
                 }
                 choice("Tambahkan ke trek video") {
-                addVideos(listOf(item.uri))
-                toast("Video masuk sesudah bagian yang dipilih.")
+                    addVideos(listOf(item.uri))
+                    toast("Video masuk sesudah bagian yang dipilih.")
+                }
             }
             MediaLibrary.IMAGE -> {
                 val entry = Ornaments.list(this).firstOrNull { it.uri == item.uri.toString() }
