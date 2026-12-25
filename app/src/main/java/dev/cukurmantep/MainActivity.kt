@@ -263,7 +263,17 @@ class MainActivity : Activity() {
     private fun input(label: String, key: String, multi: Boolean = false) = EditText(this).apply {
         hint = label
         inputType = InputType.TYPE_CLASS_TEXT or if (multi) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0
-        if (multi) maxLines = 6
+        if (multi) {
+            // Tampil paling banyak 10 baris; sisanya digulir di dalam kotak. Panjang teks tidak dibatasi.
+            maxLines = 10
+            isVerticalScrollBarEnabled = true
+            setOnTouchListener { v, _ ->
+                v.parent.requestDisallowInterceptTouchEvent(
+                    v.canScrollVertically(1) || v.canScrollVertically(-1),
+                )
+                false
+            }
+        }
         setText(prefs().getString(key, ""))
     }
 
