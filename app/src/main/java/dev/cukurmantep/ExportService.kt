@@ -300,7 +300,7 @@ class ExportService : Service() {
                             .setEndPositionMs(it.endMs)
                             .build(),
                     ).build()
-                    editedItem(item, job, it.look, output, sources[it.source], job.startMs + EditParts.offset(parts, index))
+                    editedItem(item, job, it.look, output, sources[it.source], job.startMs + EditParts.offset(parts, index), Transitions.effects(parts, index))
                 }
                 val sequences = mutableListOf(EditedMediaItemSequence(items))
                 val length = EditParts.total(parts)
@@ -381,6 +381,7 @@ class ExportService : Service() {
         output: Pair<Int, Int>? = null,
         from: Uri = source,
         offset: Long = 0,
+        transition: List<Effect> = emptyList(),
     ): EditedMediaItem {
         val edited = EditedMediaItem.Builder(media)
         val effects = ArrayList<Effect>()
@@ -411,6 +412,7 @@ class ExportService : Service() {
         }
         if (overlays.isNotEmpty()) effects += OverlayEffect(overlays)
         // Volume dan bisu suara asli hanya berlaku untuk ekspor editor.
+        effects.addAll(transition)
         val editing = job.parts != null
         val audio = ArrayList<AudioProcessor>()
         if (editing) {

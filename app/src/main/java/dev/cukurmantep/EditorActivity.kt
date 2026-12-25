@@ -17,6 +17,7 @@ import android.os.Looper
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -59,6 +60,14 @@ class EditorActivity : Activity() {
     /** Tombol Video di samping trek; dicoret bila multi trek mati. */
     private lateinit var videoShortcut: Button
     private var revealMenu: () -> Unit = {}
+    /** Potongan yang transisinya sedang diatur. */
+    private var joint = 1
+    private val animator = object : Runnable {
+        override fun run() {
+            transitionPreview()
+            ui.postDelayed(this, 40)
+        }
+    }
     /** Jenis tombol samping yang sedang menunggu hasil impor. */
     private var pending: String? = null
     /** Jenis aset yang ditampilkan panel; null berarti semua. */
@@ -171,6 +180,11 @@ class EditorActivity : Activity() {
                 player.play()
             }
         }
+        timeline.onTransition = { i ->
+            joint = i
+            revealMenu()
+            showPanel(TRANSITION)
+        }
         timeline.onUndo = { history.undo(); refresh() }
         timeline.onRedo = { history.redo(); refresh() }
         exportButton = button("Render") { export() }
@@ -266,6 +280,7 @@ class EditorActivity : Activity() {
             bottom,
             button("Belah") {
                 edit(EditParts.split(history.parts, position()), "Terlalu dekat dengan ujung bagian.")
+                timeline.reveal(Layers.VIDEO)
             } to R.drawable.ed_split,
             button("Gabung") {
                 edit(EditParts.merge(history.parts, selected), "Bagian itu tidak bisa digabung.")
@@ -566,9 +581,46 @@ class EditorActivity : Activity() {
             CUT -> cutPanel()
             ADJUST -> clipPanel()
             COLOR -> colorPanel()
+            TRANSITION -> transitionPanel()
             TEXT -> textPanel()
             else -> canvasPanel()
         }
+    }
+
+    private fun transitionPanel() {
+        val part = history.parts.getOrNull(joint) ?: return add(label("Potong video dulu."))
+        add(label("Transisi klip $joint ke ${joint + 1}"))
+        Transitions.NAMES.forEachIndexed { type, name ->
+            add(button(if (type == part.transition) "\u2713 $name" else name) {
+                change(history.parts.mapIndexed { i, p -> if (i == joint) p.copy(transition = type) else p })
+                showPanel(TRANSITION)
+                seek(maxOf(0L, EditParts.offset(history.parts, joint) - 1000))
+                player.play()
+            })
+        }
+    }
+
+    /** Perkiraan transisi di pratinjau, hanya saat diputar. */
+    private fun transitionPreview() {
+        val i = player.currentMediaItemIndex
+        val part = history.parts.getOrNull(i)
+        var type = 0
+        var a = 0f
+        if (part != null && player.isPlaying) {
+            val ms = position() - EditParts.offset(history.parts, i)
+            val enter = if (i > 0) part.transition else 0
+            val leave = history.parts.getOrNull(i + 1)?.transition ?: 0
+            type = if (ms < part.length / 2) enter else leave
+            if (type != 0) a = Transitions.amount(ms, part.length, type == enter, type == leave)
+        }
+        screen.alpha = if (type == 1) 1f - a else 1f
+        screen.foreground = if (type == 2 && a > 0f) {
+            android.graphics.drawable.ColorDrawable(((a * 255).toInt() shl 24) or 0xFFFFFF)
+        } else null
+        val zoom = if (type == 3) 1f + a else 1f
+        screen.scaleX = zoom
+        screen.scaleY = zoom
+        screen.translationX = if (type == 4) screen.width * a else 0f
     }
 
     private fun cutPanel() {
@@ -595,6 +647,7 @@ class EditorActivity : Activity() {
     }
 
     private fun change(next: List<EditParts.Part>) {
+        if (next.size > history.parts.size) timeline.reveal(Layers.VIDEO)
         history.change(next)
         refresh()
     }
@@ -799,7 +852,7 @@ class EditorActivity : Activity() {
         add(button(if (only == null) "+ Impor video, gambar, atau suara" else "+ Impor $only") { importAssets(only) })
         val items = MediaLibrary.list(this).filter { filter == null || it.kind == filter }
         if (items.isEmpty()) return add(label("Pustaka masih kosong. Impor dulu, lalu ketuk untuk memasukkan ke trek."))
-        add(label("Ketuk aset, atau tahan lalu seret ke trek."))
+        add(label("Ketuk aset, atau tarik gambarnya ke timeline."))
         val used = MediaLibrary.used(this)
         val columns = if (resources.configuration.screenWidthDp >= 600) 3 else 2
         for ((kind, title) in listOf(
@@ -843,9 +896,62 @@ class EditorActivity : Activity() {
                 else -> "Audio"
             }, item)
         })
-        // Tahan lalu seret ke trek.
-        setOnLongClickListener {
-            !ExportState.running && startDragAndDrop(null, View.DragShadowBuilder(this), item, 0)
+        // Gambar kecilnya bisa langsung ditarik dengan jari ke timeline.
+        dragByTouch(picture, item)
+    }
+
+    /** Geser gambar kecil = tarik aset; ketuk = buka pilihan. Panel digulir lewat nama file atau sela. */
+    private fun dragByTouch(source: ImageView, item: MediaLibrary.Item) {
+        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        val size = Ui.dp(this, 72)
+        var startX = 0f
+        var startY = 0f
+        var ghost: ImageView? = null
+        fun clear() {
+            ghost?.let { (it.parent as? ViewGroup)?.removeView(it) }
+            ghost = null
+        }
+        source.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = event.rawX
+                    startY = event.rawY
+                    view.parent.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val root = window.decorView as ViewGroup
+                    val far = kotlin.math.hypot(event.rawX - startX, event.rawY - startY) > slop
+                    if (ghost == null && far && !ExportState.running) {
+                        ghost = ImageView(this).apply {
+                            scaleType = source.scaleType
+                            setImageDrawable(source.drawable?.constantState?.newDrawable() ?: source.drawable)
+                            setBackgroundColor(0xFF0F4F4A.toInt())
+                            alpha = 0.85f
+                        }
+                        root.addView(ghost, ViewGroup.LayoutParams(size, size))
+                    }
+                    ghost?.let {
+                        val at = IntArray(2)
+                        root.getLocationOnScreen(at)
+                        // Bayangan di atas jari supaya titik lepasnya kelihatan.
+                        it.x = event.rawX - at[0] - size / 2
+                        it.y = event.rawY - at[1] - size
+                        timeline.dragOver(item, event.rawX, event.rawY)
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (ghost == null) assetDialog(item)
+                    else {
+                        clear()
+                        timeline.dropAt(item, event.rawX, event.rawY)
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    clear()
+                    timeline.dragCancel()
+                }
+            }
+            true
         }
     }
 
@@ -1244,6 +1350,7 @@ class EditorActivity : Activity() {
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
     override fun onResume() {
+        ui.post(animator)
         super.onResume()
         // Layar lama bisa mengganti video atau teks.
         val current = ProjectFiles.prefs(this).getString(ProjectFiles.KEY_VIDEO, null)
@@ -1255,6 +1362,7 @@ class EditorActivity : Activity() {
     }
 
     override fun onPause() {
+        ui.removeCallbacks(animator)
         ui.removeCallbacks(tick)
         player.pause()
         save()
@@ -1279,5 +1387,6 @@ class EditorActivity : Activity() {
         const val ADJUST = 2
         const val COLOR = 3
         const val TEXT = 4
+        const val TRANSITION = 6
     }
 }

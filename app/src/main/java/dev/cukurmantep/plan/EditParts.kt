@@ -28,6 +28,8 @@ object EditParts {
         val look: Look = Look(),
         /** Nomor video sumber; 0 = video utama proyek. */
         val source: Int = 0,
+        /** Transisi dari klip sebelumnya ke klip ini; 0 = tanpa. */
+        val transition: Int = 0,
     ) {
         /** Lama di garis waktu (sudah memperhitungkan kecepatan). */
         val length get() = (endMs - startMs) * 100 / look.speed
@@ -121,7 +123,7 @@ object EditParts {
     fun split(parts: List<Part>, ms: Long): List<Part>? {
         val (i, at) = cutPoint(parts, ms) ?: return null
         val p = parts[i]
-        return parts.subList(0, i) + p.copy(endMs = at) + p.copy(startMs = at) + parts.subList(i + 1, parts.size)
+        return parts.subList(0, i) + p.copy(endMs = at) + p.copy(startMs = at, transition = 0) + parts.subList(i + 1, parts.size)
     }
 
     /** null bila [index] salah atau hanya tersisa satu bagian. */
@@ -145,18 +147,21 @@ object EditParts {
         val extra = if (l == Look()) "" else
             "@${l.speed},${l.volume},${l.rotation},${if (l.flip) 1 else 0},${l.brightness},${l.contrast},${l.saturation}"
         val from = if (it.source == 0) "" else "#${it.source}"
-        "${it.startMs}-${it.endMs}$extra$from"
+        val fade = if (it.transition == 0) "" else "~${it.transition}"
+        "${it.startMs}-${it.endMs}$extra$from$fade"
     }
 
     /** Daftar kosong bila teksnya rusak. */
-    fun parse(raw: String): List<Part> = raw.split(';').map { item ->
+    fun parse(raw: String): List<Part> = raw.split(';').map { whole ->
+        val item = whole.substringBefore('~')
+        val transition = whole.substringAfter('~', "0").toIntOrNull() ?: return emptyList()
         val body = item.substringBefore('#')
         val source = if ('#' in item) item.substringAfter('#').toIntOrNull() ?: return emptyList() else 0
         val times = body.substringBefore('@')
         val start = times.substringBefore('-').toLongOrNull()
         val end = times.substringAfter('-', "").toLongOrNull()
         if (start == null || end == null || start < 0 || end <= start) return emptyList()
-        Part(start, end, parseLook(body.substringAfter('@', "")) ?: return emptyList(), source)
+        Part(start, end, parseLook(body.substringAfter('@', "")) ?: return emptyList(), source, transition)
     }
 
     private fun parseLook(raw: String): Look? {
