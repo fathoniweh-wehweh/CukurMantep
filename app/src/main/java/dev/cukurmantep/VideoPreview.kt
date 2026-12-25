@@ -100,9 +100,6 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         if (turned) fit()
     }
 
-    /** false: tidak menampilkan contoh teks (dipakai editor). */
-    var sampleHeader = true
-
     /** Diisi layar tata letak: benda bisa digeser dengan jari, lalu fungsi ini dipanggil. */
     var onMoved: (() -> Unit)? = null
 
@@ -229,12 +226,11 @@ class VideoPreview(context: Context) : FrameLayout(context) {
                 item.y = y
             }, { Ornaments.move(context, item.uri, item.x, item.y) }))
         }
-        val real = HeaderLayout.lines(HeaderText.load(context), title)
-        // Di layar tata letak ada contoh, supaya posisinya bisa diatur sebelum teks diisi.
-        val lines = if (real.isEmpty() && onMoved != null && sampleHeader) listOf("Contoh teks wajib") else real
+        // Teks kosong = tidak ada yang tampil, sama seperti hasil render.
+        val lines = HeaderLayout.lines(HeaderText.load(context), title)
         if (sample.isNotEmpty()) {
             val position = HeaderLayout.subtitlePosition(
-                subtitle.position, real.isNotEmpty() && header.position == Placement.TOP,
+                subtitle.position, lines.isNotEmpty() && header.position == Placement.TOP,
             )
             val text = subtitle.draw(context, sample, (w * 0.86f).toInt().coerceAtLeast(1), minOf(w, h) * 0.055f)
             val (left, top) = Placement.text(

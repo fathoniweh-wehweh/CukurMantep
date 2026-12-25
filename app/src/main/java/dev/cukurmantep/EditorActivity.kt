@@ -146,7 +146,6 @@ class EditorActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         screen = VideoPreview(this)
-        screen.sampleHeader = false
         screen.onMoved = {}
         player = ExoPlayer.Builder(this).build()
         player.setVideoTextureView(screen.texture)
