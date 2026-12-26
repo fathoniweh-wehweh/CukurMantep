@@ -124,19 +124,19 @@ class EditPartsTest {
     fun splitScreenKeepsLengthOfFirstPickAndCanBeUndone() {
         val split = EditParts.splitScreen(three, listOf(1, 0, 2))!!
         assertEquals(1, split.size)
-        assertEquals(2000L, EditParts.total(split))
+        assertEquals(1000L, EditParts.total(split))
         assertEquals(listOf(0L, 3000L), split[0].cells.map { it.startMs })
         val tuned = EditParts.cellLook(split, 0, 2) { it.copy(brightness = 10, moveX = -20) }
         assertEquals(tuned, EditParts.parse(EditParts.format(tuned)))
         assertEquals(listOf(1000L, 0L, 3000L), EditParts.unsplit(split, 0)!!.map { it.startMs })
         assertNull(EditParts.splitScreen(three, listOf(0)))
-        val halves = EditParts.split(split, 1000)!!
-        assertEquals(listOf(900L, 4000L), halves[1].cells.map { it.startMs })
+        val halves = EditParts.split(split, 500)!!
+        assertEquals(listOf(500L, 3500L), halves[1].cells.map { it.startMs })
     }
 
     @Test
     fun splitLayoutsFillTheFrameAndCropCovers() {
-        for (count in 2..3) for (layout in 0..2) {
+        for (count in 2..10) for (layout in SplitLayout.names(count).indices) {
             val area = SplitLayout.boxes(count, layout).sumOf { (it.w * it.h).toDouble() }
             assertEquals(1.0, area, 0.001)
         }

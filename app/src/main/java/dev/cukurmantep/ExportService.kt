@@ -340,6 +340,28 @@ class ExportService : Service() {
                         ),
                     )
                 }
+                // Suara potongan layar bagi: tiap potongan satu trek, didahului hening sampai bagiannya mulai.
+                if (Layers.on(this, Layers.VIDEO)) parts.forEachIndexed { index, part ->
+                    for (cell in part.cells) {
+                        val volume = Layers.volume(this, Layers.VIDEO) * cell.look.volume / 100
+                        val uri = sources[cell.source]
+                        if (volume == 0 || !hasAudio(uri)) continue
+                        val end = minOf(cell.endMs, cell.startMs + part.length * cell.look.speed / 100)
+                        val media = MediaItem.Builder().setUri(uri).setClippingConfiguration(
+                            MediaItem.ClippingConfiguration.Builder()
+                                .setStartPositionMs(cell.startMs).setEndPositionMs(end).build(),
+                        ).build()
+                        val processors = ArrayList<AudioProcessor>()
+                        if (cell.look.speed != 100) processors += SonicAudioProcessor().apply { setSpeed(cell.look.speed / 100f) }
+                        processors.addAll(Layers.gain(volume))
+                        val chain = ArrayList<EditedMediaItem>()
+                        val before = EditParts.offset(parts, index)
+                        if (before > 0) chain += EditedMediaItem.Builder(MediaItem.fromUri(silence(before))).build()
+                        chain += EditedMediaItem.Builder(media).setRemoveVideo(true)
+                            .setEffects(Effects(processors, emptyList())).build()
+                        sequences += EditedMediaItemSequence(chain)
+                    }
+                }
                 val composition = Composition.Builder(sequences)
                 // Video tambahan bisa saja tidak bersuara, jadi trek suara dipaksa ada.
                 val mixed = parts.map { it.source }.distinct().size > 1
@@ -355,7 +377,8 @@ class ExportService : Service() {
     /** Gambar, animasi, dan teks pada waktunya masing-masing; trek paling atas digambar terakhir. */
     private fun timedOverlays(offset: Long, speed: Int, length: Long, total: Long): List<TextureOverlay> {
         val result = ArrayList<TextureOverlay>()
-        val images = Ornaments.load(this)
+        // Hanya gambar yang tampil di bagian ini yang dibaca, supaya render per klip hemat RAM.
+        val images = Ornaments.load(this) { TimeWindow(it.span, offset, speed, total).touches(length) }
         for (track in Layers.overlayOrder(this).reversed()) {
             if (!Layers.on(this, track)) continue
             if (track == Layers.TEXT) {
@@ -391,6 +414,25 @@ class ExportService : Service() {
             builder.setEndPositionMs(length)
         }
         return builder.build()
+    }
+
+    /** File WAV hening (48 kHz stereo) sepanjang [ms]. */
+    private fun silence(ms: Long): Uri {
+        val file = File(cacheDir, "hening_$ms.wav")
+        val bytes = ms * 48 * 4
+        if (file.length() != dev.cukurmantep.audio.WavWriter.HEADER_SIZE + bytes) {
+            file.outputStream().use { out ->
+                out.write(dev.cukurmantep.audio.WavWriter.header(bytes, 48_000, 2))
+                val zero = ByteArray(64 * 1024)
+                var left = bytes
+                while (left > 0) {
+                    val n = minOf(left, zero.size.toLong()).toInt()
+                    out.write(zero, 0, n)
+                    left -= n
+                }
+            }
+        }
+        return Uri.fromFile(file)
     }
 
     private fun hasAudio(uri: Uri): Boolean {
@@ -455,7 +497,8 @@ class ExportService : Service() {
             }
             if (header.isNotEmpty()) overlays += HeaderOverlay(this, header)
         }
-        if (overlays.isNotEmpty()) effects += OverlayEffect(overlays)
+        // Satu OverlayEffect punya batas jumlah tempelan, jadi dipecah per 8.
+        overlays.chunked(8).forEach { effects += OverlayEffect(it) }
         // Volume dan bisu suara asli hanya berlaku untuk ekspor editor.
         effects.addAll(transition)
         val editing = job.parts != null

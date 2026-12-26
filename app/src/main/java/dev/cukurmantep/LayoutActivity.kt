@@ -302,7 +302,7 @@ class LayoutActivity : Activity() {
         for (uri in ProjectFiles.files(this, requirement = false)) {
             items.add(Item(uri.toString(), uri, nameOf(uri), kindOf(uri)))
         }
-        val used = Ornaments.list(this).map { it.uri }.toSet()
+        val used = Ornaments.list(this).map { Ornaments.source(it.uri) }.toSet()
         val columns = (assetList.width / Ui.dp(this, 112)).coerceIn(2, 5)
 
         // Kotak pertama selalu tombol tambah.
@@ -343,7 +343,7 @@ class LayoutActivity : Activity() {
 
     private fun addDetail(item: Item) {
         val panel = Ui.panel(this)
-        val entry = Ornaments.list(this).firstOrNull { it.uri == item.id }
+        val entry = Ornaments.list(this).firstOrNull { Ornaments.source(it.uri) == item.id }
         panel.addView(label(item.name))
         if (entry != null) {
             panel.addView(label("Posisi"))
@@ -353,7 +353,7 @@ class LayoutActivity : Activity() {
                 }.toTypedArray()))
             }
             // Bingkai penuh tidak memakai ukuran.
-            if (AssetLayout.CORNERS[entry.corner] != "Bingkai penuh") {
+            if (AssetLayout.CORNERS.getOrNull(entry.corner).let { it != null && it != "Bingkai penuh" }) {
                 panel.addView(label("Ukuran"))
                 panel.addView(row(*AssetLayout.SIZES.indices.map { i ->
                     chip(AssetLayout.SIZES[i].first, i == entry.size) { change(item.id, entry.corner, i) }
@@ -364,7 +364,7 @@ class LayoutActivity : Activity() {
         val uri = item.uri
         if (entry != null) {
             actions.add(button("Lepas") {
-                Ornaments.remove(this, item.id)
+                Ornaments.list(this).filter { Ornaments.source(it.uri) == item.id }.forEach { Ornaments.remove(this, it.uri) }
                 redrawImages()
                 showAssets()
             })
@@ -375,7 +375,7 @@ class LayoutActivity : Activity() {
             if (item.kind == AssetKind.Kind.TEXT) actions.add(button("Jadi teks wajib") { useAsHeader(uri) })
             actions.add(button("Buka") { open(uri) })
             actions.add(button("Pindahkan") {
-                Ornaments.remove(this, item.id)
+                Ornaments.list(this).filter { Ornaments.source(it.uri) == item.id }.forEach { Ornaments.remove(this, it.uri) }
                 redrawImages()
                 ProjectFiles.move(this, uri, true)
                 opened = null
@@ -396,14 +396,13 @@ class LayoutActivity : Activity() {
     }
 
     private fun change(id: String, corner: Int, size: Int) {
-        Ornaments.update(this, id, corner, size)
+        Ornaments.list(this).filter { Ornaments.source(it.uri) == id }.forEach { Ornaments.update(this, it.uri, corner, size) }
         redrawImages()
         showAssets()
     }
 
     private fun place(uri: Uri) {
-        if (Ornaments.list(this).size >= Ornaments.MAX) return toast("Maksimal ${Ornaments.MAX} gambar di video.")
-        if (!Ornaments.add(this, uri)) return toast("File itu bukan gambar yang bisa dibaca.")
+        if (Ornaments.add(this, uri) == null) return toast("File itu bukan gambar yang bisa dibaca.")
         redrawImages()
         showAssets()
     }

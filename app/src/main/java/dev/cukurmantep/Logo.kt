@@ -13,6 +13,7 @@ import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlaySettings
 import dev.cukurmantep.plan.AssetLayout
 import dev.cukurmantep.plan.Span
+import dev.cukurmantep.plan.SplitLayout
 import java.io.File
 
 /**
@@ -24,14 +25,19 @@ object Ornaments {
     private const val DIR = "ornamen"
     /** Logo dari versi lama, yang hanya mengenal satu gambar. */
     const val LEGACY = "logo-lama"
-    /** Dibatasi supaya muat di RAM 4 GB. */
-    const val MAX = 4
+    /** Pemisah nomor salinan: satu file boleh tampil berkali-kali, kuncinya "uri", "uri\u001F2", dst. */
+    private const val COPY = '\u001F'
+    fun source(key: String) = key.substringBefore(COPY)
+    /** Letak "petak layar bagi": x, y, boxW, boxH adalah bagian dari layar. */
+    const val CELL = 7
     private const val MAX_SIDE = 1280
 
     data class Entry(
         val uri: String, val corner: Int, val size: Int, val x: Float = 0.5f, val y: Float = 0.5f,
         /** Waktu tampil di garis waktu editor. */
         val span: Span = Span(),
+        val boxW: Float = 1f,
+        val boxH: Float = 1f,
     )
     class Placed(
         val uri: String, val bitmap: Bitmap, var corner: Int, val size: Int, var x: Float, var y: Float,
@@ -40,6 +46,8 @@ object Ornaments {
         val span: Span = Span(),
         /** Trek editor tempat gambar ini: Layers.IMAGE atau Layers.ANIM. */
         val track: Int = Layers.IMAGE,
+        val boxW: Float = 1f,
+        val boxH: Float = 1f,
     ) {
         private var frame: Bitmap? = null
 
@@ -55,7 +63,7 @@ object Ornaments {
     }
 
     private fun file(context: Context, uri: String) =
-        File(File(context.filesDir, DIR).apply { mkdirs() }, uri.hashCode().toString(16))
+        File(File(context.filesDir, DIR).apply { mkdirs() }, source(uri).hashCode().toString(16))
 
     fun list(context: Context): List<Entry> {
         migrate(context)
@@ -65,13 +73,14 @@ object Ornaments {
                 p[2], p[0].toIntOrNull() ?: 0, p[1].toIntOrNull() ?: 1,
                 p.getOrNull(3)?.toFloatOrNull() ?: 0.5f, p.getOrNull(4)?.toFloatOrNull() ?: 0.5f,
                 Span(p.getOrNull(5)?.toLongOrNull() ?: 0L, p.getOrNull(6)?.toLongOrNull() ?: Span.OPEN),
+                p.getOrNull(7)?.toFloatOrNull() ?: 1f, p.getOrNull(8)?.toFloatOrNull() ?: 1f,
             )
         }
     }
 
     private fun store(context: Context, entries: List<Entry>) {
         ProjectFiles.prefs(context).edit()
-            .putString(KEY, entries.joinToString("\n") { "${it.corner}\t${it.size}\t${it.uri}\t${it.x}\t${it.y}\t${it.span.start}\t${it.span.end}" }).apply()
+            .putString(KEY, entries.joinToString("\n") { "${it.corner}\t${it.size}\t${it.uri}\t${it.x}\t${it.y}\t${it.span.start}\t${it.span.end}\t${it.boxW}\t${it.boxH}" }).apply()
     }
 
     private fun migrate(context: Context) {
@@ -82,19 +91,24 @@ object Ornaments {
         p.edit().putString(KEY, entry).apply()
     }
 
-    /** false bila file bukan gambar yang bisa dibaca. */
-    fun add(context: Context, uri: Uri): Boolean = runCatching {
-        val target = file(context, uri.toString())
-        (context.contentResolver.openInputStream(uri) ?: error("tidak bisa dibaca")).use { input ->
-            target.outputStream().use { input.copyTo(it) }
-        }
+    /** Kunci klip baru; null bila file bukan gambar yang bisa dibaca. */
+    fun add(context: Context, uri: Uri): String? = runCatching {
+        val name = uri.toString()
+        val target = file(context, name)
         if (decode(target) == null) {
-            target.delete()
-            return@runCatching false
+            (context.contentResolver.openInputStream(uri) ?: error("tidak bisa dibaca")).use { input ->
+                target.outputStream().use { input.copyTo(it) }
+            }
+            if (decode(target) == null) {
+                target.delete()
+                return@runCatching null
+            }
         }
-        store(context, list(context).filter { it.uri != uri.toString() } + Entry(uri.toString(), 0, 1))
-        true
-    }.getOrDefault(false)
+        val used = list(context).map { it.uri }.toSet()
+        val key = if (name !in used) name else generateSequence(2) { it + 1 }.map { "$name$COPY$it" }.first { it !in used }
+        store(context, list(context) + Entry(key, 0, 1))
+        key
+    }.getOrNull()
 
     fun update(context: Context, uri: String, corner: Int, size: Int) {
         store(context, list(context).map { if (it.uri == uri) it.copy(corner = corner, size = size) else it })
@@ -116,20 +130,59 @@ object Ornaments {
         if (String(head) == "GIF") Layers.ANIM else Layers.IMAGE
     }.getOrDefault(Layers.IMAGE)
 
+    /** File salinannya sengaja dibiarkan supaya Urungkan bisa memunculkannya lagi. */
     fun remove(context: Context, uri: String) {
         store(context, list(context).filter { it.uri != uri })
-        file(context, uri).delete()
     }
 
-    fun clear(context: Context) = list(context).forEach { remove(context, it.uri) }
+    fun clear(context: Context) = store(context, emptyList())
 
-    fun load(context: Context): List<Placed> = list(context).mapNotNull { e ->
-        val f = file(context, e.uri)
-        decode(f)?.let { Placed(e.uri, it, e.corner, e.size, e.x, e.y, movie(f), e.span, track(context, e.uri)) }
+    /** Buang file yang tidak dipakai lagi. Dipanggil saat editor dibuka, sebelum ada riwayat. */
+    fun purge(context: Context) {
+        val keep = list(context).map { file(context, it.uri).name }.toSet()
+        File(context.filesDir, DIR).listFiles()?.filter { it.name !in keep }?.forEach { it.delete() }
     }
 
-    fun box(item: Placed, width: Int, height: Int): AssetLayout.Box =
-        AssetLayout.logo(width, height, item.bitmap.width, item.bitmap.height, item.corner, item.size, item.x, item.y)
+    fun load(context: Context, wanted: (Entry) -> Boolean = { true }): List<Placed> {
+        // Salinan dari file yang sama berbagi satu bitmap supaya hemat RAM.
+        val bitmaps = HashMap<String, Bitmap?>()
+        return list(context).filter(wanted).mapNotNull { e ->
+            val f = file(context, e.uri)
+            bitmaps.getOrPut(source(e.uri)) { decode(f) }
+                ?.let { Placed(e.uri, it, e.corner, e.size, e.x, e.y, movie(f), e.span, track(context, e.uri), e.boxW, e.boxH) }
+        }
+    }
+
+    fun box(item: Placed, width: Int, height: Int): AssetLayout.Box {
+        if (item.corner != CELL) {
+            return AssetLayout.logo(width, height, item.bitmap.width, item.bitmap.height, item.corner, item.size, item.x, item.y)
+        }
+        val left = (item.x * width).toInt()
+        val top = (item.y * height).toInt()
+        val w = ((item.x + item.boxW) * width).toInt() - left
+        val h = ((item.y + item.boxH) * height).toInt() - top
+        return AssetLayout.Box(left, top, w.coerceAtLeast(1), h.coerceAtLeast(1))
+    }
+
+    /** Daerah gambar yang dipakai: di petak layar bagi dipotong tengah supaya petaknya penuh. */
+    fun crop(item: Placed, box: AssetLayout.Box): Rect {
+        val w = item.bitmap.width
+        val h = item.bitmap.height
+        if (item.corner != CELL) return Rect(0, 0, w, h)
+        val seen = SplitLayout.visible(w.toFloat() / h, box.width.toFloat() / box.height, 100, 0, 0)
+        return Rect((seen.x * w).toInt(), (seen.y * h).toInt(), ((seen.x + seen.w) * w).toInt(), ((seen.y + seen.h) * h).toInt())
+    }
+
+    /** Layar bagi untuk klip gambar: urut sesuai [keys], tampil bersamaan selama klip pilihan pertama. */
+    fun arrange(context: Context, keys: List<String>, layout: Int) {
+        val entries = list(context)
+        val span = entries.firstOrNull { it.uri == keys.firstOrNull() }?.span ?: return
+        val boxes = SplitLayout.boxes(keys.size, layout)
+        store(context, entries.map { e ->
+            val box = boxes.getOrNull(keys.indexOf(e.uri)) ?: return@map e
+            e.copy(corner = CELL, x = box.x, y = box.y, boxW = box.w, boxH = box.h, span = span)
+        })
+    }
 
     /** GIF sampai 8 MB yang dianimasikan; yang lebih besar tampil diam supaya RAM aman. */
     private fun movie(file: File): Movie? = runCatching {
@@ -164,7 +217,10 @@ class OrnamentOverlay(
     override fun configure(videoSize: Size) {
         val box = Ornaments.box(item, videoSize.width, videoSize.height)
         bitmap = if (item.movie != null) Bitmap.createBitmap(box.width, box.height, Bitmap.Config.ARGB_8888)
-        else Bitmap.createScaledBitmap(item.bitmap, box.width, box.height, true)
+        else Ornaments.crop(item, box).let { from ->
+            val part = Bitmap.createBitmap(item.bitmap, from.left, from.top, from.width(), from.height())
+            Bitmap.createScaledBitmap(part, box.width, box.height, true)
+        }
         // Sudut kiri atas gambar ditaruh di titik (left, top) video.
         position = OverlaySettings.Builder()
             .setBackgroundFrameAnchor(box.left * 2f / videoSize.width - 1f, 1f - box.top * 2f / videoSize.height)
@@ -180,7 +236,7 @@ class OrnamentOverlay(
         if (item.movie != null) {
             bitmap.eraseColor(0)
             Canvas(bitmap).drawBitmap(
-                item.at(ms), null,
+                item.at(ms), Ornaments.crop(item, Ornaments.box(item, bitmap.width, bitmap.height).copy(width = bitmap.width, height = bitmap.height)),
                 Rect(0, 0, bitmap.width, bitmap.height), Paint(Paint.FILTER_BITMAP_FLAG),
             )
         }

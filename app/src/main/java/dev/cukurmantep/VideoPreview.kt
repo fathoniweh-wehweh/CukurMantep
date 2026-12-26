@@ -323,9 +323,9 @@ class VideoPreview(context: Context) : FrameLayout(context) {
             val box = Ornaments.box(item, w, h)
             val target = Rect(box.left, box.top, box.left + box.width, box.top + box.height)
             val at = if (total > 0) maxOf(0L, time - item.span.startIn(total)) else time
-            canvas.drawBitmap(item.at(at), null, target, Paint(Paint.FILTER_BITMAP_FLAG))
+            canvas.drawBitmap(item.at(at), Ornaments.crop(item, box), target, Paint(Paint.FILTER_BITMAP_FLAG))
             // Bingkai penuh tidak digeser.
-            if (AssetLayout.CORNERS[item.corner] == "Bingkai penuh") return
+            if (item.corner == Ornaments.CELL || AssetLayout.CORNERS[item.corner] == "Bingkai penuh") return
             spots.add(Spot(target, { x, y ->
                 item.corner = AssetLayout.FREE
                 item.x = x

@@ -38,7 +38,7 @@ object MediaLibrary {
     /** Yang dipakai di trek selalu ikut tampil, juga bila diimpor sebelum ada pustaka. */
     fun used(context: Context): Set<Item> = buildSet {
         EditSettings.sources(context).forEach { add(Item(VIDEO, it)) }
-        Ornaments.list(context).filter { it.uri != Ornaments.LEGACY }.forEach { add(Item(imageKind(context, Uri.parse(it.uri)), Uri.parse(it.uri))) }
+        Ornaments.list(context).filter { it.uri != Ornaments.LEGACY }.map { Uri.parse(Ornaments.source(it.uri)) }.forEach { add(Item(imageKind(context, it), it)) }
         VideoLayers.list(context).forEach { add(Item(VIDEO, it.uri)) }
         Layers.audio(context).forEach { add(Item(AUDIO, it.uri)) }
     }

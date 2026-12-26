@@ -35,7 +35,7 @@ fun lookColors(look: EditParts.Look): ColorMatrix? {
     return matrix
 }
 
-/** Pratinjau potongan ke-2 dan ke-3. Potongan pertama memakai pemutar utama. Tanpa suara. */
+/** Pratinjau potongan ke-2 dan seterusnya. Potongan pertama memakai pemutar utama. */
 class SplitPreview(context: Context) : FrameLayout(context) {
     private class Item(val uri: Uri, val box: FrameLayout, val view: TextureView) {
         var player: MediaPlayer? = null
@@ -83,7 +83,7 @@ class SplitPreview(context: Context) : FrameLayout(context) {
     }
 
     /** [host] bagian yang sedang tampil (null = tidak dibagi), [elapsed] waktu sejak awal bagian itu. */
-    fun sync(host: EditParts.Part?, sources: List<Uri>, playing: Boolean, elapsed: Long, rate: Float) {
+    fun sync(host: EditParts.Part?, sources: List<Uri>, playing: Boolean, elapsed: Long, rate: Float, volume: Float) {
         val cells = host?.cells.orEmpty().filter { it.source in sources.indices }
         if (cells.size != items.size || cells.indices.any { items[it].uri != sources[cells[it].source] }) {
             release()
@@ -120,6 +120,8 @@ class SplitPreview(context: Context) : FrameLayout(context) {
             item.view.scaleX = if (look.flip) -1f else 1f
             item.view.setLayerPaint(lookColors(look)?.let { Paint().apply { colorFilter = ColorMatrixColorFilter(it) } })
             val p = item.player ?: return@forEachIndexed
+            val level = (volume * look.volume / 100f).coerceIn(0f, 1f)
+            p.setVolume(level, level)
             val wanted = cell.startMs + elapsed * look.speed / 100
             val at = wanted.coerceIn(cell.startMs, maxOf(cell.startMs, cell.endMs - 1))
             val speed = rate * look.speed / 100f

@@ -171,17 +171,26 @@ object EditParts {
         return parts.map { if (it.group == id) it.copy(group = 0) else it }
     }
 
-    /** Layar bagi: pilihan pertama jadi potongan 1 (lama dan suaranya dipakai), sisanya menumpang. */
+    /** Layar bagi: pilihan pertama jadi potongan 1, sisanya menumpang; lamanya mengikuti klip terpendek. */
     fun splitScreen(parts: List<Part>, picks: List<Int>): List<Part>? {
-        if (picks.size !in 2..SplitLayout.MAX || picks.distinct().size != picks.size) return null
-        if (picks.any { it !in parts.indices || parts[it].cells.isNotEmpty() }) return null
+        if (picks.size < 2 || picks.distinct().size != picks.size) return null
+        if (picks.any { it !in parts.indices }) return null
         // Ukuran dan geser dipakai ulang sebagai zoom dan geser di dalam kotak, jadi mulai dari awal.
         fun clean(p: Part) = p.copy(
             look = p.look.copy(scaleX = 100, scaleY = 100, angle = 0, moveX = 0, moveY = 0, cropLeft = 0, cropTop = 0, cropRight = 0, cropBottom = 0),
             transition = 0, group = 0, layout = 0,
         )
         val first = parts[picks[0]]
-        val host = clean(first).copy(transition = first.transition, cells = picks.drop(1).map { clean(parts[it]) })
+        // Klip yang sudah dibagi ikut digabung; potongannya mempertahankan skala dan posisinya.
+        val all = picks.flatMap { i ->
+            val p = parts[i]
+            if (p.cells.isEmpty()) listOf(clean(p))
+            else listOf(p.copy(cells = emptyList(), transition = 0, group = 0, layout = 0)) + p.cells
+        }
+        val shortest = picks.minOf { parts[it].length }
+        val host = all[0].copy(
+            endMs = all[0].startMs + all[0].toSource(shortest), transition = first.transition, cells = all.drop(1),
+        )
         return replacePicks(parts, picks, listOf(host))
     }
 
