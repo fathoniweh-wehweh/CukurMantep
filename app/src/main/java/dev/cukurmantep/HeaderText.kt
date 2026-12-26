@@ -1,6 +1,7 @@
 package dev.cukurmantep
 
 import android.content.Context
+import dev.cukurmantep.plan.Placement
 import dev.cukurmantep.plan.Span
 
 /** Teks wajib yang diisi pengguna, mis. "Nonton Full di YouTube ...". Kosong = tidak ditempel. */
@@ -8,29 +9,66 @@ object HeaderText {
     private const val PREFS = "cukurmantep"
     private const val KEY = "persistent_text"
     private const val KEY_TIME = "persistent_text_time"
+    private const val KEY_ANIM = "persistent_text_anim"
+    private const val KEY_POS = "persistent_text_pos"
+    private const val KEY_IDS = "persistent_text_ids"
 
-    fun load(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "").orEmpty()
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /** Teks pertama (0) memakai kunci lama supaya proyek lama tetap terbaca. */
+    private fun key(base: String, id: Int) = if (id == 0) base else "${base}_$id"
+
+    /** Nomor semua teks; 0 selalu ada (boleh kosong). */
+    fun ids(context: Context): List<Int> =
+        listOf(0) + prefs(context).getString(KEY_IDS, "").orEmpty().split(',').mapNotNull { it.toIntOrNull() }
+
+    fun add(context: Context): Int {
+        val old = ids(context)
+        val id = old.max() + 1
+        prefs(context).edit().putString(KEY_IDS, (old.drop(1) + id).joinToString(",")).apply()
+        return id
+    }
+
+    fun remove(context: Context, id: Int) {
+        if (id == 0) return save(context, "")
+        prefs(context).edit()
+            .putString(KEY_IDS, (ids(context).drop(1) - id).joinToString(","))
+            .remove(key(KEY, id)).remove(key(KEY_TIME, id)).remove(key(KEY_ANIM, id)).remove(key(KEY_POS, id))
+            .apply()
+    }
+
+    fun load(context: Context, id: Int = 0): String = prefs(context).getString(key(KEY, id), "").orEmpty()
 
     /** Waktu tampil di garis waktu editor. Teks lama tanpa catatan waktu tampil sepanjang video. */
-    fun span(context: Context): Span {
-        val f = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_TIME, "").orEmpty().split(',')
+    fun span(context: Context, id: Int = 0): Span {
+        val f = prefs(context).getString(key(KEY_TIME, id), "").orEmpty().split(',')
         return Span(f[0].toLongOrNull() ?: 0L, f.getOrNull(1)?.toLongOrNull() ?: Span.OPEN)
     }
 
-    fun setSpan(context: Context, span: Span) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_TIME, "${span.start},${span.end}").apply()
+    fun setSpan(context: Context, span: Span, id: Int = 0) {
+        prefs(context).edit().putString(key(KEY_TIME, id), "${span.start},${span.end}").apply()
     }
 
-    fun anim(context: Context): Int =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("persistent_text_anim", TextAnim.NONE)
+    fun anim(context: Context, id: Int = 0): Int = prefs(context).getInt(key(KEY_ANIM, id), TextAnim.NONE)
 
-    fun setAnim(context: Context, kind: Int) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("persistent_text_anim", kind).apply()
+    fun setAnim(context: Context, kind: Int, id: Int = 0) {
+        prefs(context).edit().putInt(key(KEY_ANIM, id), kind).apply()
     }
 
-    fun save(context: Context, text: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, text).apply()
+    /** Gaya teks bersama, dengan posisi sendiri bila teks itu punya. */
+    fun style(context: Context, id: Int = 0): SubtitleStyle {
+        val base = SubtitleStyle.load(context, SubtitleStyle.HEADER)
+        val f = prefs(context).getString(key(KEY_POS, id), "").orEmpty().split(',')
+        val x = f[0].toFloatOrNull() ?: return base
+        val y = f.getOrNull(1)?.toFloatOrNull() ?: return base
+        return base.copy(position = Placement.FREE, x = x, y = y)
+    }
+
+    fun setPosition(context: Context, id: Int, x: Float, y: Float) {
+        prefs(context).edit().putString(key(KEY_POS, id), "$x,$y").apply()
+    }
+
+    fun save(context: Context, text: String, id: Int = 0) {
+        prefs(context).edit().putString(key(KEY, id), text).apply()
     }
 }

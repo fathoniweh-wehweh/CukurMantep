@@ -55,6 +55,14 @@ class EditorActivity : Activity() {
     private var deckState = EditDeck()
     /** true = gagang tarik ukuran sedang ditampilkan. */
     private var resizing = false
+    /** Teks yang sedang diedit di panel Teks. */
+    private var activeText = 0
+
+    private fun textKey(id: Int) = if (id == 0) TEXT_KEY else "$TEXT_KEY#$id"
+
+    /** Nomor teks dari kunci klip; null bila bukan klip teks. */
+    private fun textId(key: String): Int? =
+        if (key == TEXT_KEY) 0 else if (key.startsWith("$TEXT_KEY#")) key.substringAfter('#').toIntOrNull() else null
     private val speeds = floatArrayOf(0.2f, 0.5f, 1f, 2f, 5f)
     private var speed = 2
     private lateinit var panel: LinearLayout
@@ -102,9 +110,11 @@ class EditorActivity : Activity() {
             val name = if (it.uri == Ornaments.LEGACY) "Logo lama" else nameOf(Uri.parse(Ornaments.source(it.uri)))
             EditTimelineView.Clip(it.uri, Ornaments.track(this, it.uri), name, it.span)
         }
-        val text = HeaderLayout.lines(HeaderText.load(this), "").firstOrNull()
-        timeline.clips = if (text == null) clips
-        else clips + EditTimelineView.Clip(TEXT_KEY, Layers.TEXT, text, HeaderText.span(this))
+        timeline.clips = clips + HeaderText.ids(this).mapNotNull { id ->
+            HeaderLayout.lines(HeaderText.load(this, id), "").firstOrNull()?.let {
+                EditTimelineView.Clip(textKey(id), Layers.TEXT, it, HeaderText.span(this, id))
+            }
+        }
     }
 
     private val tick = object : Runnable {
@@ -392,7 +402,8 @@ class EditorActivity : Activity() {
         }
         timeline.onDropAsset = { item, slot, ms -> drop(item, slot, ms) }
         timeline.onSpan = { key, span ->
-            if (key == TEXT_KEY) HeaderText.setSpan(this, span) else Ornaments.setSpan(this, key, span)
+            val id = textId(key)
+            if (id != null) HeaderText.setSpan(this, span, id) else Ornaments.setSpan(this, key, span)
             updateLanes()
             screen.reload()
             screen.show("")
@@ -1027,28 +1038,57 @@ class EditorActivity : Activity() {
     }
 
     private fun textPanel() {
+        if (activeText !in HeaderText.ids(this)) activeText = 0
+        val textNo = activeText
+        add(button("+ Teks baru") {
+            // Teks baru langsung jadi klip 3 detik di posisi putar.
+            val new = HeaderText.add(this)
+            val start = position().toLong()
+            HeaderText.save(this, "Teks baru", new)
+            HeaderText.setSpan(this, Span(start, start + 3000L), new)
+            HeaderText.setPosition(this, new, 0.5f, 0.5f)
+            activeText = new
+            updateLanes()
+            timeline.invalidate()
+            showPanel(TEXT)
+            screen.show("")
+        })
+        for (other in HeaderText.ids(this)) {
+            val words = HeaderText.load(this, other)
+            if (words.isBlank()) continue
+            val pick = button(words.lineSequence().first().take(24)) {
+                activeText = other
+                showPanel(TEXT)
+            }
+            dark(pick, other == textNo)
+            add(pick)
+        }
         add(label("Animasi teks (tekan Putar untuk melihat):"))
         TextAnim.NAMES.forEachIndexed { kind, name ->
             val choice = button(name) {
-                HeaderText.setAnim(this, kind)
+                HeaderText.setAnim(this, kind, textNo)
                 showPanel(TEXT)
                 screen.show("")
             }
-            dark(choice, HeaderText.anim(this) == kind)
+            dark(choice, HeaderText.anim(this, textNo) == kind)
             add(choice)
         }
         add(label("Teks di atas video. Geser dengan jari di pratinjau. Lamanya diatur dengan menarik tepi klip teks di garis waktu."))
         add(EditText(this).apply {
-            setText(HeaderText.load(context))
+            setText(HeaderText.load(context, textNo))
+            setSelectAllOnFocus(textNo != 0 && HeaderText.load(context, textNo) == "Teks baru")
             hint = "Tulis teks"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             filters = arrayOf(android.text.InputFilter.LengthFilter(HeaderLayout.MAX_PERSISTENT_CHARS))
             addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(s: Editable?) {
                     // Teks baru: tampil 1 detik mulai posisi putar.
-                    val fresh = HeaderText.load(context).isBlank() && !s.isNullOrBlank()
-                    HeaderText.save(context, s?.toString().orEmpty())
-                    if (fresh) HeaderText.setSpan(context, Span.at(position(), EditParts.total(history.parts)))
+                    val fresh = HeaderText.load(context, textNo).isBlank() && !s.isNullOrBlank()
+                    HeaderText.save(context, s?.toString().orEmpty(), textNo)
+                    if (fresh) {
+                        val start = position().toLong()
+                        HeaderText.setSpan(context, Span(start, start + 3000L), textNo)
+                    }
                     updateLanes()
                     timeline.invalidate()
                     screen.animate(position())
@@ -1087,7 +1127,7 @@ class EditorActivity : Activity() {
                         }
                         Ornaments.remove(this, it.uri)
                     }
-                    Layers.TEXT -> HeaderText.save(this, "")
+                    Layers.TEXT -> HeaderText.ids(this).forEach { HeaderText.remove(this, it) }
                     else -> {
                         VideoLayers.list(this).filter { it.id == id }.forEach {
                             MediaLibrary.add(this, MediaLibrary.Item(MediaLibrary.VIDEO, it.uri))
@@ -1111,9 +1151,14 @@ class EditorActivity : Activity() {
     private fun removeClip(key: String) {
         if (ExportState.running) return
         AlertDialog.Builder(this)
-            .setMessage(if (key == TEXT_KEY) "Hapus teks?" else "Buang klip ini dari trek?")
+            .setMessage(if (textId(key) != null) "Hapus teks?" else "Buang klip ini dari trek?")
             .setPositiveButton("Buang") { _, _ ->
-                if (key == TEXT_KEY) HeaderText.save(this, "") else {
+                val id = textId(key)
+                if (id != null) {
+                    HeaderText.remove(this, id)
+                    activeText = 0
+                    if (tool == TEXT) showPanel(TEXT)
+                } else {
                     // Asetnya tetap ada di pustaka.
                     if (key != Ornaments.LEGACY) {
                         val uri = Uri.parse(Ornaments.source(key))

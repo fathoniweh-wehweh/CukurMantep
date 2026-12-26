@@ -205,25 +205,27 @@ class VideoPreview(context: Context) : FrameLayout(context) {
     private fun shows(item: Ornaments.Placed) =
         (if (item.track == Layers.ANIM) showAnim else showImages) && (total <= 0 || item.span.visible(time, total))
 
-    private var lastAnim = -1
+    private var lastAnim = listOf<Int>()
 
-    /** Langkah animasi teks saat ini; -1 = tidak sedang beranimasi. */
-    private fun animStep(): Int {
-        if (total <= 0 || !showsText()) return -1
-        val span = HeaderText.span(context)
+    private fun textLines(id: Int) = HeaderLayout.lines(HeaderText.load(context, id), if (id == 0) title else "")
+
+    /** Langkah animasi satu teks; -1 = tidak sedang beranimasi. */
+    private fun animStep(id: Int): Int {
+        if (total <= 0 || !showsText(id)) return -1
+        val span = HeaderText.span(context, id)
         return TextAnim.step(
-            HeaderText.anim(context), HeaderLayout.lines(HeaderText.load(context), title),
+            HeaderText.anim(context, id), textLines(id),
             time - span.startIn(total), span.endIn(total) - span.startIn(total),
         )
     }
 
-    private fun typing() = animStep() != lastAnim
+    private fun typing() = HeaderText.ids(context).map { animStep(it) } != lastAnim
 
-    private fun showsText() = showText && (total <= 0 || HeaderText.span(context).visible(time, total))
+    private fun showsText(id: Int) = showText && (total <= 0 || HeaderText.span(context, id).visible(time, total))
 
     /** Apa saja yang sedang tampil dan urutannya. */
     private fun state(): List<Any> =
-        placed.filter { shows(it) }.map { it.uri } + showsText() + Layers.overlayOrder(context)
+        placed.filter { shows(it) }.map { it.uri } + HeaderText.ids(context).map { showsText(it) } + Layers.overlayOrder(context)
 
     /** Pengaturan petak gambar yang sedang diseret, belum disimpan. */
     var cellDraft: Pair<String, dev.cukurmantep.plan.EditParts.Look>? = null
@@ -357,16 +359,20 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         // Teks kosong = tidak ada yang tampil, sama seperti hasil render.
         val lines = HeaderLayout.lines(HeaderText.load(context), title)
         fun drawText() {
-            if (showsText() && lines.isNotEmpty()) {
-                val text = HeaderOverlay.render(context, lines, w, h)
-                val (left, top) = HeaderOverlay.place(header, text, w, h)
-                lastAnim = animStep()
-                val now = TextAnim.frame(context, HeaderText.anim(context), lines, lastAnim, text, w, h)
+            lastAnim = HeaderText.ids(context).map { animStep(it) }
+            for (id in HeaderText.ids(context)) {
+                val words = textLines(id)
+                if (!showsText(id) || words.isEmpty()) continue
+                val style = if (id == 0 && header.position == Placement.FREE) header else HeaderText.style(context, id)
+                val text = HeaderOverlay.render(context, words, w, h)
+                val (left, top) = HeaderOverlay.place(style, text, w, h)
+                val now = TextAnim.frame(context, HeaderText.anim(context, id), words, animStep(id), text, w, h)
                 canvas.drawBitmap(now, left.toFloat(), top.toFloat(), null)
                 spots.add(Spot(Rect(left, top, left + text.width, top + text.height), { x, y ->
-                    header = header.copy(position = Placement.FREE, x = x, y = y)
+                    if (id == 0) header = header.copy(position = Placement.FREE, x = x, y = y)
+                    else HeaderText.setPosition(context, id, x, y)
                     // Gambar teks membaca gaya tersimpan; posisi disimpan saat jari diangkat.
-                }, { header.save(context, SubtitleStyle.HEADER) }))
+                }, { if (id == 0) header.save(context, SubtitleStyle.HEADER) }))
             }
         }
         if (total > 0) {

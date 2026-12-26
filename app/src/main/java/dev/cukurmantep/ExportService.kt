@@ -382,11 +382,16 @@ class ExportService : Service() {
         for (track in Layers.overlayOrder(this).reversed()) {
             if (!Layers.on(this, track)) continue
             if (track == Layers.TEXT) {
-                val header = HeaderLayout.lines(HeaderText.load(this), "")
-                val window = TimeWindow(HeaderText.span(this), offset, speed, total)
-                if (header.isNotEmpty() && window.touches(length)) {
-                    val span = HeaderText.span(this)
-                    result += HeaderOverlay(this, header, window, HeaderText.anim(this), span.endIn(total) - span.startIn(total))
+                for (id in HeaderText.ids(this)) {
+                    val header = HeaderLayout.lines(HeaderText.load(this, id), "")
+                    val span = HeaderText.span(this, id)
+                    val window = TimeWindow(span, offset, speed, total)
+                    if (header.isNotEmpty() && window.touches(length)) {
+                        result += HeaderOverlay(
+                            this, header, window, HeaderText.anim(this, id),
+                            span.endIn(total) - span.startIn(total), id,
+                        )
+                    }
                 }
             } else {
                 for (item in images.filter { it.track == track }) {

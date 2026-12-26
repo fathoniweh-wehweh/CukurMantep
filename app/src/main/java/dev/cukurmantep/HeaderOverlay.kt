@@ -20,6 +20,7 @@ class HeaderOverlay(
     private val window: TimeWindow? = null,
     private val anim: Int = TextAnim.NONE,
     private val shown: Long = 0,
+    private val textId: Int = 0,
 ) : BitmapOverlay() {
     private var size: Size? = null
     private var lastStep = -1
@@ -28,7 +29,7 @@ class HeaderOverlay(
 
     private var bitmap: Bitmap? = null
 
-    private val style = SubtitleStyle.load(context, SubtitleStyle.HEADER)
+    private val style = HeaderText.style(context, textId)
     private var position = OverlaySettings.Builder().build()
 
     override fun configure(videoSize: Size) {
