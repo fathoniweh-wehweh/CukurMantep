@@ -92,6 +92,22 @@ class VideoPreview(context: Context) : FrameLayout(context) {
     private var flipped = false
 
     /** Putar, balik, dan warna bagian yang sedang tampil (hanya pratinjau). */
+    private var form = dev.cukurmantep.plan.EditParts.Look()
+    var shownWidth = 0
+        private set
+    var shownHeight = 0
+        private set
+    val frameWidth get() = stage.width
+    val frameHeight get() = stage.height
+    val centerX get() = stage.left + stage.width / 2f
+    val centerY get() = stage.top + stage.height / 2f
+
+    /** Ukuran, sudut, posisi, dan potong tepi bagian yang sedang tampil. */
+    fun shape(next: dev.cukurmantep.plan.EditParts.Look) {
+        form = next
+        fit()
+    }
+
     fun look(rotation: Int, flip: Boolean, colors: ColorMatrix?) {
         val turned = rotation != rotationStep || flip != flipped
         rotationStep = rotation
@@ -207,6 +223,22 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         texture.scaleX = if (flipped) -1f else 1f
         val position = (choice?.position ?: FrameSettings.position(context)) / 100f
         texture.translationX = if (crop && vw > w) (0.5f - position) * (vw - w) else 0f
+        shownWidth = vw
+        shownHeight = vh
+        texture.scaleX = (if (flipped) -1f else 1f) * (if (turned) form.scaleY else form.scaleX) / 100f
+        texture.scaleY = (if (turned) form.scaleX else form.scaleY) / 100f
+        texture.rotation = (rotationStep + form.angle).toFloat()
+        texture.translationX += form.moveX / 100f * w
+        texture.translationY = form.moveY / 100f * h
+        // Sisi layar (kiri, atas, kanan, bawah) dipetakan ke sisi tekstur sebelum diputar.
+        val sides = intArrayOf(form.cropLeft, form.cropTop, form.cropRight, form.cropBottom)
+        val own = IntArray(4) { sides[(it + rotationStep / 90) % 4] }
+        if (flipped) own[0] = own[2].also { own[2] = own[0] }
+        val tw = if (turned) vh else vw
+        val th = if (turned) vw else vh
+        texture.clipBounds = android.graphics.Rect(
+            tw * own[0] / 100, th * own[1] / 100, tw - tw * own[2] / 100, th - th * own[3] / 100,
+        )
         layer.layoutParams = LayoutParams(w, h)
         frameW = w
         frameH = h

@@ -75,6 +75,7 @@ class EditorActivity : Activity() {
     private val shortcutButtons = HashMap<String, Button>()
     private lateinit var exportButton: Button
     private lateinit var clipsButton: Button
+    private lateinit var frame: FrameEditor
     private var history = EditParts.History(emptyList())
     private var video: Uri? = null
     private var selected = 0
@@ -132,6 +133,7 @@ class EditorActivity : Activity() {
         if (look != shown) {
             shown = look
             screen.look(look.rotation, look.flip, colors(look))
+            screen.shape(look)
         }
     }
 
@@ -152,6 +154,9 @@ class EditorActivity : Activity() {
         super.onCreate(savedInstanceState)
         screen = VideoPreview(this)
         screen.onMoved = {}
+        frame = FrameEditor(this, screen) { next -> adjust { next } }
+        frame.visibility = View.GONE
+        screen.addView(frame, ViewGroup.LayoutParams(-1, -1))
         player = ExoPlayer.Builder(this).build()
         player.setVideoTextureView(screen.texture)
         player.addListener(object : Player.Listener {
@@ -187,8 +192,8 @@ class EditorActivity : Activity() {
         }
         timeline.onUndo = { history.undo(); refresh() }
         timeline.onRedo = { history.redo(); refresh() }
-        exportButton = button("Render") { export() }
-        clipsButton = button("Render per klip") { export(perClip = true) }
+        exportButton = button("Render") { renderDialog(false) }
+        clipsButton = button("Render per klip") { renderDialog(true) }
         actions = LinearLayout(this)
         transport = LinearLayout(this)
         side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -314,7 +319,7 @@ class EditorActivity : Activity() {
         // Urutan di sini sama dengan nomor panel.
         listOf(
             "Aset" to R.drawable.ed_layers, "Potong" to R.drawable.ed_scissors,
-            "Atur" to R.drawable.ed_speed, "Warna" to R.drawable.ed_color,
+            "Reposisi" to R.drawable.ed_speed, "Nuansa" to R.drawable.ed_color,
             "Teks" to R.drawable.ed_text, "Kanvas" to R.drawable.ed_frame,
         ).forEachIndexed { i, (name, res) ->
             val b = button(name) {
@@ -565,6 +570,8 @@ class EditorActivity : Activity() {
         toolButtons.forEachIndexed { i, b -> dark(b, i == index) }
         for (b in toolButtons) b.textSize = 12f
         panel.removeAllViews()
+        frame.visibility = if (index == ADJUST && !ExportState.running) View.VISIBLE else View.GONE
+        history.parts.getOrNull(selected)?.let { frame.look = it.look }
         for ((name, b) in shortcutButtons) {
             dark(
                 b,
@@ -657,27 +664,59 @@ class EditorActivity : Activity() {
             it.copy(speed = EditParts.SPEEDS[(i + step).coerceIn(0, EditParts.SPEEDS.lastIndex)])
         }
         stepper("Kecepatan", "${look.speed / 100f}x", { speedStep(-1) }, { speedStep(1) })
-        add(slider("Volume bagian (%)", 0, 100, look.volume) { v -> adjust { it.copy(volume = v) } })
+        add(label("Di pratinjau: geser video, tarik sudut untuk ukuran, batang sisi untuk potong, bulatan untuk putar."))
         add(button("Putar 90\u00b0 (${look.rotation}\u00b0)") { adjust { it.copy(rotation = (it.rotation + 90) % 360) } })
-        add(button(if (look.flip) "\u2713 Balik kiri-kanan" else "Balik kiri-kanan") { adjust { it.copy(flip = !it.flip) } })
+        add(button("Balik arah") { adjust { it.copy(flip = !it.flip) } })
+        fun field(value: Int) = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            isSingleLine = true
+            setText(value.toString())
+        }
+        val x = field(look.scaleX)
+        val y = field(look.scaleY)
+        add(label("Skala X dan Y (20 sampai 400 %)"))
+        val row = LinearLayout(this)
+        row.addView(x, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(y, LinearLayout.LayoutParams(0, -2, 1f))
+        add(row)
+        add(button("Pakai skala") {
+            val sx = x.text.toString().toIntOrNull()?.coerceIn(20, 400) ?: 100
+            val sy = y.text.toString().toIntOrNull()?.coerceIn(20, 400) ?: 100
+            adjust { it.copy(scaleX = sx, scaleY = sy) }
+        })
+        add(button("Kembalikan posisi") {
+            adjust {
+                EditParts.Look(it.speed, it.volume, 0, false, it.brightness, it.contrast, it.saturation)
+            }
+        })
     }
 
     private fun colorPanel() {
         val look = history.parts.getOrNull(selected)?.look ?: return add(label("Pilih video dulu."))
-        add(label("Bagian ${selected + 1}. Pratinjau warna hanya perkiraan."))
+        fun strip(vararg colors: Int) = View(this).also {
+            it.background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, colors,
+            )
+            panel.addView(it, LinearLayout.LayoutParams(-1, Ui.dp(this, 10)))
+        }
         add(slider("Terang", -50, 50, look.brightness) { v -> adjust { it.copy(brightness = v) } })
+        strip(0xFF000000.toInt(), 0xFFFFFFFF.toInt())
         add(slider("Kontras", -50, 50, look.contrast) { v -> adjust { it.copy(contrast = v) } })
-        add(slider("Saturasi", -100, 100, look.saturation) { v -> adjust { it.copy(saturation = v) } })
+        strip(0xFF777777.toInt(), 0xFF999999.toInt(), 0xFF000000.toInt(), 0xFFFFFFFF.toInt())
+        add(slider("Saturasi warna", -100, 100, look.saturation) { v -> adjust { it.copy(saturation = v) } })
+        strip(0xFF808080.toInt(), 0xFFB06060.toInt(), 0xFFFF0000.toInt())
+        add(label("Permainan warna"))
+        for ((name, v) in listOf(
+            "Asli" to Triple(0, 0, 0), "Hitam putih" to Triple(0, 10, -100), "Cerah" to Triple(8, 10, 25),
+            "Pudar" to Triple(8, -15, -35), "Tegas" to Triple(-3, 25, 15),
+        )) {
+            add(button(name) { adjust { it.copy(brightness = v.first, contrast = v.second, saturation = v.third) } })
+        }
         add(button("Pakai untuk semua bagian") {
             change(history.parts.map {
-                it.copy(
-                    look = it.look.copy(
-                        brightness = look.brightness, contrast = look.contrast, saturation = look.saturation,
-                    ),
-                )
+                it.copy(look = it.look.copy(brightness = look.brightness, contrast = look.contrast, saturation = look.saturation))
             })
         })
-        add(button("Warna asli") { adjust { it.copy(brightness = 0, contrast = 0, saturation = 0) } })
     }
 
     private fun textPanel() {
@@ -1157,25 +1196,32 @@ class EditorActivity : Activity() {
                 add(slider("Posisi potong", 0, 100, now.position) { setCanvas(now.copy(position = it)) })
             }
         }
-        add(label("Ekspor (MP4 H.264)"))
-        val res = if (now.resolution == 0) "Asli" else "${now.resolution}p"
-        add(button("Resolusi: $res") {
-            val i = EditCanvas.RESOLUTIONS.indexOf(now.resolution)
-            setCanvas(now.copy(resolution = EditCanvas.RESOLUTIONS[(i + 1) % EditCanvas.RESOLUTIONS.size]))
-        })
-        add(button("Kualitas: ${EditCanvas.QUALITY_NAMES[now.quality]}") {
-            setCanvas(now.copy(quality = (now.quality + 1) % EditCanvas.QUALITY_NAMES.size))
-        })
-        // Perkiraan hanya bisa dihitung bila ukuran dan kualitasnya ditentukan.
-        if (now.quality != 0 && now.resolution != 0) {
-            val ratio = EditCanvas.frameRatio(now, screen.videoRatio)
-            if (ratio > 0f) {
-                val short = now.resolution
-                val long = (short * maxOf(ratio, 1f / ratio)).toInt()
-                val mb = EditCanvas.megabytes(EditCanvas.bitrate(now.quality, short, long), EditParts.total(history.parts))
-                add(label("Perkiraan ukuran: ${"%.0f".format(mb)} MB"))
-            }
+    }
+
+    private fun renderDialog(perClip: Boolean) {
+        if (ExportState.running || video == null) return export(perClip)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun build() {
+            box.removeAllViews()
+            val now = EditSettings.load(this)
+            val res = if (now.resolution == 0) "Asli" else "${now.resolution}p"
+            box.addView(button("Resolusi: $res") {
+                val i = EditCanvas.RESOLUTIONS.indexOf(now.resolution)
+                EditSettings.save(this, now.copy(resolution = EditCanvas.RESOLUTIONS[(i + 1) % EditCanvas.RESOLUTIONS.size]))
+                build()
+            })
+            box.addView(button("Kualitas: ${EditCanvas.QUALITY_NAMES[now.quality]}") {
+                EditSettings.save(this, now.copy(quality = (now.quality + 1) % EditCanvas.QUALITY_NAMES.size))
+                build()
+            })
         }
+        build()
+        AlertDialog.Builder(this)
+            .setTitle("Render (MP4)")
+            .setView(box)
+            .setPositiveButton("Mulai") { _, _ -> export(perClip) }
+            .setNegativeButton("Batal", null)
+            .show()
     }
 
     private fun redraw() {

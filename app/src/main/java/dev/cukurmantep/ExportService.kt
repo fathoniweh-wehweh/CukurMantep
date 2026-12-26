@@ -428,6 +428,41 @@ class ExportService : Service() {
     }
 
     /** Editor: putar dan balik, potong ke kanvas, warna, lalu ukuran hasil. */
+    /** Tepi yang dipotong ditutup hitam. */
+    private class EdgeMask(private val look: EditParts.Look) : androidx.media3.effect.BitmapOverlay() {
+        private lateinit var bitmap: android.graphics.Bitmap
+        override fun configure(videoSize: androidx.media3.common.util.Size) {
+            super.configure(videoSize)
+            val w = videoSize.width
+            val h = videoSize.height
+            bitmap = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bitmap)
+            canvas.drawColor(android.graphics.Color.BLACK)
+            val keep = android.graphics.Paint().apply {
+                xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR)
+            }
+            canvas.drawRect(
+                w * look.cropLeft / 100f, h * look.cropTop / 100f,
+                w - w * look.cropRight / 100f, h - h * look.cropBottom / 100f, keep,
+            )
+        }
+        override fun getBitmap(presentationTimeUs: Long) = bitmap
+    }
+
+    private fun reposition(look: EditParts.Look) = object : androidx.media3.effect.MatrixTransformation {
+        private var aspect = 1f
+        override fun configure(inputWidth: Int, inputHeight: Int): androidx.media3.common.util.Size {
+            aspect = inputWidth.toFloat() / inputHeight
+            return androidx.media3.common.util.Size(inputWidth, inputHeight)
+        }
+        override fun getMatrix(presentationTimeUs: Long) = android.graphics.Matrix().apply {
+            postScale(aspect * look.scaleX / 100f, look.scaleY / 100f)
+            postRotate(-look.angle.toFloat())
+            postScale(1f / aspect, 1f)
+            postTranslate(look.moveX / 50f, -look.moveY / 50f)
+        }
+    }
+
     private fun pictureEffects(look: EditParts.Look, output: Pair<Int, Int>?, from: Uri): List<Effect> {
         val effects = ArrayList<Effect>()
         if (look.rotation != 0 || look.flip) {
@@ -453,6 +488,8 @@ class ExportService : Service() {
         if (look.saturation != 0) {
             effects += HslAdjustment.Builder().adjustSaturation(look.saturation.toFloat()).build()
         }
+        if (look.trimmed) effects += OverlayEffect(listOf(EdgeMask(look)))
+        if (!look.plain) effects += reposition(look)
         if (output != null) {
             effects += Presentation.createForWidthAndHeight(output.first, output.second, Presentation.LAYOUT_SCALE_TO_FIT)
         }

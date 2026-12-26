@@ -18,7 +18,20 @@ object EditParts {
         val brightness: Int = 0,
         val contrast: Int = 0,
         val saturation: Int = 0,
-    )
+        /** Ukuran dalam persen, sudut dalam derajat, geser dan potong tepi dalam persen. */
+        val scaleX: Int = 100,
+        val scaleY: Int = 100,
+        val angle: Int = 0,
+        val moveX: Int = 0,
+        val moveY: Int = 0,
+        val cropLeft: Int = 0,
+        val cropTop: Int = 0,
+        val cropRight: Int = 0,
+        val cropBottom: Int = 0,
+    ) {
+        val plain get() = scaleX == 100 && scaleY == 100 && angle == 0 && moveX == 0 && moveY == 0
+        val trimmed get() = cropLeft + cropTop + cropRight + cropBottom > 0
+    }
 
     val SPEEDS = listOf(25, 50, 75, 100, 125, 150, 200, 300, 400)
 
@@ -145,7 +158,8 @@ object EditParts {
     fun format(parts: List<Part>): String = parts.joinToString(";") {
         val l = it.look
         val extra = if (l == Look()) "" else
-            "@${l.speed},${l.volume},${l.rotation},${if (l.flip) 1 else 0},${l.brightness},${l.contrast},${l.saturation}"
+            "@${l.speed},${l.volume},${l.rotation},${if (l.flip) 1 else 0},${l.brightness},${l.contrast},${l.saturation}" +
+                if (l.plain && !l.trimmed) "" else ",${l.scaleX},${l.scaleY},${l.angle},${l.moveX},${l.moveY},${l.cropLeft},${l.cropTop},${l.cropRight},${l.cropBottom}"
         val from = if (it.source == 0) "" else "#${it.source}"
         val fade = if (it.transition == 0) "" else "~${it.transition}"
         "${it.startMs}-${it.endMs}$extra$from$fade"
@@ -167,8 +181,10 @@ object EditParts {
     private fun parseLook(raw: String): Look? {
         if (raw.isEmpty()) return Look()
         val n = raw.split(',').map { it.toIntOrNull() ?: return null }
-        if (n.size != 7 || n[0] !in SPEEDS) return null
-        return Look(n[0], n[1], n[2], n[3] == 1, n[4], n[5], n[6])
+        if ((n.size != 7 && n.size != 16) || n[0] !in SPEEDS) return null
+        val look = Look(n[0], n[1], n[2], n[3] == 1, n[4], n[5], n[6])
+        if (n.size == 7) return look
+        return look.copy(scaleX = n[7], scaleY = n[8], angle = n[9], moveX = n[10], moveY = n[11], cropLeft = n[12], cropTop = n[13], cropRight = n[14], cropBottom = n[15])
     }
 
     /** Riwayat untuk undo dan redo. */
