@@ -565,6 +565,14 @@ class ExportService : Service() {
                 val recorded = saved != null &&
                     (job.cut == null || ClipStore.add(this, job.cut.copy(file = saved.toString()), replaced))
                 if (!recorded) return@post finish("Gagal menyimpan klip. Cek ruang penyimpanan.")
+                // Hasil editor didaftarkan supaya bisa dipilih di Transkripsi.
+                job.parts?.let { done ->
+                    val record = dev.cukurmantep.plan.RenderedClip(
+                        ClipStore.videoKey(this, source), job.startMs, job.startMs + EditParts.total(done), "Editor",
+                        saved.toString(), project = ProjectLibrary.activeId(this),
+                    )
+                    ClipStore.add(this, record, emptySet())
+                }
                 if (job.cut == null && job.parts == null) ClipStore.markDone(this, job.input.toString(), "1")
                 done++
                 index++

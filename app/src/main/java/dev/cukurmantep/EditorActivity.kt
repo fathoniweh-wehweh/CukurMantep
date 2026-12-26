@@ -87,6 +87,8 @@ class EditorActivity : Activity() {
     private var tickCount = 0
     private val tracks by lazy { TrackPreview(this) }
     private var menuHidden = false
+    private var resultsHidden = true
+    private var refreshResults: () -> Unit = {}
 
     /** Gambar dibaca dari penyimpanan, jadi cukup tiap 2 detik saja. */
     private fun updateLanes() {
@@ -372,6 +374,17 @@ class EditorActivity : Activity() {
         val track = Ui.dp(this, 164)
         root.addView(actions)
         val handle = menuHandle()
+        val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val rightScroll = ScrollView(this).apply { addView(results) }
+        val rightHandle = menuHandle()
+        fun showResults() {
+            rightScroll.visibility = if (resultsHidden) View.GONE else View.VISIBLE
+            rightHandle.text = if (resultsHidden) "⇐" else "⇒"
+            if (!resultsHidden) fillResults(results)
+        }
+        rightHandle.setOnClickListener { resultsHidden = !resultsHidden; showResults() }
+        refreshResults = { showResults() }
+        showResults()
         val menu = LinearLayout(this)
         val lanes = LinearLayout(this)
         lanes.addView(side, LinearLayout.LayoutParams(Ui.dp(this, 96), -1))
@@ -392,6 +405,8 @@ class EditorActivity : Activity() {
             menu.addView(screen, LinearLayout.LayoutParams(-1, 0, 1f))
             menu.addView(transport)
             row.addView(menu, LinearLayout.LayoutParams(0, -1, 3f))
+            row.addView(rightHandle, LinearLayout.LayoutParams(Ui.dp(this, 28), -1))
+            row.addView(rightScroll, LinearLayout.LayoutParams(0, -1, 2f))
             root.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
             root.addView(status)
             root.addView(lanes, LinearLayout.LayoutParams(-1, track))
@@ -404,6 +419,8 @@ class EditorActivity : Activity() {
             root.addView(bottom)
             root.addView(handle, LinearLayout.LayoutParams(-1, Ui.dp(this, 32)))
             root.addView(panelScroll, LinearLayout.LayoutParams(-1, 0, 2f))
+            root.addView(rightHandle, LinearLayout.LayoutParams(-1, Ui.dp(this, 32)))
+            root.addView(rightScroll, LinearLayout.LayoutParams(-1, 0, 2f))
             root.addView(tools)
         }
         setContentView(root)
@@ -705,6 +722,14 @@ class EditorActivity : Activity() {
         strip(0xFF777777.toInt(), 0xFF999999.toInt(), 0xFF000000.toInt(), 0xFFFFFFFF.toInt())
         add(slider("Saturasi warna", -100, 100, look.saturation) { v -> adjust { it.copy(saturation = v) } })
         strip(0xFF808080.toInt(), 0xFFB06060.toInt(), 0xFFFF0000.toInt())
+        add(label("Bingkai (PNG transparan atau GIF)"))
+        add(button("Tambah bingkai") { pick("image/*", REQUEST_FRAME) })
+        Ornaments.list(this).filter { it.corner == 5 }.forEachIndexed { i, frameImage ->
+            add(button("Hapus bingkai ${i + 1}") {
+                Ornaments.remove(this, frameImage.uri)
+                redraw()
+            })
+        }
         add(label("Permainan warna"))
         for ((name, v) in listOf(
             "Asli" to Triple(0, 0, 0), "Hitam putih" to Triple(0, 10, -100), "Cerah" to Triple(8, 10, 25),
@@ -1198,6 +1223,34 @@ class EditorActivity : Activity() {
         }
     }
 
+    /** Daftar hasil render dan jalan ke Transkripsi. */
+    private fun fillResults(box: LinearLayout) {
+        box.removeAllViews()
+        box.addView(label("Daftar render"))
+        val clips = ClipStore.available(this)
+        if (clips.isEmpty()) box.addView(label("Belum ada. Tekan Render dulu, baru Transkripsi."))
+        clips.forEachIndexed { i, clip ->
+            val state = if (clip.done.isNotEmpty()) " (final)" else if (clip.approved) " (teks siap)" else ""
+            box.addView(button("${i + 1}. ${clip.title}$state") {
+                val view = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(clip.file), "video/mp4")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                runCatching { startActivity(view) }.onFailure { toast("Tidak ada pemutar video.") }
+            })
+        }
+        box.addView(button("Buka Transkripsi") {
+            if (ExportState.running) toast("Tunggu render selesai.")
+            else startActivity(Intent(this, TranscribeActivity::class.java))
+        })
+        box.addView(button("Perbarui daftar") { fillResults(box) })
+    }
+
+    private fun addFrame(uri: Uri) {
+        if (!Ornaments.add(this, uri)) return toast("Bingkai tidak bisa dibaca, atau gambar sudah penuh.")
+        // 5 = "Bingkai penuh" di AssetLayout.CORNERS.
+        Ornaments.update(this, uri.toString(), 5, 1)
+        redraw()
+    }
+
     private fun renderDialog(perClip: Boolean) {
         if (ExportState.running || video == null) return export(perClip)
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1302,7 +1355,9 @@ class EditorActivity : Activity() {
             return importPicked(picked)
         }
         val uri = data?.data ?: return
-        if (requestCode == REQUEST_VIDEO) {
+        if (requestCode == REQUEST_FRAME) {
+            addFrame(uri)
+        } else if (requestCode == REQUEST_VIDEO) {
             keep(uri)
             ProjectFiles.prefs(this).edit().putString(ProjectFiles.KEY_VIDEO, uri.toString()).apply()
             player.clearMediaItems()
@@ -1424,6 +1479,7 @@ class EditorActivity : Activity() {
         const val KEY_EDIT_VIDEO = "edit_video"
         const val REQUEST_VIDEO = 2001
         const val REQUEST_ADD = 2005
+        const val REQUEST_FRAME = 2006
         const val ASSETS = 0
         const val CUT = 1
         const val CANVAS = 5
