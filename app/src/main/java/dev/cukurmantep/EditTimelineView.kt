@@ -88,6 +88,12 @@ class EditTimelineView(context: Context) : View(context) {
     var onDropLayer: (MediaLibrary.Item) -> Unit = {}
     /** Tepi klip selesai digeser; waktu dalam video sumber. */
     var onTrim: (part: Int, startMs: Long, endMs: Long) -> Unit = { _, _, _ -> }
+    /** Mode split: ketuk klip untuk memilih, seret klip ke klip lain untuk menumpuk. */
+    var picking = false
+    /** Klip terpilih di mode split, urut sesuai urutan memilih. */
+    var picks: List<Int> = emptyList()
+    var onPick: (part: Int) -> Unit = {}
+    var onStack: (from: Int, to: Int) -> Unit = { _, _ -> }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val density = resources.displayMetrics.density
     private val label get() = 128 * density
@@ -278,9 +284,22 @@ class EditTimelineView(context: Context) : View(context) {
                     val left = xOf(EditParts.offset(parts, n))
                     val right = xOf(EditParts.offset(parts, n) + p.length)
                     val moving = dragging && !movingRow && pressedRow == Layers.VIDEO && n == pressedPart
-                    val fill = if (moving) "#FBC02D" else if (n == selected) "#10CBB8" else if (n % 2 == 0) "#1F6F68" else "#2A5560"
-                    val ink = if (moving || n == selected) color("#0B1218") else Color.WHITE
-                    bar(left + 2 * density, maxOf(left + 3 * density, right - 2 * density), fill, "${n + 1} ${names.getOrElse(n) { "" }}", ink)
+                    val order = if (picking) picks.indexOf(n) else -1
+                    val fill = if (moving) "#FBC02D" else if (order >= 0) PICK_COLORS[order % PICK_COLORS.size]
+                        else if (n == selected && !picking) "#10CBB8" else if (n % 2 == 0) "#1F6F68" else "#2A5560"
+                    val ink = if (moving || order >= 0 || (n == selected && !picking)) color("#0B1218") else Color.WHITE
+                    val title = if (order >= 0) "\u25cf ${order + 1}" else if (p.cells.isNotEmpty()) "${n + 1} \u25a6 ${p.cells.size + 1} layar"
+                        else "${n + 1} ${names.getOrElse(n) { "" }}"
+                    bar(left + 2 * density, maxOf(left + 3 * density, right - 2 * density), fill, title, ink)
+                    // Garis kuning menandai klip yang digabung.
+                    if (p.group != 0) {
+                        val block = EditParts.block(parts, n)
+                        paint.color = color("#FBC02D")
+                        canvas.drawRect(
+                            if (n == block.first) left + 2 * density else left - 2 * density, y + density,
+                            if (n == block.last) right - 2 * density else right + 2 * density, y + 4 * density, paint,
+                        )
+                    }
                 }
                 else -> if (row.name.startsWith("Video")) bar(label, end, "#0F5F58", "Layer")
                     else if (Layers.audio(context).any { it.id == row.id && it.music }) bar(label, end, "#80452F", "Diulang")
@@ -469,7 +488,7 @@ class EditTimelineView(context: Context) : View(context) {
                 // Tong sampah, undo, redo: jari harus diangkat di tombol yang sama.
                 val button = (downX / slot).toInt()
                 if (event.actionMasked == MotionEvent.ACTION_UP && event.y >= height - bin &&
-                    (event.x / slot).toInt() == button && !ExportState.running
+                    (event.x / slot).toInt() == button && !ExportState.running && !picking
                 ) {
                     when (button) {
                         0 -> onDelete(if (rows().any { it.id == chosen }) chosen else Layers.VIDEO, selected)
@@ -477,7 +496,7 @@ class EditTimelineView(context: Context) : View(context) {
                         2 -> if (canRedo) onRedo()
                     }
                 }
-            } else touchStrip(event)
+            } else if (!picking) touchStrip(event)
             return true
         }
         when (event.actionMasked) {
@@ -535,7 +554,12 @@ class EditTimelineView(context: Context) : View(context) {
             MotionEvent.ACTION_UP -> {
                 removeCallbacks(longPress)
                 val row = pressedRow
-                if (movingRow) {
+                if (picking && !movingRow && row == Layers.VIDEO) {
+                    if (dragging) {
+                        val target = EditParts.indexAt(parts, timeAt(event.x))
+                        if (event.y < height - bin && target != pressedPart) onStack(pressedPart, target)
+                    } else if (!scrubbing && !scrolling) onPick(pressedPart)
+                } else if (movingRow) {
                     val target = rowAt(event.y)
                     if (dragging && row != null && target != null) {
                         Layers.move(context, rows().map { it.id }, row, target.id)
@@ -543,7 +567,7 @@ class EditTimelineView(context: Context) : View(context) {
                 } else if (dragging && row != null) {
                     if (event.y >= height - bin) onDelete(row, pressedPart)
                     else if (row == Layers.VIDEO) onReorder(pressedPart, EditParts.slotAt(parts, timeAt(event.x)))
-                } else if (!scrubbing && !scrolling && jointAt(downX, downY) > 0) {
+                } else if (!scrubbing && !scrolling && !picking && jointAt(downX, downY) > 0) {
                     onTransition(jointAt(downX, downY))
                 } else if (!scrubbing && !scrolling && row != null) {
                     onSeek(timeAt(event.x))
@@ -598,3 +622,5 @@ class EditTimelineView(context: Context) : View(context) {
         else onDropAsset(item, EditParts.slotAt(parts, timeAt(x)))
     }
 }
+
+private val PICK_COLORS = listOf("#FF8A65", "#B39DDB", "#64B5F6", "#F06292", "#DCE775", "#FFD54F")

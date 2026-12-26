@@ -46,6 +46,7 @@ import dev.cukurmantep.plan.EditCanvas
 import dev.cukurmantep.plan.Clip
 import dev.cukurmantep.plan.DecodeResult
 import dev.cukurmantep.plan.EditParts
+import dev.cukurmantep.plan.SplitLayout
 import dev.cukurmantep.plan.Framing
 import dev.cukurmantep.plan.HeaderLayout
 import dev.cukurmantep.plan.Placement
@@ -185,10 +186,14 @@ class ExportService : Service() {
         val parts = EditParts.parse(raw)
         if (parts.isEmpty()) return "Gagal: tidak ada bagian video."
         sources = EditSettings.sources(this)
-        if (parts.any { it.source !in sources.indices }) return "Gagal: salah satu video sumber tidak ditemukan."
+        if (parts.any { p -> p.source !in sources.indices || p.cells.any { it.source !in sources.indices } }) return "Gagal: salah satu video sumber tidak ditemukan."
         // Untuk editor, startMs = letak awal hasil ini di garis waktu.
         jobs = if (perClip) {
-            parts.mapIndexed { i, part -> Job(source, EditParts.offset(parts, i), null, parts = listOf(part)) }
+            // Klip gabungan dirender sebagai satu file.
+            parts.indices.filter { EditParts.block(parts, it).first == it }.map { i ->
+                val block = EditParts.block(parts, i)
+                Job(source, EditParts.offset(parts, i), null, parts = parts.subList(block.first, block.last + 1))
+            }
         } else {
             listOf(Job(source, 0L, null, parts = parts))
         }
@@ -300,7 +305,7 @@ class ExportService : Service() {
                             .setEndPositionMs(it.endMs)
                             .build(),
                     ).build()
-                    editedItem(item, job, it.look, output, sources[it.source], job.startMs + EditParts.offset(parts, index), Transitions.effects(parts, index))
+                    editedItem(item, job, it.look, output, sources[it.source], job.startMs + EditParts.offset(parts, index), Transitions.effects(parts, index), it)
                 }
                 val sequences = mutableListOf(EditedMediaItemSequence(items))
                 val length = EditParts.total(parts)
@@ -382,6 +387,7 @@ class ExportService : Service() {
         from: Uri = source,
         offset: Long = 0,
         transition: List<Effect> = emptyList(),
+        part: EditParts.Part? = null,
     ): EditedMediaItem {
         val edited = EditedMediaItem.Builder(media)
         val effects = ArrayList<Effect>()
@@ -390,7 +396,19 @@ class ExportService : Service() {
         if (clip == null) {
             // Tahap potong dan editor: bingkai dulu, baru gambar, supaya letaknya dihitung dari video hasil.
             val editor = job.parts != null
-            effects.addAll(if (editor) pictureEffects(look, output, from) else frameEffects())
+            val split = part?.takeIf { it.cells.isNotEmpty() && output != null }
+            // Di layar bagi, ukuran dan geser berlaku di dalam kotak, bukan untuk seluruh bingkai.
+            val picture = if (split == null) look else look.copy(scaleX = 100, scaleY = 100, moveX = 0, moveY = 0)
+            effects.addAll(if (editor) pictureEffects(picture, output, from) else frameEffects())
+            if (split != null && output != null) {
+                effects += splitHost(split, contentRatio(split.look, output, from))
+                if (Layers.on(this, Layers.VIDEO)) {
+                    val boxes = SplitLayout.boxes(split.cells.size + 1, split.layout)
+                    split.cells.forEachIndexed { i, cell ->
+                        overlays += SplitOverlay(this, sources[cell.source], cell, boxes[i + 1], split.look.speed)
+                    }
+                }
+            }
             if (editor) VideoLayers.stack(this).forEach { overlays += LayerOverlay(this, it, offset, look.speed) }
             if (!editor || Layers.on(this, Layers.IMAGE)) Ornaments.load(this).forEach { overlays += OrnamentOverlay(it) }
             if (editor && Layers.on(this, Layers.TEXT)) {
@@ -496,11 +514,20 @@ class ExportService : Service() {
         return effects
     }
 
+    /** Rasio video utama di dalam bingkai hasil, sesudah diputar dan dipotong kanvas. */
+    private fun contentRatio(look: EditParts.Look, output: Pair<Int, Int>, from: Uri): Float {
+        val choice = EditSettings.load(this)
+        var ratio = videoRatio(from)
+        if (ratio <= 0f) return output.first.toFloat() / output.second
+        if (look.rotation % 180 != 0) ratio = 1f / ratio
+        return if (choice.crop && choice.ratio != 0) EditCanvas.frameRatio(choice, ratio) else ratio
+    }
+
     private fun outputSize(parts: List<EditParts.Part>): Pair<Int, Int>? {
         // "Asli" mengikuti video pada bagian pertama.
         val (width, height) = sourceSize(sources[parts.first().source])
         // Ukuran semua bagian harus sama: berlaku juga bila videonya berbeda atau ada yang diputar.
-        val fixed = parts.any { it.look.rotation % 180 != 0 } || parts.map { it.source }.distinct().size > 1
+        val fixed = parts.any { it.look.rotation % 180 != 0 || it.cells.isNotEmpty() } || parts.map { it.source }.distinct().size > 1
         return EditCanvas.size(EditSettings.load(this), width, height, fixed)
     }
 

@@ -107,4 +107,42 @@ class EditPartsTest {
         assertNull(EditParts.resize(parts, 0, 2000, 5000, 10000))
         assertNull(EditParts.resize(parts, 3, 0, 1000, 10000))
     }
+
+    private val three = listOf(EditParts.Part(0, 1000), EditParts.Part(1000, 3000), EditParts.Part(3000, 6000))
+
+    @Test
+    fun joinKeepsPickOrderAndMovesAsOneBlock() {
+        val joined = EditParts.join(three, listOf(2, 0))!!
+        assertEquals(listOf(3000L, 0L, 1000L), joined.map { it.startMs })
+        assertEquals(listOf(1, 1, 0), joined.map { it.group })
+        assertEquals(listOf(1000L, 3000L, 0L), EditParts.reorder(joined, 0, 3)!!.map { it.startMs })
+        assertNull(EditParts.reorder(joined, 0, 1))
+        assertEquals(joined, EditParts.parse(EditParts.format(joined)))
+    }
+
+    @Test
+    fun splitScreenKeepsLengthOfFirstPickAndCanBeUndone() {
+        val split = EditParts.splitScreen(three, listOf(1, 0, 2))!!
+        assertEquals(1, split.size)
+        assertEquals(2000L, EditParts.total(split))
+        assertEquals(listOf(0L, 3000L), split[0].cells.map { it.startMs })
+        val tuned = EditParts.cellLook(split, 0, 2) { it.copy(brightness = 10, moveX = -20) }
+        assertEquals(tuned, EditParts.parse(EditParts.format(tuned)))
+        assertEquals(listOf(1000L, 0L, 3000L), EditParts.unsplit(split, 0)!!.map { it.startMs })
+        assertNull(EditParts.splitScreen(three, listOf(0)))
+        val halves = EditParts.split(split, 1000)!!
+        assertEquals(listOf(900L, 4000L), halves[1].cells.map { it.startMs })
+    }
+
+    @Test
+    fun splitLayoutsFillTheFrameAndCropCovers() {
+        for (count in 2..3) for (layout in 0..2) {
+            val area = SplitLayout.boxes(count, layout).sumOf { (it.w * it.h).toDouble() }
+            assertEquals(1.0, area, 0.001)
+        }
+        val seen = SplitLayout.visible(2f, 1f, 100, 0, 0)
+        assertEquals(0.25f, seen.x, 0.001f)
+        assertEquals(0.5f, seen.w, 0.001f)
+        assertEquals(1f, seen.h, 0.001f)
+    }
 }

@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.ColorMatrix
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -38,6 +37,7 @@ import dev.cukurmantep.plan.ProjectFolder
 import dev.cukurmantep.plan.AssetLayout
 import dev.cukurmantep.plan.EditCanvas
 import dev.cukurmantep.plan.EditParts
+import dev.cukurmantep.plan.SplitLayout
 import dev.cukurmantep.plan.HeaderLayout
 
 /** Editor video satu layar: bilah atas, menu, pratinjau, dan garis waktu. */
@@ -114,6 +114,11 @@ class EditorActivity : Activity() {
             )
             screen.animate(position())
             screen.extras.sync(player.isPlaying && speeds[speed] == 1f, position())
+            val at = player.currentMediaItemIndex
+            screen.cells.sync(
+                history.parts.getOrNull(at), sources, player.isPlaying,
+                position() - EditParts.offset(history.parts, at), speeds[speed],
+            )
             tracks.sync(player.isPlaying && speeds[speed] == 1f, position())
             ui.postDelayed(this, 200)
         }
@@ -127,29 +132,19 @@ class EditorActivity : Activity() {
 
     /** Samakan pratinjau dengan pengaturan bagian yang sedang diputar. */
     private fun applyPart() {
-        val look = history.parts.getOrNull(player.currentMediaItemIndex)?.look ?: return
+        val part = history.parts.getOrNull(player.currentMediaItemIndex) ?: return
+        val look = part.look
         val base = if (Layers.on(this, Layers.VIDEO)) Layers.volume(this, Layers.VIDEO) / 100f else 0f
         player.volume = base * look.volume / 100f
         val rate = speeds[speed] * look.speed / 100f
         if (player.playbackParameters.speed != rate) player.setPlaybackSpeed(rate)
         if (look != shown) {
             shown = look
-            screen.look(look.rotation, look.flip, colors(look))
+            screen.look(look.rotation, look.flip, lookColors(look))
             screen.shape(look)
         }
-    }
-
-    /** Perkiraan warna hasil render untuk pratinjau. */
-    private fun colors(look: EditParts.Look): ColorMatrix? {
-        if (look.brightness == 0 && look.contrast == 0 && look.saturation == 0) return null
-        val c = look.contrast / 100f
-        val f = (1 + c) / (1.0001f - c)
-        val shift = 128f * (1 - f) + 255f * look.brightness / 100f
-        val matrix = ColorMatrix().apply { setSaturation(1 + look.saturation / 100f) }
-        matrix.postConcat(
-            ColorMatrix(floatArrayOf(f, 0f, 0f, 0f, shift, 0f, f, 0f, 0f, shift, 0f, 0f, f, 0f, shift, 0f, 0f, 0f, 1f, 0f)),
-        )
-        return matrix
+        screen.split = if (part.cells.isEmpty()) null
+        else SplitLayout.boxes(part.cells.size + 1, part.layout)[0]
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -317,6 +312,15 @@ class EditorActivity : Activity() {
             EditParts.resize(history.parts, i, start, end, timeline.sourceEnds.getOrElse(i) { 0L })?.let { edit(it, "") }
         }
 
+        timeline.onPick = { i ->
+            picks = if (i in picks) picks - i else picks + i
+            showPicks()
+        }
+        timeline.onStack = { from, to ->
+            picks = (picks + to + from).distinct()
+            showPicks()
+        }
+
         tools = LinearLayout(this)
         // Urutan di sini sama dengan nomor panel.
         listOf(
@@ -336,6 +340,9 @@ class EditorActivity : Activity() {
             toolButtons.add(b)
             tools.addView(b)
         }
+        splitButton = button("Split") { toggleSplit() }
+        icon(splitButton, R.drawable.ed_split)
+        tools.addView(splitButton)
         panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         panelScroll = ScrollView(this).apply { addView(panel) }
         status = TextView(this).apply {
@@ -483,6 +490,7 @@ class EditorActivity : Activity() {
                 // Bagian dari video yang sudah tidak bisa dibaca dibuang.
                 val readable = sources.indices.filter { durationOf(sources[it]) > 0 }.toSet()
                 parts = parts.filter { it.source in readable }
+                    .map { p -> p.copy(cells = p.cells.filter { it.source in readable }) }
             } else {
                 EditSettings.clearSources(this)
                 sources = EditSettings.sources(this)
@@ -540,6 +548,9 @@ class EditorActivity : Activity() {
         applyPart()
         timeline.parts = history.parts
         timeline.names = history.parts.map { part -> sources.getOrNull(part.source)?.let { nameOf(it) }.orEmpty() }
+        // Nomor klip bisa berubah, jadi pilihan di mode split diulang dari awal.
+        picks = emptyList()
+        timeline.picks = picks
         timeline.sourceEnds = history.parts.map { part ->
             sources.getOrNull(part.source)?.let { source -> lengths.getOrPut(source) { durationOf(source) } } ?: 0L
         }
@@ -549,6 +560,7 @@ class EditorActivity : Activity() {
         timeline.invalidate()
         save()
         showPanel(tool)
+        if (rightTab == TAB_SPLIT) refreshResults()
     }
 
     private fun position(): Long {
@@ -571,6 +583,10 @@ class EditorActivity : Activity() {
         timeline.selected = index
         timeline.invalidate()
         if (moved && (tool == ADJUST || tool == COLOR)) showPanel(tool)
+        if (moved) {
+            splitCell = 0
+            if (rightTab == TAB_SPLIT) refreshResults()
+        }
     }
 
     private fun save() {
@@ -587,7 +603,9 @@ class EditorActivity : Activity() {
         toolButtons.forEachIndexed { i, b -> dark(b, i == index) }
         for (b in toolButtons) b.textSize = 12f
         panel.removeAllViews()
-        frame.visibility = if (index == ADJUST && !ExportState.running) View.VISIBLE else View.GONE
+        // Di layar bagi, posisi diatur lewat bilah Split.
+        val divided = history.parts.getOrNull(selected)?.cells?.isNotEmpty() == true
+        frame.visibility = if (index == ADJUST && !divided && !ExportState.running) View.VISIBLE else View.GONE
         history.parts.getOrNull(selected)?.let { frame.look = it.look }
         for ((name, b) in shortcutButtons) {
             dark(
@@ -722,14 +740,7 @@ class EditorActivity : Activity() {
         strip(0xFF777777.toInt(), 0xFF999999.toInt(), 0xFF000000.toInt(), 0xFFFFFFFF.toInt())
         add(slider("Saturasi warna", -100, 100, look.saturation) { v -> adjust { it.copy(saturation = v) } })
         strip(0xFF808080.toInt(), 0xFFB06060.toInt(), 0xFFFF0000.toInt())
-        add(label("Bingkai (PNG transparan atau GIF)"))
-        add(button("Tambah bingkai") { pick("image/*", REQUEST_FRAME) })
-        Ornaments.list(this).filter { it.corner == 5 }.forEachIndexed { i, frameImage ->
-            add(button("Hapus bingkai ${i + 1}") {
-                Ornaments.remove(this, frameImage.uri)
-                redraw()
-            })
-        }
+        framePanel()
         add(label("Permainan warna"))
         for ((name, v) in listOf(
             "Asli" to Triple(0, 0, 0), "Hitam putih" to Triple(0, 10, -100), "Cerah" to Triple(8, 10, 25),
@@ -812,6 +823,92 @@ class EditorActivity : Activity() {
 
     private fun nameOf(uri: Uri) = fileNames.getOrPut(uri) { MediaLibrary.name(this, uri) }
 
+    /** Daftar bingkai proyek: yang pernah diimpor dan yang sedang terpasang. */
+    private fun storedFrames(): List<Uri> =
+        ProjectFiles.prefs(this).getString(KEY_FRAMES, "").orEmpty().lines().filter { it.isNotEmpty() }.map { Uri.parse(it) }
+
+    private fun storeFrames(list: List<Uri>) =
+        ProjectFiles.prefs(this).edit().putString(KEY_FRAMES, list.joinToString("\n")).apply()
+
+    /** 5 = "Bingkai penuh" di AssetLayout.CORNERS. */
+    private fun appliedFrames(): List<Uri> =
+        Ornaments.list(this).filter { it.corner == 5 && it.uri != Ornaments.LEGACY }.map { Uri.parse(it.uri) }
+
+    private fun removeFrame(uri: Uri) {
+        // Tetap tercatat di daftar supaya bisa dipasang lagi.
+        storeFrames((storedFrames() + uri).distinct())
+        Ornaments.remove(this, uri.toString())
+        redraw()
+    }
+
+    private fun framePanel() {
+        add(label("Bingkai (PNG transparan atau GIF)"))
+        add(button("+ Impor bingkai") { pick("image/*", REQUEST_FRAME) })
+        val applied = appliedFrames()
+        // Bingkai dari versi lama tidak punya file asal, jadi hanya bisa dilepas.
+        if (Ornaments.list(this).any { it.corner == 5 && it.uri == Ornaments.LEGACY }) {
+            add(button("Lepas bingkai lama") {
+                Ornaments.remove(this, Ornaments.LEGACY)
+                redraw()
+            })
+        }
+        val frames = (storedFrames() + applied).distinct()
+        if (frames.isEmpty()) return add(label("Daftar bingkai masih kosong."))
+        add(label("Ketuk bingkai, atau tarik gambarnya ke pratinjau."))
+        val columns = if (resources.configuration.screenWidthDp >= 600) 3 else 2
+        for (chunk in frames.chunked(columns)) {
+            val row = LinearLayout(this)
+            for (uri in chunk) {
+                row.addView(frameTile(uri, uri in applied), LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(3, 0, 3, 0) })
+            }
+            repeat(columns - chunk.size) { row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+            add(row)
+        }
+    }
+
+    private fun frameTile(uri: Uri, used: Boolean) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        val item = MediaLibrary.Item(MediaLibrary.IMAGE, uri)
+        val picture = ImageView(context)
+        picture.setBackgroundColor(if (used) 0xFF0F4F4A.toInt() else 0xFF1C2733.toInt())
+        picture.setPadding(4, 4, 4, 4)
+        showThumb(picture, item, ImageView.ScaleType.FIT_CENTER)
+        addView(picture, LinearLayout.LayoutParams(-1, Ui.dp(context, 84)))
+        addView(label((if (used) "\u2713 " else "") + nameOf(uri)).apply {
+            textSize = 11f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        })
+        setOnClickListener { frameDialog(uri) }
+        dragByTouch(picture, item, onTap = { frameDialog(uri) }, onOver = { _, _ -> }, onDrop = { x, y ->
+            // Dilepas di pratinjau atau garis waktu = pasang; di tempat lain = batal.
+            if (inside(screen, x, y) || inside(timeline, x, y)) {
+                if (uri !in appliedFrames()) addFrame(uri)
+            }
+        })
+    }
+
+    private fun inside(view: View, rawX: Float, rawY: Float): Boolean {
+        val at = IntArray(2)
+        view.getLocationOnScreen(at)
+        return rawX >= at[0] && rawX < at[0] + view.width && rawY >= at[1] && rawY < at[1] + view.height
+    }
+
+    private fun frameDialog(uri: Uri) {
+        if (ExportState.running) return
+        val used = uri in appliedFrames()
+        AlertDialog.Builder(this)
+            .setTitle(nameOf(uri))
+            .setPositiveButton(if (used) "Lepas" else "Pasang") { _, _ -> if (used) removeFrame(uri) else addFrame(uri) }
+            .setNeutralButton("Buang dari daftar") { _, _ ->
+                if (used) Ornaments.remove(this, uri.toString())
+                storeFrames(storedFrames() - uri)
+                redraw()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
     private fun kindOf(target: String) = when (target) {
         "Gambar" -> MediaLibrary.IMAGE
         "Video" -> MediaLibrary.VIDEO
@@ -861,7 +958,7 @@ class EditorActivity : Activity() {
     }
 
     /** Gambar kecil dibaca di thread lain supaya layar tidak macet. */
-    private fun showThumb(view: ImageView, item: MediaLibrary.Item) {
+    private fun showThumb(view: ImageView, item: MediaLibrary.Item, fit: ImageView.ScaleType = ImageView.ScaleType.CENTER_CROP) {
         view.tag = item.uri
         val icon = when (item.kind) {
             MediaLibrary.VIDEO -> R.drawable.ed_video
@@ -872,7 +969,7 @@ class EditorActivity : Activity() {
         view.setImageResource(icon)
         fun put(bitmap: Bitmap?) {
             if (bitmap == null || view.tag != item.uri) return
-            view.scaleType = ImageView.ScaleType.CENTER_CROP
+            view.scaleType = fit
             view.setImageBitmap(bitmap)
         }
         if (thumbs.containsKey(item.uri)) return put(thumbs[item.uri])
@@ -935,11 +1032,17 @@ class EditorActivity : Activity() {
             }, item)
         })
         // Gambar kecilnya bisa langsung ditarik dengan jari ke timeline.
-        dragByTouch(picture, item)
+        dragByTouch(
+            picture, item, onTap = { assetDialog(item) },
+            onOver = { x, y -> timeline.dragOver(item, x, y) }, onDrop = { x, y -> timeline.dropAt(item, x, y) },
+        )
     }
 
     /** Geser gambar kecil = tarik aset; ketuk = buka pilihan. Panel digulir lewat nama file atau sela. */
-    private fun dragByTouch(source: ImageView, item: MediaLibrary.Item) {
+    private fun dragByTouch(
+        source: ImageView, item: MediaLibrary.Item,
+        onTap: () -> Unit, onOver: (Float, Float) -> Unit, onDrop: (Float, Float) -> Unit,
+    ) {
         val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
         val size = Ui.dp(this, 72)
         var startX = 0f
@@ -974,14 +1077,14 @@ class EditorActivity : Activity() {
                         // Bayangan di atas jari supaya titik lepasnya kelihatan.
                         it.x = event.rawX - at[0] - size / 2
                         it.y = event.rawY - at[1] - size
-                        timeline.dragOver(item, event.rawX, event.rawY)
+                        onOver(event.rawX, event.rawY)
                     }
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (ghost == null) assetDialog(item)
+                    if (ghost == null) onTap()
                     else {
                         clear()
-                        timeline.dropAt(item, event.rawX, event.rawY)
+                        onDrop(event.rawX, event.rawY)
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> {
@@ -1223,29 +1326,165 @@ class EditorActivity : Activity() {
         }
     }
 
-    /** Daftar hasil render dan jalan ke Transkripsi. */
+    /** Bilah kanan: Split, Render, dan Transkripsi bergantian, tidak ditumpuk. */
     private fun fillResults(box: LinearLayout) {
         box.removeAllViews()
+        val tabs = LinearLayout(this)
+        listOf("Split", "Render", "Transkripsi").forEachIndexed { i, name ->
+            val b = button(name) {
+                rightTab = i
+                fillResults(box)
+            }
+            dark(b, i == rightTab)
+            b.textSize = 11f
+            b.maxLines = 1
+            tabs.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(1, 0, 1, 4) })
+        }
+        box.addView(tabs)
+        when (rightTab) {
+            TAB_SPLIT -> splitSettings(box)
+            TAB_RENDER -> renderSettings(box)
+            else -> transcribeSettings(box)
+        }
+    }
+
+    private fun renderSettings(box: LinearLayout) {
+        box.addView(button("Render") { renderDialog(false) })
+        box.addView(button("Render per klip") { renderDialog(true) })
         box.addView(label("Daftar render"))
         val clips = ClipStore.available(this)
-        if (clips.isEmpty()) box.addView(label("Belum ada. Tekan Render dulu, baru Transkripsi."))
+        if (clips.isEmpty()) box.addView(label("Belum ada."))
         clips.forEachIndexed { i, clip ->
-            val state = if (clip.done.isNotEmpty()) " (final)" else if (clip.approved) " (teks siap)" else ""
-            box.addView(button("${i + 1}. ${clip.title}$state") {
+            box.addView(button("${i + 1}. ${clip.title}") {
                 val view = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(clip.file), "video/mp4")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 runCatching { startActivity(view) }.onFailure { toast("Tidak ada pemutar video.") }
             })
         }
+        box.addView(button("Perbarui daftar") { fillResults(box) })
+    }
+
+    private fun transcribeSettings(box: LinearLayout) {
+        val clips = ClipStore.available(this)
+        if (clips.isEmpty()) box.addView(label("Belum ada hasil render. Render dulu, baru Transkripsi."))
+        clips.forEachIndexed { i, clip ->
+            val state = if (clip.done.isNotEmpty()) "final" else if (clip.approved) "teks siap" else "belum"
+            box.addView(label("${i + 1}. ${clip.title}: $state"))
+        }
         box.addView(button("Buka Transkripsi") {
             if (ExportState.running) toast("Tunggu render selesai.")
             else startActivity(Intent(this, TranscribeActivity::class.java))
         })
-        box.addView(button("Perbarui daftar") { fillResults(box) })
+    }
+
+    private fun toggleSplit() {
+        if (ExportState.running) return
+        if (!timeline.picking) {
+            if (history.parts.size < 2) return toast("Butuh minimal dua klip. Belah dulu dengan tombol Potong.")
+            player.pause()
+            setPicking(true)
+            return
+        }
+        if (picks.size < 2) return setPicking(false)
+        AlertDialog.Builder(this)
+            .setTitle("${picks.size} klip dipilih")
+            .setPositiveButton("Gabung klip") { _, _ -> finishSplit(EditParts.join(history.parts, picks), "Klip tidak bisa digabung.") }
+            .setNeutralButton("Split (layar bagi)") { _, _ ->
+                finishSplit(
+                    EditParts.splitScreen(history.parts, picks),
+                    "Layar bagi untuk 2 sampai 3 klip, dan bukan klip yang sudah dibagi.",
+                )
+            }
+            .setNegativeButton("Batal") { _, _ -> setPicking(false) }
+            .show()
+    }
+
+    private fun finishSplit(next: List<EditParts.Part>?, problem: String) {
+        if (next == null) return toast(problem)
+        val at = picks.minOrNull() ?: 0
+        setPicking(false)
+        splitCell = 0
+        change(next)
+        select(at)
+        seek(EditParts.offset(history.parts, at))
+    }
+
+    private fun setPicking(on: Boolean) {
+        picks = emptyList()
+        timeline.picking = on
+        timeline.picks = picks
+        timeline.invalidate()
+        dark(splitButton, on)
+        splitButton.textSize = 12f
+        if (on) {
+            rightTab = TAB_SPLIT
+            resultsHidden = false
+            timeline.reveal(Layers.VIDEO)
+        }
+        refreshResults()
+    }
+
+    private fun showPicks() {
+        timeline.picks = picks
+        timeline.invalidate()
+        if (rightTab == TAB_SPLIT) refreshResults()
+    }
+
+    private fun splitSettings(box: LinearLayout) {
+        if (timeline.picking) {
+            box.addView(label("Ketuk klip di garis waktu, atau tahan lalu seret ke klip lain. Ketuk lagi untuk batal pilih."))
+            box.addView(label("Terpilih: ${picks.size}"))
+            box.addView(button("Selesai") { toggleSplit() })
+            return
+        }
+        val at = selected
+        val part = history.parts.getOrNull(at)
+        if (part != null && part.group != 0) {
+            box.addView(label("Klip ${at + 1} bagian dari gabungan."))
+            box.addView(button("Lepas gabungan") { edit(EditParts.unjoin(history.parts, at), "") })
+        }
+        if (part == null || part.cells.isEmpty()) {
+            box.addView(label("Tekan Split, pilih klip, lalu tekan Split lagi."))
+            return
+        }
+        val count = part.cells.size + 1
+        box.addView(label("Layar bagi, klip ${at + 1}"))
+        SplitLayout.names(count).forEachIndexed { i, name ->
+            val b = button(name) {
+                change(history.parts.mapIndexed { n, p -> if (n == at) p.copy(layout = i) else p })
+            }
+            dark(b, i == part.layout)
+            box.addView(b)
+        }
+        splitCell = splitCell.coerceIn(0, count - 1)
+        val row = LinearLayout(this)
+        for (i in 0 until count) {
+            val b = button("Potongan ${i + 1}") {
+                splitCell = i
+                refreshResults()
+            }
+            dark(b, i == splitCell)
+            b.textSize = 11f
+            row.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        box.addView(row)
+        val look = if (splitCell == 0) part.look else part.cells[splitCell - 1].look
+        fun set(edit: (EditParts.Look) -> EditParts.Look) = change(EditParts.cellLook(history.parts, at, splitCell, edit))
+        box.addView(slider("Perbesar", 100, 300, look.scaleX) { v -> set { it.copy(scaleX = v, scaleY = v) } })
+        box.addView(slider("Geser datar", -100, 100, look.moveX) { v -> set { it.copy(moveX = v) } })
+        box.addView(slider("Geser tegak", -100, 100, look.moveY) { v -> set { it.copy(moveY = v) } })
+        box.addView(slider("Terang", -50, 50, look.brightness) { v -> set { it.copy(brightness = v) } })
+        box.addView(slider("Kontras", -50, 50, look.contrast) { v -> set { it.copy(contrast = v) } })
+        box.addView(slider("Saturasi warna", -100, 100, look.saturation) { v -> set { it.copy(saturation = v) } })
+        box.addView(label("Lama dan suara mengikuti potongan 1."))
+        box.addView(button("Pisahkan lagi") { edit(EditParts.unsplit(history.parts, at), "") })
     }
 
     private fun addFrame(uri: Uri) {
-        if (!Ornaments.add(this, uri)) return toast("Bingkai tidak bisa dibaca, atau gambar sudah penuh.")
+        if (Ornaments.list(this).none { it.uri == uri.toString() } && Ornaments.list(this).size >= Ornaments.MAX) {
+            return toast("Maksimal ${Ornaments.MAX} gambar dan bingkai. Lepas salah satu dulu.")
+        }
+        if (!Ornaments.add(this, uri)) return toast("Bingkai tidak bisa dibaca. Coba impor ulang.")
         // 5 = "Bingkai penuh" di AssetLayout.CORNERS.
         Ornaments.update(this, uri.toString(), 5, 1)
         redraw()
@@ -1356,6 +1595,8 @@ class EditorActivity : Activity() {
         }
         val uri = data?.data ?: return
         if (requestCode == REQUEST_FRAME) {
+            keep(uri)
+            storeFrames((storedFrames() + uri).distinct())
             addFrame(uri)
         } else if (requestCode == REQUEST_VIDEO) {
             keep(uri)
@@ -1466,6 +1707,7 @@ class EditorActivity : Activity() {
         ProjectFiles.sync(this)
         tracks.release()
         screen.extras.release()
+        screen.cells.release()
         super.onPause()
     }
 
@@ -1474,12 +1716,21 @@ class EditorActivity : Activity() {
         super.onDestroy()
     }
 
+    private lateinit var splitButton: Button
+    private var picks = emptyList<Int>()
+    private var rightTab = TAB_RENDER
+    /** Potongan layar bagi yang sedang diatur. */
+    private var splitCell = 0
+
     private companion object {
+        const val TAB_SPLIT = 0
+        const val TAB_RENDER = 1
         const val KEY_PARTS = "edit_parts"
         const val KEY_EDIT_VIDEO = "edit_video"
         const val REQUEST_VIDEO = 2001
         const val REQUEST_ADD = 2005
         const val REQUEST_FRAME = 2006
+        const val KEY_FRAMES = "edit_frames"
         const val ASSETS = 0
         const val CUT = 1
         const val CANVAS = 5

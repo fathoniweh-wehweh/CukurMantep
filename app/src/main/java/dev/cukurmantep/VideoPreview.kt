@@ -42,6 +42,9 @@ object FrameSettings {
 class VideoPreview(context: Context) : FrameLayout(context) {
     val texture = TextureView(context)
     val extras = LayerPreview(context)
+    val cells = SplitPreview(context)
+    /** Membatasi video utama ke kotaknya saat layar bagi. */
+    private val host = FrameLayout(context)
     private val layer = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_XY }
     private val stage = FrameLayout(context)
     private var placed = Ornaments.load(context)
@@ -82,6 +85,7 @@ class VideoPreview(context: Context) : FrameLayout(context) {
     /** Trek yang dimatikan di editor tidak ditampilkan. */
     fun visible(video: Boolean, images: Boolean, text: Boolean) {
         texture.alpha = if (video) 1f else 0f
+        cells.alpha = texture.alpha
         if (images == showImages && text == showText) return
         showImages = images
         showText = text
@@ -108,6 +112,15 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         fit()
     }
 
+    /** Terisi bila bagian yang tampil memakai layar bagi: kotak potongan 1. */
+    var split: dev.cukurmantep.plan.SplitLayout.Box? = null
+        set(value) {
+            if (field != value) {
+                field = value
+                fit()
+            }
+        }
+
     fun look(rotation: Int, flip: Boolean, colors: ColorMatrix?) {
         val turned = rotation != rotationStep || flip != flipped
         rotationStep = rotation
@@ -130,7 +143,9 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         layer.setOnTouchListener { _, event -> extras.drag(event) || touch(event) }
         setBackgroundColor(Color.DKGRAY)
         stage.setBackgroundColor(Color.BLACK)
-        stage.addView(texture, LayoutParams(-1, -1, Gravity.CENTER))
+        host.addView(texture, LayoutParams(-1, -1, Gravity.CENTER))
+        stage.addView(host, LayoutParams(-1, -1))
+        stage.addView(cells, LayoutParams(-1, -1))
         stage.addView(extras, LayoutParams(-1, -1))
         stage.addView(layer, LayoutParams(-1, -1))
         addView(stage, LayoutParams(-1, -1, Gravity.CENTER))
@@ -211,6 +226,39 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         val w = minOf(width, (height * frameRatio).toInt()).coerceAtLeast(1)
         val h = (w / frameRatio).toInt().coerceAtLeast(1)
         stage.layoutParams = LayoutParams(w, h, Gravity.CENTER)
+
+        val box = split
+        if (box != null) {
+            val left = (box.x * w).toInt()
+            val top = (box.y * h).toInt()
+            val bw = (((box.x + box.w) * w).toInt() - left).coerceAtLeast(1)
+            val bh = (((box.y + box.h) * h).toInt() - top).coerceAtLeast(1)
+            host.layoutParams = LayoutParams(bw, bh, Gravity.TOP or Gravity.LEFT)
+            host.translationX = left.toFloat()
+            host.translationY = top.toFloat()
+            val seen = dev.cukurmantep.plan.SplitLayout.visible(
+                shownRatio, bw.toFloat() / bh, form.scaleX, form.moveX, form.moveY,
+            )
+            val sw = (bw / seen.w).toInt()
+            val sh = (bh / seen.h).toInt()
+            texture.layoutParams = LayoutParams(if (turned) sh else sw, if (turned) sw else sh, Gravity.CENTER)
+            texture.rotation = rotationStep.toFloat()
+            texture.scaleX = if (flipped) -1f else 1f
+            texture.scaleY = 1f
+            texture.translationX = (0.5f - seen.x - seen.w / 2) * sw
+            texture.translationY = (0.5f - seen.y - seen.h / 2) * sh
+            texture.clipBounds = null
+            shownWidth = sw
+            shownHeight = sh
+            layer.layoutParams = LayoutParams(w, h)
+            frameW = w
+            frameH = h
+            render()
+            return
+        }
+        host.layoutParams = LayoutParams(-1, -1, Gravity.TOP or Gravity.LEFT)
+        host.translationX = 0f
+        host.translationY = 0f
 
         // Mode potong: video menutup bingkai; mode lain: video utuh di dalam bingkai.
         val wider = shownRatio > frameRatio

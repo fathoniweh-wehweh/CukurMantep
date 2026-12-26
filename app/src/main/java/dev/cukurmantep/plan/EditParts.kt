@@ -43,6 +43,12 @@ object EditParts {
         val source: Int = 0,
         /** Transisi dari klip sebelumnya ke klip ini; 0 = tanpa. */
         val transition: Int = 0,
+        /** Klip yang digabung memakai nomor yang sama dan selalu berurutan; 0 = sendiri. */
+        val group: Int = 0,
+        /** Susunan layar bagi, lihat SplitLayout. */
+        val layout: Int = 0,
+        /** Potongan ke-2 dan ke-3 yang tampil bersamaan; lamanya mengikuti bagian ini. */
+        val cells: List<Part> = emptyList(),
     ) {
         /** Lama di garis waktu (sudah memperhitungkan kecepatan). */
         val length get() = (endMs - startMs) * 100 / look.speed
@@ -117,9 +123,83 @@ object EditParts {
     /** Seret bagian [from] ke posisi sisip [slot]; null bila tidak pindah. */
     fun reorder(parts: List<Part>, from: Int, slot: Int): List<Part>? {
         if (from !in parts.indices || slot !in 0..parts.size) return null
-        val to = if (slot > from) slot - 1 else slot
-        if (to == from) return null
-        return parts.toMutableList().apply { add(to, removeAt(from)) }
+        // Klip gabungan pindah sebagai satu blok, dan tidak bisa disisipi.
+        val block = block(parts, from)
+        var at = slot
+        if (at > 0 && at < parts.size && parts[at].group != 0 && parts[at - 1].group == parts[at].group) {
+            val other = block(parts, at)
+            at = if (at > from) other.last + 1 else other.first
+        }
+        if (at >= block.first && at <= block.last + 1) return null
+        val moving = parts.subList(block.first, block.last + 1).toList()
+        val rest = parts.toMutableList().apply { subList(block.first, block.last + 1).clear() }
+        rest.addAll(if (at > block.last) at - moving.size else at, moving)
+        return rest
+    }
+
+    /** Nomor-nomor klip gabungan tempat [index] berada. */
+    fun block(parts: List<Part>, index: Int): IntRange {
+        val id = parts.getOrNull(index)?.group ?: return index..index
+        if (id == 0) return index..index
+        var first = index
+        var last = index
+        while (first > 0 && parts[first - 1].group == id) first--
+        while (last < parts.lastIndex && parts[last + 1].group == id) last++
+        return first..last
+    }
+
+    /** Letakkan [items] di tempat klip pilihan paling kiri, lalu buang klip pilihan yang lain. */
+    private fun replacePicks(parts: List<Part>, picks: List<Int>, items: List<Part>): List<Part> {
+        val at = picks.minOrNull()!!
+        val before = parts.indices.filter { it < at }.map { parts[it] }
+        val after = parts.indices.filter { it > at && it !in picks }.map { parts[it] }
+        return before + items + after
+    }
+
+    /** Gabung klip pilihan menjadi satu blok, urut sesuai urutan memilih. */
+    fun join(parts: List<Part>, picks: List<Int>): List<Part>? {
+        if (picks.size < 2 || picks.distinct().size != picks.size || picks.any { it !in parts.indices }) return null
+        val id = parts.maxOf { it.group } + 1
+        return replacePicks(parts, picks, picks.mapIndexed { n, i ->
+            parts[i].copy(group = id, transition = if (n == 0) parts[i].transition else 0)
+        })
+    }
+
+    fun unjoin(parts: List<Part>, index: Int): List<Part>? {
+        val id = parts.getOrNull(index)?.group ?: return null
+        if (id == 0) return null
+        return parts.map { if (it.group == id) it.copy(group = 0) else it }
+    }
+
+    /** Layar bagi: pilihan pertama jadi potongan 1 (lama dan suaranya dipakai), sisanya menumpang. */
+    fun splitScreen(parts: List<Part>, picks: List<Int>): List<Part>? {
+        if (picks.size !in 2..SplitLayout.MAX || picks.distinct().size != picks.size) return null
+        if (picks.any { it !in parts.indices || parts[it].cells.isNotEmpty() }) return null
+        // Ukuran dan geser dipakai ulang sebagai zoom dan geser di dalam kotak, jadi mulai dari awal.
+        fun clean(p: Part) = p.copy(
+            look = p.look.copy(scaleX = 100, scaleY = 100, angle = 0, moveX = 0, moveY = 0, cropLeft = 0, cropTop = 0, cropRight = 0, cropBottom = 0),
+            transition = 0, group = 0, layout = 0,
+        )
+        val first = parts[picks[0]]
+        val host = clean(first).copy(transition = first.transition, cells = picks.drop(1).map { clean(parts[it]) })
+        return replacePicks(parts, picks, listOf(host))
+    }
+
+    /** Kembalikan potongan layar bagi menjadi klip biasa yang berurutan. */
+    fun unsplit(parts: List<Part>, index: Int): List<Part>? {
+        val p = parts.getOrNull(index) ?: return null
+        if (p.cells.isEmpty()) return null
+        return parts.subList(0, index) + p.copy(cells = emptyList(), layout = 0) + p.cells.map { it.copy(group = p.group) } +
+            parts.subList(index + 1, parts.size)
+    }
+
+    /** Ubah potongan [cell] layar bagi di klip [index]; 0 = potongan pertama. */
+    fun cellLook(parts: List<Part>, index: Int, cell: Int, change: (Look) -> Look): List<Part> {
+        val p = parts.getOrNull(index) ?: return parts
+        if (cell == 0) return look(parts, index, change)
+        if (cell - 1 !in p.cells.indices) return parts
+        val cells = p.cells.mapIndexed { i, c -> if (i == cell - 1) c.copy(look = change(c.look)) else c }
+        return replace(parts, index, p.copy(cells = cells))
     }
 
     fun look(parts: List<Part>, index: Int, change: (Look) -> Look): List<Part> =
@@ -136,7 +216,13 @@ object EditParts {
     fun split(parts: List<Part>, ms: Long): List<Part>? {
         val (i, at) = cutPoint(parts, ms) ?: return null
         val p = parts[i]
-        return parts.subList(0, i) + p.copy(endMs = at) + p.copy(startMs = at, transition = 0) + parts.subList(i + 1, parts.size)
+        // Potongan layar bagi di paruh kedua melanjutkan dari titik yang sama.
+        val passed = p.toTimeline(at - p.startMs)
+        val cells = p.cells.map {
+            it.copy(startMs = minOf(it.startMs + it.toSource(passed), maxOf(it.startMs, it.endMs - 100)))
+        }
+        return parts.subList(0, i) + p.copy(endMs = at) + p.copy(startMs = at, transition = 0, cells = cells) +
+            parts.subList(i + 1, parts.size)
     }
 
     /** null bila [index] salah atau hanya tersisa satu bagian. */
@@ -151,31 +237,48 @@ object EditParts {
         val a = parts.getOrNull(index) ?: return null
         val b = parts.getOrNull(index + 1) ?: return null
         if (a.source != b.source || a.endMs != b.startMs || a.look != b.look) return null
+        if (a.group != b.group || a.cells.isNotEmpty() || b.cells.isNotEmpty()) return null
         return parts.subList(0, index) + a.copy(endMs = b.endMs) + parts.subList(index + 2, parts.size)
     }
 
     /** "awal-akhir" dan, bila diubah, "@kecepatan,volume,putar,balik,terang,kontras,warna". */
-    fun format(parts: List<Part>): String = parts.joinToString(";") {
+    fun format(parts: List<Part>): String = parts.joinToString(";") { p ->
+        // Potongan layar bagi ditulis sesudah "|"; gabungan dan susunan sesudah "^".
+        val mark = if (p.group == 0 && p.layout == 0) "" else "^${p.group},${p.layout}"
+        item(p) + mark + p.cells.joinToString("") { "|" + item(it) }
+    }
+
+    private fun item(it: Part): String {
         val l = it.look
         val extra = if (l == Look()) "" else
             "@${l.speed},${l.volume},${l.rotation},${if (l.flip) 1 else 0},${l.brightness},${l.contrast},${l.saturation}" +
                 if (l.plain && !l.trimmed) "" else ",${l.scaleX},${l.scaleY},${l.angle},${l.moveX},${l.moveY},${l.cropLeft},${l.cropTop},${l.cropRight},${l.cropBottom}"
         val from = if (it.source == 0) "" else "#${it.source}"
         val fade = if (it.transition == 0) "" else "~${it.transition}"
-        "${it.startMs}-${it.endMs}$extra$from$fade"
+        return "${it.startMs}-${it.endMs}$extra$from$fade"
     }
 
     /** Daftar kosong bila teksnya rusak. */
-    fun parse(raw: String): List<Part> = raw.split(';').map { whole ->
+    fun parse(raw: String): List<Part> = raw.split(';').map { all ->
+        val pieces = all.split('|')
+        val head = pieces[0]
+        val host = parseItem(head.substringBefore('^')) ?: return emptyList()
+        val mark = head.substringAfter('^', "0,0").split(',').map { it.toIntOrNull() ?: return emptyList() }
+        if (mark.size != 2) return emptyList()
+        val cells = pieces.drop(1).map { parseItem(it) ?: return emptyList() }
+        host.copy(group = mark[0], layout = mark[1], cells = cells)
+    }
+
+    private fun parseItem(whole: String): Part? {
         val item = whole.substringBefore('~')
-        val transition = whole.substringAfter('~', "0").toIntOrNull() ?: return emptyList()
+        val transition = whole.substringAfter('~', "0").toIntOrNull() ?: return null
         val body = item.substringBefore('#')
-        val source = if ('#' in item) item.substringAfter('#').toIntOrNull() ?: return emptyList() else 0
+        val source = if ('#' in item) item.substringAfter('#').toIntOrNull() ?: return null else 0
         val times = body.substringBefore('@')
         val start = times.substringBefore('-').toLongOrNull()
         val end = times.substringAfter('-', "").toLongOrNull()
-        if (start == null || end == null || start < 0 || end <= start) return emptyList()
-        Part(start, end, parseLook(body.substringAfter('@', "")) ?: return emptyList(), source, transition)
+        if (start == null || end == null || start < 0 || end <= start) return null
+        return Part(start, end, parseLook(body.substringAfter('@', "")) ?: return null, source, transition)
     }
 
     private fun parseLook(raw: String): Look? {
