@@ -179,6 +179,9 @@ class ExportService : Service() {
         return null
     }
 
+    /** Seluruh bagian di garis waktu editor. */
+    private var timeline = emptyList<EditParts.Part>()
+
     private fun prepareEdit(raw: String, perClip: Boolean): String? {
         val video = ProjectFiles.prefs(this).getString(ProjectFiles.KEY_VIDEO, null)
             ?: return "Gagal: video sumber tidak ditemukan."
@@ -186,6 +189,7 @@ class ExportService : Service() {
         val parts = EditParts.parse(raw)
         if (parts.isEmpty()) return "Gagal: tidak ada bagian video."
         sources = EditSettings.sources(this)
+        timeline = parts
         if (parts.any { p -> p.source !in sources.indices || p.cells.any { it.source !in sources.indices } }) return "Gagal: salah satu video sumber tidak ditemukan."
         // Untuk editor, startMs = letak awal hasil ini di garis waktu.
         jobs = if (perClip) {
@@ -298,6 +302,8 @@ class ExportService : Service() {
                 t.start(editedItem(builder.build(), job), temp.absolutePath)
             } else {
                 val output = outputSize(parts)
+                // Lama seluruh garis waktu, juga saat hanya satu klip yang dirender.
+                val timelineLength = EditParts.total(timeline)
                 val items = parts.mapIndexed { index, it ->
                     val item = MediaItem.Builder().setUri(sources[it.source]).setClippingConfiguration(
                         MediaItem.ClippingConfiguration.Builder()
@@ -305,7 +311,7 @@ class ExportService : Service() {
                             .setEndPositionMs(it.endMs)
                             .build(),
                     ).build()
-                    editedItem(item, job, it.look, output, sources[it.source], job.startMs + EditParts.offset(parts, index), Transitions.effects(parts, index), it)
+                    editedItem(item, job, it.look, output, sources[it.source], job.startMs + EditParts.offset(parts, index), Transitions.effects(parts, index), it, timelineLength)
                 }
                 val sequences = mutableListOf(EditedMediaItemSequence(items))
                 val length = EditParts.total(parts)
@@ -344,6 +350,26 @@ class ExportService : Service() {
             transformer = null
             finish("Gagal merender: ${e.message ?: e.javaClass.simpleName}")
         }
+    }
+
+    /** Gambar, animasi, dan teks pada waktunya masing-masing; trek paling atas digambar terakhir. */
+    private fun timedOverlays(offset: Long, speed: Int, length: Long, total: Long): List<TextureOverlay> {
+        val result = ArrayList<TextureOverlay>()
+        val images = Ornaments.load(this)
+        for (track in Layers.overlayOrder(this).reversed()) {
+            if (!Layers.on(this, track)) continue
+            if (track == Layers.TEXT) {
+                val header = HeaderLayout.lines(HeaderText.load(this), "")
+                val window = TimeWindow(HeaderText.span(this), offset, speed, total)
+                if (header.isNotEmpty() && window.touches(length)) result += HeaderOverlay(this, header, window)
+            } else {
+                for (item in images.filter { it.track == track }) {
+                    val window = TimeWindow(item.span, offset, speed, total)
+                    if (window.touches(length)) result += OrnamentOverlay(item, window)
+                }
+            }
+        }
+        return result
     }
 
     /** Bagian file tambahan yang jatuh di [start, start + length]; null bila filenya sudah habis. */
@@ -388,6 +414,7 @@ class ExportService : Service() {
         offset: Long = 0,
         transition: List<Effect> = emptyList(),
         part: EditParts.Part? = null,
+        total: Long = 0,
     ): EditedMediaItem {
         val edited = EditedMediaItem.Builder(media)
         val effects = ArrayList<Effect>()
@@ -409,11 +436,11 @@ class ExportService : Service() {
                     }
                 }
             }
-            if (editor) VideoLayers.stack(this).forEach { overlays += LayerOverlay(this, it, offset, look.speed) }
-            if (!editor || Layers.on(this, Layers.IMAGE)) Ornaments.load(this).forEach { overlays += OrnamentOverlay(it) }
-            if (editor && Layers.on(this, Layers.TEXT)) {
-                val header = HeaderLayout.lines(HeaderText.load(this), "")
-                if (header.isNotEmpty()) overlays += HeaderOverlay(this, header)
+            if (!editor) {
+                Ornaments.load(this).forEach { overlays += OrnamentOverlay(it) }
+            } else {
+                VideoLayers.stack(this).forEach { overlays += LayerOverlay(this, it, offset, look.speed) }
+                overlays += timedOverlays(offset, look.speed, part?.length ?: 0L, total)
             }
         } else {
             // Tahap final: bingkai dan gambar sudah ada di file klip.

@@ -81,12 +81,17 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         }
     private var showImages = true
     private var showText = true
+    private var showAnim = true
+    /** Lama garis waktu editor; 0 = layar lain, semua tempelan tampil terus. */
+    var total = 0L
+    private var onScreen = emptyList<Any>()
 
     /** Trek yang dimatikan di editor tidak ditampilkan. */
-    fun visible(video: Boolean, images: Boolean, text: Boolean) {
+    fun visible(video: Boolean, images: Boolean, text: Boolean, anim: Boolean = images) {
         texture.alpha = if (video) 1f else 0f
         cells.alpha = texture.alpha
-        if (images == showImages && text == showText) return
+        if (images == showImages && text == showText && anim == showAnim) return
+        showAnim = anim
         showImages = images
         showText = text
         render()
@@ -189,12 +194,22 @@ class VideoPreview(context: Context) : FrameLayout(context) {
 
     private var time = 0L
 
-    /** Gambar ulang bila ada GIF dan posisi putar berubah. */
-    fun animate(ms: Long) {
-        if (ms == time || dragged != null || !showImages || placed.none { it.movie != null }) return
+    /** Gambar ulang bila ada yang mulai atau selesai tampil; juga tiap posisi berubah bila [gif]. */
+    fun animate(ms: Long, gif: Boolean = true) {
+        if (dragged != null) return
+        val moved = ms != time
         time = ms
-        render()
+        if (state() != onScreen || gif && moved && placed.any { it.movie != null && shows(it) }) render()
     }
+
+    private fun shows(item: Ornaments.Placed) =
+        (if (item.track == Layers.ANIM) showAnim else showImages) && (total <= 0 || item.span.visible(time, total))
+
+    private fun showsText() = showText && (total <= 0 || HeaderText.span(context).visible(time, total))
+
+    /** Apa saja yang sedang tampil dan urutannya. */
+    private fun state(): List<Any> =
+        placed.filter { shows(it) }.map { it.uri } + showsText() + Layers.overlayOrder(context)
 
     /** Baca ulang gambar dan bingkai setelah pengaturan berubah. */
     fun reload() {
@@ -303,12 +318,14 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         result.eraseColor(Color.TRANSPARENT)
         val canvas = Canvas(result)
         spots.clear()
-        for (item in if (showImages) placed else emptyList()) {
+        onScreen = state()
+        fun drawImage(item: Ornaments.Placed) {
             val box = Ornaments.box(item, w, h)
             val target = Rect(box.left, box.top, box.left + box.width, box.top + box.height)
-            canvas.drawBitmap(item.at(time), null, target, Paint(Paint.FILTER_BITMAP_FLAG))
+            val at = if (total > 0) maxOf(0L, time - item.span.startIn(total)) else time
+            canvas.drawBitmap(item.at(at), null, target, Paint(Paint.FILTER_BITMAP_FLAG))
             // Bingkai penuh tidak digeser.
-            if (AssetLayout.CORNERS[item.corner] == "Bingkai penuh") continue
+            if (AssetLayout.CORNERS[item.corner] == "Bingkai penuh") return
             spots.add(Spot(target, { x, y ->
                 item.corner = AssetLayout.FREE
                 item.x = x
@@ -317,27 +334,39 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         }
         // Teks kosong = tidak ada yang tampil, sama seperti hasil render.
         val lines = HeaderLayout.lines(HeaderText.load(context), title)
-        if (sample.isNotEmpty()) {
-            val position = HeaderLayout.subtitlePosition(
-                subtitle.position, lines.isNotEmpty() && header.position == Placement.TOP,
-            )
-            val text = subtitle.draw(context, sample, (w * 0.86f).toInt().coerceAtLeast(1), minOf(w, h) * 0.055f)
-            val (left, top) = Placement.text(
-                position, subtitle.x, subtitle.y, text.width, text.height, w, h, topEdge = 0.125f,
-            )
-            canvas.drawBitmap(text, left.toFloat(), top.toFloat(), null)
-            spots.add(Spot(Rect(left, top, left + text.width, top + text.height), { x, y ->
-                subtitle = subtitle.copy(position = Placement.FREE, x = x, y = y)
-            }, { subtitle.save(context) }))
+        fun drawText() {
+            if (showsText() && lines.isNotEmpty()) {
+                val text = HeaderOverlay.render(context, lines, w, h)
+                val (left, top) = HeaderOverlay.place(header, text, w, h)
+                canvas.drawBitmap(text, left.toFloat(), top.toFloat(), null)
+                spots.add(Spot(Rect(left, top, left + text.width, top + text.height), { x, y ->
+                    header = header.copy(position = Placement.FREE, x = x, y = y)
+                    // Gambar teks membaca gaya tersimpan; posisi disimpan saat jari diangkat.
+                }, { header.save(context, SubtitleStyle.HEADER) }))
+            }
         }
-        if (showText && lines.isNotEmpty()) {
-            val text = HeaderOverlay.render(context, lines, w, h)
-            val (left, top) = HeaderOverlay.place(header, text, w, h)
-            canvas.drawBitmap(text, left.toFloat(), top.toFloat(), null)
-            spots.add(Spot(Rect(left, top, left + text.width, top + text.height), { x, y ->
-                header = header.copy(position = Placement.FREE, x = x, y = y)
-                // Gambar teks membaca gaya tersimpan; posisi disimpan saat jari diangkat.
-            }, { header.save(context, SubtitleStyle.HEADER) }))
+        if (total > 0) {
+            // Editor: ikut urutan trek, yang paling atas digambar terakhir.
+            for (track in Layers.overlayOrder(context).reversed()) {
+                if (track == Layers.TEXT) drawText()
+                else placed.filter { it.track == track && shows(it) }.forEach { drawImage(it) }
+            }
+        } else {
+            placed.filter { shows(it) }.forEach { drawImage(it) }
+            if (sample.isNotEmpty()) {
+                val position = HeaderLayout.subtitlePosition(
+                    subtitle.position, lines.isNotEmpty() && header.position == Placement.TOP,
+                )
+                val text = subtitle.draw(context, sample, (w * 0.86f).toInt().coerceAtLeast(1), minOf(w, h) * 0.055f)
+                val (left, top) = Placement.text(
+                    position, subtitle.x, subtitle.y, text.width, text.height, w, h, topEdge = 0.125f,
+                )
+                canvas.drawBitmap(text, left.toFloat(), top.toFloat(), null)
+                spots.add(Spot(Rect(left, top, left + text.width, top + text.height), { x, y ->
+                    subtitle = subtitle.copy(position = Placement.FREE, x = x, y = y)
+                }, { subtitle.save(context) }))
+            }
+            drawText()
         }
         layer.setImageBitmap(result)
     }

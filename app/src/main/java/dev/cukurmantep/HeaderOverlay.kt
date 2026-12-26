@@ -17,7 +17,9 @@ import kotlin.math.min
 class HeaderOverlay(
     private val context: Context,
     private val lines: List<String>,
+    private val window: TimeWindow? = null,
 ) : BitmapOverlay() {
+    private val empty by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
 
     private var bitmap: Bitmap? = null
 
@@ -31,7 +33,8 @@ class HeaderOverlay(
         position = overlayAt(left, top, videoSize.width, videoSize.height)
     }
 
-    override fun getBitmap(presentationTimeUs: Long): Bitmap = checkNotNull(bitmap)
+    override fun getBitmap(presentationTimeUs: Long): Bitmap =
+        if (window != null && window.since(presentationTimeUs) == null) empty else checkNotNull(bitmap)
 
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = position
 

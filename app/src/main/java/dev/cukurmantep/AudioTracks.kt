@@ -13,6 +13,14 @@ object Layers {
     const val IMAGE = 0
     const val TEXT = 1
     const val VIDEO = 2
+    const val ANIM = 3
+
+    /** Trek gambar, teks, dan animasi: satu-satunya yang boleh ditukar posisinya. Urutan bawaan, dari atas. */
+    private val OVERLAYS = listOf(TEXT, IMAGE, ANIM)
+    fun isOverlay(id: Int) = id in OVERLAYS
+
+    /** Urutan trek tempelan dari atas; yang di atas tampil paling depan. */
+    fun overlayOrder(c: Context): List<Int> = (order(c).filter { it in OVERLAYS } + OVERLAYS).distinct()
 
     /** Satu lapisan musik (diulang) atau sound (sekali putar). */
     data class Audio(val id: Int, val music: Boolean, val uri: Uri)
@@ -40,14 +48,15 @@ object Layers {
     fun order(c: Context): List<Int> =
         prefs(c).getString("lyr_order", "")!!.split(",").mapNotNull { it.toIntOrNull() }
 
-    /** Pindahkan trek [from] ke tempat [to]; suara dan non-suara tidak bisa saling menyeberang. */
-    fun move(c: Context, shown: List<Int>, from: Int, to: Int) {
-        if (from == to || audio(c).any { it.id == from } != audio(c).any { it.id == to }) return
-        val at = shown.indexOf(to)
-        val next = shown.toMutableList().apply { remove(from); add(at, from) }
-        // Trek yang sedang tidak tampil tetap diingat.
-        val hidden = order(c).filter { it !in next }
-        prefs(c).edit().putString("lyr_order", (next + hidden).joinToString(",")).apply()
+    /** Pindahkan trek tempelan [from] ke tempat [to]; trek video dan suara tidak ikut. */
+    fun moveOverlay(c: Context, from: Int, to: Int) {
+        if (from == to || !isOverlay(from) || !isOverlay(to)) return
+        val next = overlayOrder(c).toMutableList()
+        val at = next.indexOf(to)
+        next.remove(from)
+        next.add(at, from)
+        val others = order(c).filter { it !in next }
+        prefs(c).edit().putString("lyr_order", (next + others).joinToString(",")).apply()
     }
 
     /** Disimpan di meja proyek, jadi ikut berganti saat ganti proyek. */

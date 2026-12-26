@@ -12,6 +12,7 @@ import androidx.media3.common.util.Size
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlaySettings
 import dev.cukurmantep.plan.AssetLayout
+import dev.cukurmantep.plan.Span
 import java.io.File
 
 /**
@@ -27,11 +28,18 @@ object Ornaments {
     const val MAX = 4
     private const val MAX_SIDE = 1280
 
-    data class Entry(val uri: String, val corner: Int, val size: Int, val x: Float = 0.5f, val y: Float = 0.5f)
+    data class Entry(
+        val uri: String, val corner: Int, val size: Int, val x: Float = 0.5f, val y: Float = 0.5f,
+        /** Waktu tampil di garis waktu editor. */
+        val span: Span = Span(),
+    )
     class Placed(
         val uri: String, val bitmap: Bitmap, var corner: Int, val size: Int, var x: Float, var y: Float,
         /** Terisi bila gambarnya GIF. */
         val movie: Movie? = null,
+        val span: Span = Span(),
+        /** Trek editor tempat gambar ini: Layers.IMAGE atau Layers.ANIM. */
+        val track: Int = Layers.IMAGE,
     ) {
         private var frame: Bitmap? = null
 
@@ -56,13 +64,14 @@ object Ornaments {
             if (p.size < 3) null else Entry(
                 p[2], p[0].toIntOrNull() ?: 0, p[1].toIntOrNull() ?: 1,
                 p.getOrNull(3)?.toFloatOrNull() ?: 0.5f, p.getOrNull(4)?.toFloatOrNull() ?: 0.5f,
+                Span(p.getOrNull(5)?.toLongOrNull() ?: 0L, p.getOrNull(6)?.toLongOrNull() ?: Span.OPEN),
             )
         }
     }
 
     private fun store(context: Context, entries: List<Entry>) {
         ProjectFiles.prefs(context).edit()
-            .putString(KEY, entries.joinToString("\n") { "${it.corner}\t${it.size}\t${it.uri}\t${it.x}\t${it.y}" }).apply()
+            .putString(KEY, entries.joinToString("\n") { "${it.corner}\t${it.size}\t${it.uri}\t${it.x}\t${it.y}\t${it.span.start}\t${it.span.end}" }).apply()
     }
 
     private fun migrate(context: Context) {
@@ -96,6 +105,17 @@ object Ornaments {
         store(context, list(context).map { if (it.uri == uri) it.copy(corner = AssetLayout.FREE, x = x, y = y) else it })
     }
 
+    fun setSpan(context: Context, uri: String, span: Span) {
+        store(context, list(context).map { if (it.uri == uri) it.copy(span = span) else it })
+    }
+
+    /** GIF masuk trek animasi, sisanya trek gambar. */
+    fun track(context: Context, uri: String): Int = runCatching {
+        val head = ByteArray(3)
+        file(context, uri).inputStream().use { it.read(head) }
+        if (String(head) == "GIF") Layers.ANIM else Layers.IMAGE
+    }.getOrDefault(Layers.IMAGE)
+
     fun remove(context: Context, uri: String) {
         store(context, list(context).filter { it.uri != uri })
         file(context, uri).delete()
@@ -105,7 +125,7 @@ object Ornaments {
 
     fun load(context: Context): List<Placed> = list(context).mapNotNull { e ->
         val f = file(context, e.uri)
-        decode(f)?.let { Placed(e.uri, it, e.corner, e.size, e.x, e.y, movie(f)) }
+        decode(f)?.let { Placed(e.uri, it, e.corner, e.size, e.x, e.y, movie(f), e.span, track(context, e.uri)) }
     }
 
     fun box(item: Placed, width: Int, height: Int): AssetLayout.Box =
@@ -131,7 +151,12 @@ object Ornaments {
 }
 
 /** Menempelkan satu gambar ke video. Satu objek untuk satu klip. */
-class OrnamentOverlay(private val item: Ornaments.Placed) : BitmapOverlay() {
+class OrnamentOverlay(
+    private val item: Ornaments.Placed,
+    /** Terisi di ekspor editor; null = tampil terus (alur kliping). */
+    private val window: TimeWindow? = null,
+) : BitmapOverlay() {
+    private val empty by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
 
     private var bitmap: Bitmap = item.bitmap
     private var position = OverlaySettings.Builder().build()
@@ -148,10 +173,14 @@ class OrnamentOverlay(private val item: Ornaments.Placed) : BitmapOverlay() {
     }
 
     override fun getBitmap(presentationTimeUs: Long): Bitmap {
+        var ms = presentationTimeUs / 1000
+        if (window != null) {
+            ms = window.since(presentationTimeUs) ?: return empty
+        }
         if (item.movie != null) {
             bitmap.eraseColor(0)
             Canvas(bitmap).drawBitmap(
-                item.at(presentationTimeUs / 1000), null,
+                item.at(ms), null,
                 Rect(0, 0, bitmap.width, bitmap.height), Paint(Paint.FILTER_BITMAP_FLAG),
             )
         }
