@@ -46,7 +46,6 @@ class EditorActivity : Activity() {
     private lateinit var player: ExoPlayer
     private lateinit var screen: VideoPreview
     private lateinit var timeline: EditTimelineView
-    private lateinit var tools: LinearLayout
     private lateinit var actions: LinearLayout
     private lateinit var transport: LinearLayout
     private lateinit var side: LinearLayout
@@ -81,7 +80,6 @@ class EditorActivity : Activity() {
     private var selected = 0
     private var tool = 0
     private var wasRunning = false
-    private val toolButtons = ArrayList<Button>()
     private val ui = Handler(Looper.getMainLooper())
 
     private var tickCount = 0
@@ -189,8 +187,6 @@ class EditorActivity : Activity() {
         }
         timeline.onUndo = { history.undo(); refresh() }
         timeline.onRedo = { history.redo(); refresh() }
-        exportButton = button("Render") { renderDialog(false) }
-        clipsButton = button("Render per klip") { renderDialog(true) }
         actions = LinearLayout(this)
         transport = LinearLayout(this)
         side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -201,7 +197,7 @@ class EditorActivity : Activity() {
                 bar.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(2, 2, 2, 2) })
             }
         }
-        // Bilah atas: Home dan Pengaturan di kiri, Simpan dan Render di kanan.
+        // Bilah atas: Home dan Pengaturan di kiri, Simpan di kanan.
         actions.setBackgroundColor(0xFF16202A.toInt())
         val square = Ui.dp(this, 48)
         val tall = Ui.dp(this, 56)
@@ -219,16 +215,10 @@ class EditorActivity : Activity() {
         iconButton(R.drawable.ic_rumah, "Home") { home() }
         iconButton(R.drawable.ed_settings, "Pengaturan") { settings() }
         actions.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        for ((b, res) in listOf(
-            button("Simpan") { save(); toast("Proyek tersimpan.") } to R.drawable.ed_save,
-            clipsButton to R.drawable.ed_render_clip,
-            exportButton to R.drawable.ed_render,
-        )) {
-            icon(b, res)
-            b.textSize = 11f
-            b.maxLines = 2
-            actions.addView(b, LinearLayout.LayoutParams(Ui.dp(this, 80), tall).apply { setMargins(2, 2, 2, 2) })
-        }
+        val saveButton = button("Simpan") { save(); toast("Proyek tersimpan.") }
+        icon(saveButton, R.drawable.ed_save)
+        saveButton.textSize = 11f
+        actions.addView(saveButton, LinearLayout.LayoutParams(Ui.dp(this, 80), tall).apply { setMargins(2, 2, 2, 2) })
         fill(
             transport,
             button("Lambat") { changeSpeed(-1) } to R.drawable.ed_speed,
@@ -282,6 +272,34 @@ class EditorActivity : Activity() {
             }
             side.addView(line, LinearLayout.LayoutParams(-1, 0, 1f))
         }
+        // Di kanan garis waktu; pengaturannya tampil di bilah kanan.
+        acts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun act(name: String, res: Int, action: () -> Unit) = button(name, action).also {
+            icon(it, res)
+            it.compoundDrawables[1]?.setBounds(0, 0, Ui.dp(this, 18), Ui.dp(this, 18))
+            it.setCompoundDrawables(null, it.compoundDrawables[1], null, null)
+            it.textSize = 9f
+            it.maxLines = 1
+            it.minHeight = 0
+            it.minimumHeight = 0
+        }
+        val cutButton = act("Potong", R.drawable.ed_scissors) {
+            edit(EditParts.split(history.parts, position()), "Terlalu dekat dengan ujung bagian.")
+            timeline.reveal(Layers.VIDEO)
+        }
+        splitButton = act("Split", R.drawable.ed_split) { toggleSplit() }
+        colorButton = act("Nuansa", R.drawable.ed_color) { openRight(COLOR) }
+        clipsButton = act("Clip render", R.drawable.ed_render_clip) { openRight(CLIP_RENDER) }
+        adjustButton = act("Reposisi", R.drawable.ed_speed) { openRight(ADJUST) }
+        exportButton = act("Full render", R.drawable.ed_render) {
+            if (ExportState.running) export() else openRight(FULL_RENDER)
+        }
+        for (pair in listOf(cutButton, splitButton, colorButton, clipsButton, adjustButton, exportButton).chunked(2)) {
+            val line = LinearLayout(this)
+            for (b in pair) line.addView(b, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(2, 2, 2, 2) })
+            acts.addView(line, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+
         timeline.onDelete = { row, part ->
             if (row == Layers.VIDEO) {
                 edit(EditParts.delete(history.parts, part), "Minimal harus ada satu bagian.")
@@ -321,29 +339,8 @@ class EditorActivity : Activity() {
             showPicks()
         }
 
-        tools = LinearLayout(this)
-        // Urutan di sini sama dengan nomor panel.
-        listOf(
-            "Aset" to R.drawable.ed_layers, "Potong" to R.drawable.ed_scissors,
-            "Reposisi" to R.drawable.ed_speed, "Nuansa" to R.drawable.ed_color,
-            "Teks" to R.drawable.ed_text, "Kanvas" to R.drawable.ed_frame,
-        ).forEachIndexed { i, (name, res) ->
-            val b = button(name) {
-                if (i == CUT) {
-                    edit(EditParts.split(history.parts, position()), "Terlalu dekat dengan ujung bagian.")
-                    timeline.reveal(Layers.VIDEO)
-                } else showPanel(i)
-            }
-            icon(b, res)
-            // Aset, Teks, dan Kanvas sudah ada di samping trek.
-            if (i == ASSETS || i == TEXT || i == CANVAS) b.visibility = View.GONE
-            toolButtons.add(b)
-            tools.addView(b)
-        }
-        splitButton = button("Split") { toggleSplit() }
-        icon(splitButton, R.drawable.ed_split)
-        tools.addView(splitButton)
         panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        target = panel
         panelScroll = ScrollView(this).apply { addView(panel) }
         status = TextView(this).apply {
             textSize = 12f
@@ -358,16 +355,10 @@ class EditorActivity : Activity() {
 
     /** Mendatar: aksi; menu+panel | video; lapisan. Tegak: aksi, video, lapisan, panel, menu. */
     private fun arrange(config: Configuration) {
-        for (v in listOf(screen, timeline, tools, actions, transport, side, bottom, panelScroll, status)) {
+        for (v in listOf(screen, timeline, acts, actions, transport, side, bottom, panelScroll, status)) {
             (v.parent as? ViewGroup)?.removeView(v)
         }
         val wide = config.orientation == Configuration.ORIENTATION_LANDSCAPE
-        tools.orientation = if (wide) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-        for (i in 0 until tools.childCount) {
-            tools.getChildAt(i).layoutParams =
-                if (wide) LinearLayout.LayoutParams(-1, Ui.dp(this, 52)) else LinearLayout.LayoutParams(0, -2, 1f)
-        }
-        tools.visibility = View.VISIBLE
         panelScroll.visibility = View.VISIBLE
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -378,7 +369,7 @@ class EditorActivity : Activity() {
         }
         // Garis waktu berlapis; lebih pendek bila layarnya rendah (HP mendatar).
         // Cukup untuk mistar, dua trek, dan baris bawah.
-        val track = Ui.dp(this, 164)
+        val track = Ui.dp(this, if (config.screenWidthDp < 600) 314 else 164)
         root.addView(actions)
         val handle = menuHandle()
         val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -388,14 +379,27 @@ class EditorActivity : Activity() {
             rightScroll.visibility = if (resultsHidden) View.GONE else View.VISIBLE
             rightHandle.text = if (resultsHidden) "⇐" else "⇒"
             if (!resultsHidden) fillResults(results)
+            updateRight()
         }
         rightHandle.setOnClickListener { resultsHidden = !resultsHidden; showResults() }
         refreshResults = { showResults() }
         showResults()
         val menu = LinearLayout(this)
         val lanes = LinearLayout(this)
-        lanes.addView(side, LinearLayout.LayoutParams(Ui.dp(this, 96), -1))
-        lanes.addView(timeline, LinearLayout.LayoutParams(0, -1, 1f))
+        // Layar sempit (HP tegak): tombol turun ke bawah garis waktu supaya garis waktunya tetap lebar.
+        val narrow = config.screenWidthDp < 600
+        if (narrow) {
+            lanes.orientation = LinearLayout.VERTICAL
+            lanes.addView(timeline, LinearLayout.LayoutParams(-1, 0, 1f))
+            val grids = LinearLayout(this)
+            grids.addView(side, LinearLayout.LayoutParams(0, -1, 1f))
+            grids.addView(acts, LinearLayout.LayoutParams(0, -1, 1f))
+            lanes.addView(grids, LinearLayout.LayoutParams(-1, Ui.dp(this, 150)))
+        } else {
+            lanes.addView(side, LinearLayout.LayoutParams(Ui.dp(this, 96), -1))
+            lanes.addView(timeline, LinearLayout.LayoutParams(0, -1, 1f))
+            lanes.addView(acts, LinearLayout.LayoutParams(Ui.dp(this, 128), -1))
+        }
         fun apply() {
             panelScroll.visibility = if (menuHidden) View.GONE else View.VISIBLE
             handle.text = if (menuHidden) "⇒" else "⇐"
@@ -405,7 +409,6 @@ class EditorActivity : Activity() {
         apply()
         if (wide) {
             val row = LinearLayout(this)
-            row.addView(ScrollView(this).apply { addView(tools) }, LinearLayout.LayoutParams(Ui.dp(this, 72), -1))
             row.addView(panelScroll, LinearLayout.LayoutParams(0, -1, 2f))
             row.addView(handle, LinearLayout.LayoutParams(Ui.dp(this, 28), -1))
             menu.orientation = LinearLayout.VERTICAL
@@ -428,7 +431,6 @@ class EditorActivity : Activity() {
             root.addView(panelScroll, LinearLayout.LayoutParams(-1, 0, 2f))
             root.addView(rightHandle, LinearLayout.LayoutParams(-1, Ui.dp(this, 32)))
             root.addView(rightScroll, LinearLayout.LayoutParams(-1, 0, 2f))
-            root.addView(tools)
         }
         setContentView(root)
     }
@@ -560,7 +562,6 @@ class EditorActivity : Activity() {
         timeline.invalidate()
         save()
         showPanel(tool)
-        if (rightTab == TAB_SPLIT) refreshResults()
     }
 
     private fun position(): Long {
@@ -582,10 +583,9 @@ class EditorActivity : Activity() {
         selected = index
         timeline.selected = index
         timeline.invalidate()
-        if (moved && (tool == ADJUST || tool == COLOR)) showPanel(tool)
         if (moved) {
             splitCell = 0
-            if (rightTab == TAB_SPLIT) refreshResults()
+            refreshResults()
         }
     }
 
@@ -598,15 +598,14 @@ class EditorActivity : Activity() {
     }
 
     private fun showPanel(index: Int) {
+        showLeft(index)
+        refreshResults()
+    }
+
+    private fun showLeft(index: Int) {
         tool = index
         updateLanes()
-        toolButtons.forEachIndexed { i, b -> dark(b, i == index) }
-        for (b in toolButtons) b.textSize = 12f
         panel.removeAllViews()
-        // Di layar bagi, posisi diatur lewat bilah Split.
-        val divided = history.parts.getOrNull(selected)?.cells?.isNotEmpty() == true
-        frame.visibility = if (index == ADJUST && !divided && !ExportState.running) View.VISIBLE else View.GONE
-        history.parts.getOrNull(selected)?.let { frame.look = it.look }
         for ((name, b) in shortcutButtons) {
             dark(
                 b,
@@ -618,14 +617,12 @@ class EditorActivity : Activity() {
             )
         }
         if (ExportState.running) {
-            panel.addView(label("Pengaturan dikunci selama video diproses."))
+            add(label("Pengaturan dikunci selama video diproses."))
             return
         }
         when (index) {
             ASSETS -> assetPanel()
             CUT -> Unit
-            ADJUST -> clipPanel()
-            COLOR -> colorPanel()
             TRANSITION -> transitionPanel()
             TEXT -> textPanel()
             else -> canvasPanel()
@@ -732,7 +729,7 @@ class EditorActivity : Activity() {
             it.background = android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, colors,
             )
-            panel.addView(it, LinearLayout.LayoutParams(-1, Ui.dp(this, 10)))
+            target.addView(it, LinearLayout.LayoutParams(-1, Ui.dp(this, 10)))
         }
         add(slider("Terang", -50, 50, look.brightness) { v -> adjust { it.copy(brightness = v) } })
         strip(0xFF000000.toInt(), 0xFFFFFFFF.toInt())
@@ -1326,55 +1323,74 @@ class EditorActivity : Activity() {
         }
     }
 
-    /** Bilah kanan: Split, Render, dan Transkripsi bergantian, tidak ditumpuk. */
-    private fun fillResults(box: LinearLayout) {
-        box.removeAllViews()
-        val tabs = LinearLayout(this)
-        listOf("Split", "Render", "Transkripsi").forEachIndexed { i, name ->
-            val b = button(name) {
-                rightTab = i
-                fillResults(box)
-            }
-            dark(b, i == rightTab)
-            b.textSize = 11f
-            b.maxLines = 1
-            tabs.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(1, 0, 1, 4) })
-        }
-        box.addView(tabs)
-        when (rightTab) {
-            TAB_SPLIT -> splitSettings(box)
-            TAB_RENDER -> renderSettings(box)
-            else -> transcribeSettings(box)
-        }
+    /** Buka pengaturan di bilah kanan; ketuk tombol yang sama sekali lagi untuk menutupnya. */
+    private fun openRight(which: Int) {
+        resultsHidden = !resultsHidden && rightTool == which
+        rightTool = which
+        refreshResults()
     }
 
-    private fun renderSettings(box: LinearLayout) {
-        box.addView(button("Render") { renderDialog(false) })
-        box.addView(button("Render per klip") { renderDialog(true) })
-        box.addView(label("Daftar render"))
+    /** Warnai tombol yang pengaturannya terbuka, dan tampilkan bingkai sentuh saat Reposisi. */
+    private fun updateRight() {
+        for ((b, which) in listOf(
+            colorButton to COLOR, adjustButton to ADJUST, clipsButton to CLIP_RENDER, exportButton to FULL_RENDER,
+        )) {
+            dark(b, !resultsHidden && rightTool == which)
+            b.textSize = 9f
+        }
+        // Di layar bagi, posisi diatur lewat pengaturan Split.
+        val part = history.parts.getOrNull(selected)
+        frame.visibility =
+            if (!resultsHidden && rightTool == ADJUST && part != null && part.cells.isEmpty() && !ExportState.running) View.VISIBLE
+            else View.GONE
+        part?.let { frame.look = it.look }
+    }
+
+    /** Bilah kanan hanya menampilkan satu pengaturan pada satu waktu. */
+    private fun fillResults(box: LinearLayout) {
+        box.removeAllViews()
+        target = box
+        val rendering = rightTool == FULL_RENDER || rightTool == CLIP_RENDER
+        when {
+            rendering -> renderSettings(box, rightTool == CLIP_RENDER)
+            ExportState.running -> add(label("Pengaturan dikunci selama video diproses."))
+            rightTool == ADJUST -> clipPanel()
+            rightTool == COLOR -> colorPanel()
+            else -> splitSettings(box)
+        }
+        target = panel
+    }
+
+    private fun renderSettings(box: LinearLayout, perClip: Boolean) {
+        add(label(if (perClip) "Clip render: satu file untuk tiap klip" else "Full render: satu video utuh"))
+        val now = EditSettings.load(this)
+        val res = if (now.resolution == 0) "Asli" else "${now.resolution}p"
+        add(button("Resolusi: $res") {
+            val i = EditCanvas.RESOLUTIONS.indexOf(now.resolution)
+            EditSettings.save(this, now.copy(resolution = EditCanvas.RESOLUTIONS[(i + 1) % EditCanvas.RESOLUTIONS.size]))
+            refreshResults()
+        })
+        add(button("Kualitas: ${EditCanvas.QUALITY_NAMES[now.quality]}") {
+            EditSettings.save(this, now.copy(quality = (now.quality + 1) % EditCanvas.QUALITY_NAMES.size))
+            refreshResults()
+        })
+        add(button(if (ExportState.running) "Batal" else "Mulai render") { export(perClip) })
+        add(label("Daftar render"))
         val clips = ClipStore.available(this)
-        if (clips.isEmpty()) box.addView(label("Belum ada."))
+        if (clips.isEmpty()) add(label("Belum ada."))
         clips.forEachIndexed { i, clip ->
-            box.addView(button("${i + 1}. ${clip.title}") {
+            val state = if (clip.done.isNotEmpty()) " (final)" else if (clip.approved) " (teks siap)" else ""
+            add(button("${i + 1}. ${clip.title}$state") {
                 val view = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(clip.file), "video/mp4")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 runCatching { startActivity(view) }.onFailure { toast("Tidak ada pemutar video.") }
             })
         }
-        box.addView(button("Perbarui daftar") { fillResults(box) })
-    }
-
-    private fun transcribeSettings(box: LinearLayout) {
-        val clips = ClipStore.available(this)
-        if (clips.isEmpty()) box.addView(label("Belum ada hasil render. Render dulu, baru Transkripsi."))
-        clips.forEachIndexed { i, clip ->
-            val state = if (clip.done.isNotEmpty()) "final" else if (clip.approved) "teks siap" else "belum"
-            box.addView(label("${i + 1}. ${clip.title}: $state"))
-        }
-        box.addView(button("Buka Transkripsi") {
+        add(button("Buka Transkripsi") {
             if (ExportState.running) toast("Tunggu render selesai.")
             else startActivity(Intent(this, TranscribeActivity::class.java))
         })
+        add(button("Perbarui daftar") { fillResults(box) })
     }
 
     private fun toggleSplit() {
@@ -1415,9 +1431,9 @@ class EditorActivity : Activity() {
         timeline.picks = picks
         timeline.invalidate()
         dark(splitButton, on)
-        splitButton.textSize = 12f
+        splitButton.textSize = 9f
         if (on) {
-            rightTab = TAB_SPLIT
+            rightTool = SPLIT
             resultsHidden = false
             timeline.reveal(Layers.VIDEO)
         }
@@ -1427,7 +1443,7 @@ class EditorActivity : Activity() {
     private fun showPicks() {
         timeline.picks = picks
         timeline.invalidate()
-        if (rightTab == TAB_SPLIT) refreshResults()
+        refreshResults()
     }
 
     private fun splitSettings(box: LinearLayout) {
@@ -1490,32 +1506,6 @@ class EditorActivity : Activity() {
         redraw()
     }
 
-    private fun renderDialog(perClip: Boolean) {
-        if (ExportState.running || video == null) return export(perClip)
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        fun build() {
-            box.removeAllViews()
-            val now = EditSettings.load(this)
-            val res = if (now.resolution == 0) "Asli" else "${now.resolution}p"
-            box.addView(button("Resolusi: $res") {
-                val i = EditCanvas.RESOLUTIONS.indexOf(now.resolution)
-                EditSettings.save(this, now.copy(resolution = EditCanvas.RESOLUTIONS[(i + 1) % EditCanvas.RESOLUTIONS.size]))
-                build()
-            })
-            box.addView(button("Kualitas: ${EditCanvas.QUALITY_NAMES[now.quality]}") {
-                EditSettings.save(this, now.copy(quality = (now.quality + 1) % EditCanvas.QUALITY_NAMES.size))
-                build()
-            })
-        }
-        build()
-        AlertDialog.Builder(this)
-            .setTitle("Render (MP4)")
-            .setView(box)
-            .setPositiveButton("Mulai") { _, _ -> export(perClip) }
-            .setNegativeButton("Batal", null)
-            .show()
-    }
-
     private fun redraw() {
         screen.reload()
         screen.show("")
@@ -1524,7 +1514,7 @@ class EditorActivity : Activity() {
 
     private fun add(view: View) {
         (view.parent as? ViewGroup)?.removeView(view)
-        panel.addView(view, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@EditorActivity, 6) })
+        target.addView(view, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@EditorActivity, 6) })
     }
 
     private fun label(value: String) = TextView(this).apply {
@@ -1679,7 +1669,7 @@ class EditorActivity : Activity() {
             wasRunning = running
             showPanel(tool)
         }
-        exportButton.text = if (running) "Batal" else "Render"
+        exportButton.text = if (running) "Batal" else "Full render"
         clipsButton.isEnabled = !running
         if (status.text.toString() != ExportState.text) status.text = ExportState.text
         status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
@@ -1718,13 +1708,19 @@ class EditorActivity : Activity() {
 
     private lateinit var splitButton: Button
     private var picks = emptyList<Int>()
-    private var rightTab = TAB_RENDER
+    private var rightTool = SPLIT
+    private lateinit var acts: LinearLayout
+    private lateinit var colorButton: Button
+    private lateinit var adjustButton: Button
+    /** Bidang yang sedang diisi [add]: bilah kiri atau bilah kanan. */
+    private lateinit var target: LinearLayout
     /** Potongan layar bagi yang sedang diatur. */
     private var splitCell = 0
 
     private companion object {
-        const val TAB_SPLIT = 0
-        const val TAB_RENDER = 1
+        const val SPLIT = 10
+        const val FULL_RENDER = 11
+        const val CLIP_RENDER = 12
         const val KEY_PARTS = "edit_parts"
         const val KEY_EDIT_VIDEO = "edit_video"
         const val REQUEST_VIDEO = 2001

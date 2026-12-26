@@ -344,6 +344,7 @@ class EditTimelineView(context: Context) : View(context) {
             if (x >= label - density) canvas.drawRect(x - density, 0f, x + density, height - bin, paint)
         }
         drawStrip(canvas)
+        if (dragging && !movingRow && !picking) drawTrashBox(canvas)
         // Trek yang diseret mengikuti jari.
         if (dragging) {
             paint.color = color("#CCFBC02D")
@@ -356,6 +357,17 @@ class EditTimelineView(context: Context) : View(context) {
 
     private val stripLeft get() = label + 8 * density
     private val stripRight get() = width - 8 * density
+
+    /** Kotak tong sampah yang muncul selama klip atau trek diseret. */
+    private val trashBox get() = 76 * density
+    private fun overTrash(x: Float, y: Float) = x < trashBox && y >= height - trashBox
+
+    private fun drawTrashBox(canvas: Canvas) {
+        val over = overTrash(touchX, touchY)
+        paint.color = color(if (over) "#E53935" else "#7A2E2E")
+        canvas.drawRoundRect(0f, height - trashBox, trashBox, height.toFloat(), 10 * density, 10 * density, paint)
+        icon(canvas, trash, trashBox / 2, height - trashBox / 2, (if (over) 44 else 36) * density, Color.WHITE)
+    }
 
     private fun stripX(ms: Long) = stripLeft + (ms - viewFrom).toFloat() / (viewTo - viewFrom).coerceAtLeast(1) * (stripRight - stripLeft)
 
@@ -379,15 +391,6 @@ class EditTimelineView(context: Context) : View(context) {
         val end = width.toFloat()
         paint.color = color("#3A4B5C")
         canvas.drawRect(0f, top, end, top + density, paint)
-        if (dragging && !movingRow) {
-            paint.color = color(if (touchY >= top) "#E53935" else "#EF9A9A")
-            canvas.drawRect(0f, top + density, end, height.toFloat(), paint)
-            icon(canvas, trash, 24 * density, top + bin / 2, 26 * density, Color.WHITE)
-            paint.color = Color.WHITE
-            paint.textSize = 13 * density
-            canvas.drawText("Lepas di sini untuk hapus", label, top + bin / 2 + 5 * density, paint)
-            return
-        }
         val middle = top + bin / 2
         icon(canvas, trash, slot / 2, middle, 22 * density, color("#FF6B8A"))
         icon(canvas, undo, slot * 1.5f, middle, 22 * density, color(if (canUndo) "#DCE7F2" else "#4A5866"))
@@ -532,6 +535,15 @@ class EditTimelineView(context: Context) : View(context) {
                 invalidate()
             }
             MotionEvent.ACTION_MOVE -> {
+                // Mode split: klip langsung bisa diseret, tanpa ditahan dan tanpa menggeser posisi putar.
+                if (picking && !movingRow && pressedRow == Layers.VIDEO) {
+                    if (!dragging && (abs(event.x - downX) > slop * 2 || abs(event.y - downY) > slop * 2)) {
+                        removeCallbacks(longPress)
+                        dragging = true
+                    }
+                    invalidate()
+                    return true
+                }
                 val vertical = abs(event.y - downY) > slop && abs(event.y - downY) > abs(event.x - downX)
                 if (!dragging && !scrubbing && !scrolling && vertical && downY >= header) {
                     removeCallbacks(longPress)
@@ -555,18 +567,19 @@ class EditTimelineView(context: Context) : View(context) {
                 removeCallbacks(longPress)
                 val row = pressedRow
                 if (picking && !movingRow && row == Layers.VIDEO) {
-                    if (dragging) {
+                    if (!dragging) onPick(pressedPart)
+                    else if (event.x >= label && event.y >= header && event.y < height - bin) {
                         val target = EditParts.indexAt(parts, timeAt(event.x))
-                        if (event.y < height - bin && target != pressedPart) onStack(pressedPart, target)
-                    } else if (!scrubbing && !scrolling) onPick(pressedPart)
+                        if (target != pressedPart) onStack(pressedPart, target) else onPick(pressedPart)
+                    }
                 } else if (movingRow) {
                     val target = rowAt(event.y)
                     if (dragging && row != null && target != null) {
                         Layers.move(context, rows().map { it.id }, row, target.id)
                     }
                 } else if (dragging && row != null) {
-                    if (event.y >= height - bin) onDelete(row, pressedPart)
-                    else if (row == Layers.VIDEO) onReorder(pressedPart, EditParts.slotAt(parts, timeAt(event.x)))
+                    if (overTrash(event.x, event.y)) onDelete(row, pressedPart)
+                    else if (row == Layers.VIDEO && event.y < height - bin) onReorder(pressedPart, EditParts.slotAt(parts, timeAt(event.x)))
                 } else if (!scrubbing && !scrolling && !picking && jointAt(downX, downY) > 0) {
                     onTransition(jointAt(downX, downY))
                 } else if (!scrubbing && !scrolling && row != null) {
