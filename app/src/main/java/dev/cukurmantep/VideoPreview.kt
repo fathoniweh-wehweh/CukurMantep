@@ -211,6 +211,16 @@ class VideoPreview(context: Context) : FrameLayout(context) {
     private fun state(): List<Any> =
         placed.filter { shows(it) }.map { it.uri } + showsText() + Layers.overlayOrder(context)
 
+    /** Pengaturan petak gambar yang sedang diseret, belum disimpan. */
+    var cellDraft: Pair<String, dev.cukurmantep.plan.EditParts.Look>? = null
+        set(value) {
+            field = value
+            render()
+        }
+
+    fun imageRatio(key: String): Float =
+        placed.firstOrNull { it.uri == key }?.let { it.bitmap.width.toFloat() / it.bitmap.height } ?: 1f
+
     /** Baca ulang gambar dan bingkai setelah pengaturan berubah. */
     fun reload() {
         placed = Ornaments.load(context)
@@ -251,20 +261,11 @@ class VideoPreview(context: Context) : FrameLayout(context) {
             host.layoutParams = LayoutParams(bw, bh, Gravity.TOP or Gravity.LEFT)
             host.translationX = left.toFloat()
             host.translationY = top.toFloat()
-            val seen = dev.cukurmantep.plan.SplitLayout.visible(
-                shownRatio, bw.toFloat() / bh, form.scaleX, form.moveX, form.moveY,
-            )
-            val sw = (bw / seen.w).toInt()
-            val sh = (bh / seen.h).toInt()
-            texture.layoutParams = LayoutParams(if (turned) sh else sw, if (turned) sw else sh, Gravity.CENTER)
-            texture.rotation = rotationStep.toFloat()
-            texture.scaleX = if (flipped) -1f else 1f
-            texture.scaleY = 1f
-            texture.translationX = (0.5f - seen.x - seen.w / 2) * sw
-            texture.translationY = (0.5f - seen.y - seen.h / 2) * sh
-            texture.clipBounds = null
-            shownWidth = sw
-            shownHeight = sh
+            val look = form.copy(rotation = rotationStep, flip = flipped)
+            placeInCell(texture, bw, bh, videoRatio, look)
+            val (cw, ch) = cover(shownRatio, bw.toFloat(), bh.toFloat())
+            shownWidth = cw.toInt()
+            shownHeight = ch.toInt()
             layer.layoutParams = LayoutParams(w, h)
             frameW = w
             frameH = h
@@ -323,7 +324,14 @@ class VideoPreview(context: Context) : FrameLayout(context) {
             val box = Ornaments.box(item, w, h)
             val target = Rect(box.left, box.top, box.left + box.width, box.top + box.height)
             val at = if (total > 0) maxOf(0L, time - item.span.startIn(total)) else time
-            canvas.drawBitmap(item.at(at), Ornaments.crop(item, box), target, Paint(Paint.FILTER_BITMAP_FLAG))
+            if (item.corner == Ornaments.CELL) {
+                val area = android.graphics.RectF(target)
+                canvas.drawRect(area, Paint().apply { color = Color.BLACK })
+                val look = cellDraft?.takeIf { it.first == item.uri }?.second ?: item.look
+                drawInCell(canvas, item.at(at), area, look, Paint(Paint.FILTER_BITMAP_FLAG))
+            } else {
+                canvas.drawBitmap(item.at(at), null, target, Paint(Paint.FILTER_BITMAP_FLAG))
+            }
             // Bingkai penuh tidak digeser.
             if (item.corner == Ornaments.CELL || AssetLayout.CORNERS[item.corner] == "Bingkai penuh") return
             spots.add(Spot(target, { x, y ->

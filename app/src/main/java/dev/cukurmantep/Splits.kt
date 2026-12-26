@@ -77,7 +77,7 @@ class SplitPreview(context: Context) : FrameLayout(context) {
                 return true
             }
         }
-        item.box.addView(item.view, LayoutParams(1, 1))
+        item.box.addView(item.view, LayoutParams(1, 1, android.view.Gravity.CENTER))
         addView(item.box, LayoutParams(1, 1))
         return item
     }
@@ -104,20 +104,7 @@ class SplitPreview(context: Context) : FrameLayout(context) {
             item.box.translationX = left.toFloat()
             item.box.translationY = top.toFloat()
             val look = cell.look
-            val turned = look.rotation % 180 != 0
-            val ratio = if (turned) 1f / item.ratio else item.ratio
-            val seen = SplitLayout.visible(ratio, w.toFloat() / h, look.scaleX, look.moveX, look.moveY)
-            val vw = (w / seen.w).toInt()
-            val vh = (h / seen.h).toInt()
-            val tw = if (turned) vh else vw
-            val th = if (turned) vw else vh
-            val own = item.view.layoutParams
-            if (own.width != tw || own.height != th) item.view.layoutParams = LayoutParams(tw, th)
-            // Tampilan diputar pada pusatnya, jadi yang diatur adalah letak pusat itu.
-            item.view.translationX = -seen.x * vw + (vw - tw) / 2f
-            item.view.translationY = -seen.y * vh + (vh - th) / 2f
-            item.view.rotation = look.rotation.toFloat()
-            item.view.scaleX = if (look.flip) -1f else 1f
+            placeInCell(item.view, w, h, item.ratio, look)
             item.view.setLayerPaint(lookColors(look)?.let { Paint().apply { colorFilter = ColorMatrixColorFilter(it) } })
             val p = item.player ?: return@forEachIndexed
             val level = (volume * look.volume / 100f).coerceIn(0f, 1f)
@@ -138,6 +125,8 @@ class SplitPreview(context: Context) : FrameLayout(context) {
         }
     }
 
+    fun ratio(index: Int) = items.getOrNull(index)?.ratio ?: (16f / 9)
+
     fun release() {
         items.forEach {
             it.release()
@@ -147,33 +136,56 @@ class SplitPreview(context: Context) : FrameLayout(context) {
     }
 }
 
+/** Letak video utama (rasio [content], utuh di tengah) di dalam bingkai berasio [frame]. */
+private fun fitted(content: Float, frame: Float): Pair<Float, Float> =
+    (if (content > frame) 1f else content / frame) to (if (content > frame) frame / content else 1f)
+
+/** Ekspor potongan pertama, langkah 1: hitamkan bilah dan tepi yang dipotong. */
+class SplitHostMask(private val look: EditParts.Look, private val content: Float) : BitmapOverlay() {
+    private lateinit var bitmap: Bitmap
+
+    override fun configure(videoSize: Size) {
+        val w = videoSize.width
+        val h = videoSize.height
+        bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(android.graphics.Color.BLACK)
+        val (cw, ch) = fitted(content, w.toFloat() / h)
+        val left = (1 - cw) / 2 * w
+        val top = (1 - ch) / 2 * h
+        val clear = Paint().apply { xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR) }
+        canvas.drawRect(
+            left + cw * w * look.cropLeft / 100f, top + ch * h * look.cropTop / 100f,
+            left + cw * w * (100 - look.cropRight) / 100f, top + ch * h * (100 - look.cropBottom) / 100f, clear,
+        )
+    }
+
+    override fun getBitmap(presentationTimeUs: Long) = bitmap
+}
+
 /**
- * Ekspor potongan pertama: video utama (rasio [content] di dalam bingkai) diperbesar dan digeser supaya
- * mengisi kotaknya. Yang meluber tertutup potongan lain, karena kotak-kotaknya memenuhi bingkai.
+ * Ekspor potongan pertama, langkah 2: skala, putar, dan geser ke kotaknya. Yang meluber tertutup
+ * potongan lain, karena kotak-kotaknya memenuhi bingkai.
  */
 fun splitHost(host: EditParts.Part, content: Float): MatrixTransformation = object : MatrixTransformation {
     private val matrix = Matrix()
 
     override fun configure(inputWidth: Int, inputHeight: Int): Size {
         val box = SplitLayout.boxes(host.cells.size + 1, host.layout)[0]
-        val frame = inputWidth.toFloat() / inputHeight
-        // Letak video utama di dalam bingkai (utuh, di tengah).
-        val cw = if (content > frame) 1f else content / frame
-        val ch = if (content > frame) frame / content else 1f
-        val cell = frame * box.w / box.h
-        val seen = SplitLayout.visible(content, cell, host.look.scaleX, host.look.moveX, host.look.moveY)
-        val from = RectF(
-            (1f - cw) / 2 + seen.x * cw, (1f - ch) / 2 + seen.y * ch,
-            (1f - cw) / 2 + (seen.x + seen.w) * cw, (1f - ch) / 2 + (seen.y + seen.h) * ch,
-        )
-        // Koordinat Media3: -1..1, sumbu y ke atas.
-        fun ndc(left: Float, top: Float, right: Float, bottom: Float) =
-            RectF(left * 2 - 1, 1 - bottom * 2, right * 2 - 1, 1 - top * 2)
-        matrix.setRectToRect(
-            ndc(from.left, from.top, from.right, from.bottom),
-            ndc(box.x, box.y, box.x + box.w, box.y + box.h),
-            Matrix.ScaleToFit.FILL,
-        )
+        val w = inputWidth.toFloat()
+        val h = inputHeight.toFloat()
+        val (cw, ch) = fitted(content, w / h)
+        val cellW = box.w * w
+        val cellH = box.h * h
+        val fill = maxOf(cellW / (cw * w), cellH / (ch * h))
+        val look = host.look
+        // Koordinat Media3 (-1..1, y ke atas) ke piksel, diolah, lalu kembali.
+        matrix.setScale(w / 2, -h / 2)
+        matrix.postScale(fill * look.scaleX / 100f, fill * look.scaleY / 100f)
+        matrix.postRotate(look.angle.toFloat())
+        matrix.postTranslate(box.x * w + cellW * (0.5f + look.moveX / 100f), box.y * h + cellH * (0.5f + look.moveY / 100f))
+        matrix.postTranslate(-w / 2, -h / 2)
+        matrix.postScale(2 / w, -2 / h)
         return Size(inputWidth, inputHeight)
     }
 
@@ -224,22 +236,8 @@ class SplitOverlay(
     }
 
     private fun draw(frame: Bitmap) {
-        val look = cell.look
-        val turn = Matrix().apply {
-            postScale(if (look.flip) -1f else 1f, 1f)
-            postRotate(look.rotation.toFloat())
-        }
-        val source = if (look.rotation == 0 && !look.flip) frame
-        else Bitmap.createBitmap(frame, 0, 0, frame.width, frame.height, turn, true)
-        val seen = SplitLayout.visible(
-            source.width.toFloat() / source.height, bitmap.width.toFloat() / bitmap.height,
-            look.scaleX, look.moveX, look.moveY,
-        )
-        val from = android.graphics.Rect(
-            (seen.x * source.width).toInt(), (seen.y * source.height).toInt(),
-            ((seen.x + seen.w) * source.width).toInt(), ((seen.y + seen.h) * source.height).toInt(),
-        )
-        Canvas(bitmap).drawBitmap(source, from, android.graphics.Rect(0, 0, bitmap.width, bitmap.height), paint)
+        bitmap.eraseColor(0xFF000000.toInt())
+        drawInCell(Canvas(bitmap), frame, RectF(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat()), cell.look, paint)
     }
 
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = position

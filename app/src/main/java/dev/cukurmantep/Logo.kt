@@ -12,6 +12,8 @@ import androidx.media3.common.util.Size
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlaySettings
 import dev.cukurmantep.plan.AssetLayout
+import android.graphics.RectF
+import dev.cukurmantep.plan.EditParts
 import dev.cukurmantep.plan.Span
 import dev.cukurmantep.plan.SplitLayout
 import java.io.File
@@ -38,6 +40,7 @@ object Ornaments {
         val span: Span = Span(),
         val boxW: Float = 1f,
         val boxH: Float = 1f,
+        val look: EditParts.Look = EditParts.Look(),
     )
     class Placed(
         val uri: String, val bitmap: Bitmap, var corner: Int, val size: Int, var x: Float, var y: Float,
@@ -48,6 +51,7 @@ object Ornaments {
         val track: Int = Layers.IMAGE,
         val boxW: Float = 1f,
         val boxH: Float = 1f,
+        val look: EditParts.Look = EditParts.Look(),
     ) {
         private var frame: Bitmap? = null
 
@@ -74,13 +78,14 @@ object Ornaments {
                 p.getOrNull(3)?.toFloatOrNull() ?: 0.5f, p.getOrNull(4)?.toFloatOrNull() ?: 0.5f,
                 Span(p.getOrNull(5)?.toLongOrNull() ?: 0L, p.getOrNull(6)?.toLongOrNull() ?: Span.OPEN),
                 p.getOrNull(7)?.toFloatOrNull() ?: 1f, p.getOrNull(8)?.toFloatOrNull() ?: 1f,
+                readLook(p.getOrNull(9)),
             )
         }
     }
 
     private fun store(context: Context, entries: List<Entry>) {
         ProjectFiles.prefs(context).edit()
-            .putString(KEY, entries.joinToString("\n") { "${it.corner}\t${it.size}\t${it.uri}\t${it.x}\t${it.y}\t${it.span.start}\t${it.span.end}\t${it.boxW}\t${it.boxH}" }).apply()
+            .putString(KEY, entries.joinToString("\n") { "${it.corner}\t${it.size}\t${it.uri}\t${it.x}\t${it.y}\t${it.span.start}\t${it.span.end}\t${it.boxW}\t${it.boxH}\t${writeLook(it.look)}" }).apply()
     }
 
     private fun migrate(context: Context) {
@@ -149,7 +154,7 @@ object Ornaments {
         return list(context).filter(wanted).mapNotNull { e ->
             val f = file(context, e.uri)
             bitmaps.getOrPut(source(e.uri)) { decode(f) }
-                ?.let { Placed(e.uri, it, e.corner, e.size, e.x, e.y, movie(f), e.span, track(context, e.uri), e.boxW, e.boxH) }
+                ?.let { Placed(e.uri, it, e.corner, e.size, e.x, e.y, movie(f), e.span, track(context, e.uri), e.boxW, e.boxH, e.look) }
         }
     }
 
@@ -164,13 +169,22 @@ object Ornaments {
         return AssetLayout.Box(left, top, w.coerceAtLeast(1), h.coerceAtLeast(1))
     }
 
-    /** Daerah gambar yang dipakai: di petak layar bagi dipotong tengah supaya petaknya penuh. */
-    fun crop(item: Placed, box: AssetLayout.Box): Rect {
-        val w = item.bitmap.width
-        val h = item.bitmap.height
-        if (item.corner != CELL) return Rect(0, 0, w, h)
-        val seen = SplitLayout.visible(w.toFloat() / h, box.width.toFloat() / box.height, 100, 0, 0)
-        return Rect((seen.x * w).toInt(), (seen.y * h).toInt(), ((seen.x + seen.w) * w).toInt(), ((seen.y + seen.h) * h).toInt())
+    private fun writeLook(l: EditParts.Look) = listOf(
+        l.scaleX, l.scaleY, l.angle, l.moveX, l.moveY, l.cropLeft, l.cropTop, l.cropRight, l.cropBottom,
+        l.rotation, if (l.flip) 1 else 0,
+    ).joinToString(",")
+
+    private fun readLook(raw: String?): EditParts.Look {
+        val n = raw.orEmpty().split(',').mapNotNull { it.toIntOrNull() }
+        if (n.size != 11) return EditParts.Look()
+        return EditParts.Look(
+            scaleX = n[0], scaleY = n[1], angle = n[2], moveX = n[3], moveY = n[4],
+            cropLeft = n[5], cropTop = n[6], cropRight = n[7], cropBottom = n[8], rotation = n[9], flip = n[10] == 1,
+        )
+    }
+
+    fun setLook(context: Context, key: String, look: EditParts.Look) {
+        store(context, list(context).map { if (it.uri == key) it.copy(look = look) else it })
     }
 
     /** Layar bagi untuk klip gambar: urut sesuai [keys], tampil bersamaan selama klip pilihan pertama. */
@@ -180,7 +194,7 @@ object Ornaments {
         val boxes = SplitLayout.boxes(keys.size, layout)
         store(context, entries.map { e ->
             val box = boxes.getOrNull(keys.indexOf(e.uri)) ?: return@map e
-            e.copy(corner = CELL, x = box.x, y = box.y, boxW = box.w, boxH = box.h, span = span)
+            e.copy(corner = CELL, x = box.x, y = box.y, boxW = box.w, boxH = box.h, span = span, look = EditParts.Look())
         })
     }
 
@@ -216,11 +230,12 @@ class OrnamentOverlay(
 
     override fun configure(videoSize: Size) {
         val box = Ornaments.box(item, videoSize.width, videoSize.height)
-        bitmap = if (item.movie != null) Bitmap.createBitmap(box.width, box.height, Bitmap.Config.ARGB_8888)
-        else Ornaments.crop(item, box).let { from ->
-            val part = Bitmap.createBitmap(item.bitmap, from.left, from.top, from.width(), from.height())
-            Bitmap.createScaledBitmap(part, box.width, box.height, true)
+        bitmap = when {
+            item.corner == Ornaments.CELL || item.movie != null ->
+                Bitmap.createBitmap(box.width, box.height, Bitmap.Config.ARGB_8888)
+            else -> Bitmap.createScaledBitmap(item.bitmap, box.width, box.height, true)
         }
+        if (item.movie == null && item.corner == Ornaments.CELL) paintInto(item.bitmap)
         // Sudut kiri atas gambar ditaruh di titik (left, top) video.
         position = OverlaySettings.Builder()
             .setBackgroundFrameAnchor(box.left * 2f / videoSize.width - 1f, 1f - box.top * 2f / videoSize.height)
@@ -228,18 +243,24 @@ class OrnamentOverlay(
             .build()
     }
 
+    private fun paintInto(picture: Bitmap) {
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+        if (item.corner == Ornaments.CELL) {
+            bitmap.eraseColor(0xFF000000.toInt())
+            drawInCell(canvas, picture, RectF(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat()), item.look, paint)
+        } else {
+            bitmap.eraseColor(0)
+            canvas.drawBitmap(picture, null, Rect(0, 0, bitmap.width, bitmap.height), paint)
+        }
+    }
+
     override fun getBitmap(presentationTimeUs: Long): Bitmap {
         var ms = presentationTimeUs / 1000
         if (window != null) {
             ms = window.since(presentationTimeUs) ?: return empty
         }
-        if (item.movie != null) {
-            bitmap.eraseColor(0)
-            Canvas(bitmap).drawBitmap(
-                item.at(ms), Ornaments.crop(item, Ornaments.box(item, bitmap.width, bitmap.height).copy(width = bitmap.width, height = bitmap.height)),
-                Rect(0, 0, bitmap.width, bitmap.height), Paint(Paint.FILTER_BITMAP_FLAG),
-            )
-        }
+        if (item.movie != null) paintInto(item.at(ms))
         return bitmap
     }
 

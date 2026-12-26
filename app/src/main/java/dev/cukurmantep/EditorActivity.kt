@@ -122,6 +122,8 @@ class EditorActivity : Activity() {
             screen.animate(position())
             screen.extras.sync(player.isPlaying && speeds[speed] == 1f, position())
             syncCells()
+            // Posisi putar pindah ke layar bagi gambar lain: bingkai sentuhnya ikut.
+            if (!resultsHidden && rightTool == SPLIT && imageGroup().map { it.uri } != shownImages) refreshResults()
             tracks.sync(player.isPlaying && speeds[speed] == 1f, position())
             ui.postDelayed(this, 200)
         }
@@ -134,6 +136,26 @@ class EditorActivity : Activity() {
     private val lengths = HashMap<Uri, Long>()
 
     private lateinit var splitTouch: SplitEditor
+    private var editImages = false
+    private var imageCell = 0
+    private var shownImages = emptyList<String>()
+
+    /** Klip gambar satu layar bagi yang sedang tampil di posisi putar. */
+    private fun imageGroup(): List<Ornaments.Entry> {
+        val total = EditParts.total(history.parts)
+        val cells = Ornaments.list(this).filter { it.corner == Ornaments.CELL }
+        val first = cells.firstOrNull { it.span.visible(position(), total) } ?: return emptyList()
+        val track = Ornaments.track(this, first.uri)
+        return cells.filter { it.span == first.span && Ornaments.track(this, it.uri) == track }
+    }
+
+    private fun saveImageLook(key: String, look: EditParts.Look) {
+        Ornaments.setLook(this, key, look)
+        screen.reload()
+        screen.cellDraft = null
+        screen.show("")
+        refreshResults()
+    }
     /** Pengaturan potongan yang sedang diseret, belum disimpan. */
     private var draft: EditParts.Part? = null
 
@@ -176,15 +198,26 @@ class EditorActivity : Activity() {
         screen.addView(frame, ViewGroup.LayoutParams(-1, -1))
         splitTouch = SplitEditor(
             this, screen,
-            { cell -> splitCell = cell; refreshResults() },
-            { cell, look ->
-                draft = EditParts.cellLook(history.parts, selected, cell) { look }.getOrNull(selected)
-                applyPart()
-                syncCells()
+            { cell ->
+                if (editImages) imageCell = cell else splitCell = cell
+                refreshResults()
             },
             { cell, look ->
-                draft = null
-                change(EditParts.cellLook(history.parts, selected, cell) { look })
+                if (editImages) {
+                    imageGroup().getOrNull(cell)?.let { screen.cellDraft = it.uri to look }
+                } else {
+                    draft = EditParts.cellLook(history.parts, selected, cell) { look }.getOrNull(selected)
+                    applyPart()
+                    syncCells()
+                }
+            },
+            { cell, look ->
+                if (editImages) {
+                    imageGroup().getOrNull(cell)?.let { saveImageLook(it.uri, look) }
+                } else {
+                    draft = null
+                    change(EditParts.cellLook(history.parts, selected, cell) { look })
+                }
             },
         )
         splitTouch.visibility = View.GONE
@@ -1415,10 +1448,27 @@ class EditorActivity : Activity() {
             if (!resultsHidden && rightTool == ADJUST && part != null && part.cells.isEmpty() && !ExportState.running) View.VISIBLE
             else View.GONE
         part?.let { frame.look = it.look }
-        val splitting = !resultsHidden && rightTool == SPLIT && !timeline.picking &&
-            part != null && part.cells.isNotEmpty() && !ExportState.running
-        splitTouch.visibility = if (splitting) View.VISIBLE else View.GONE
-        if (splitting && part != null) splitTouch.show(part, splitCell)
+        val open = !resultsHidden && rightTool == SPLIT && !timeline.picking && !ExportState.running
+        val images = imageGroup()
+        shownImages = images.map { it.uri }
+        val video = part != null && part.cells.isNotEmpty()
+        if (!video) editImages = images.isNotEmpty()
+        else if (images.isEmpty()) editImages = false
+        splitTouch.visibility = if (open && (video || editImages)) View.VISIBLE else View.GONE
+        if (!open) return
+        if (editImages) {
+            splitTouch.show(
+                images.map { SplitLayout.Box(it.x, it.y, it.boxW, it.boxH) }, images.map { it.look },
+                images.map { screen.imageRatio(it.uri) }, imageCell,
+            )
+        } else if (part != null && video) {
+            splitTouch.show(
+                SplitLayout.boxes(part.cells.size + 1, part.layout),
+                listOf(part.look) + part.cells.map { it.look },
+                listOf(screen.videoRatio) + part.cells.indices.map { screen.cells.ratio(it) },
+                splitCell,
+            )
+        }
     }
 
     /** Bilah kanan hanya menampilkan satu pengaturan pada satu waktu. */
@@ -1473,7 +1523,7 @@ class EditorActivity : Activity() {
         if (!timeline.picking) {
             // Klip yang sudah dibagi: tekan sekali untuk membuka pengaturannya lagi.
             val open = !resultsHidden && rightTool == SPLIT
-            if (!open && history.parts.getOrNull(selected)?.cells?.isNotEmpty() == true) {
+            if (!open && (history.parts.getOrNull(selected)?.cells?.isNotEmpty() == true || imageGroup().isNotEmpty())) {
                 rightTool = SPLIT
                 resultsHidden = false
                 refreshResults()
@@ -1491,6 +1541,10 @@ class EditorActivity : Activity() {
                 .setTitle("Split ${images.size} gambar")
                 .setItems(SplitLayout.names(images.size).toTypedArray()) { _, layout ->
                     Ornaments.arrange(this, images, layout)
+                    editImages = true
+                    imageCell = 0
+                    Ornaments.list(this).firstOrNull { it.uri == images.first() }
+                        ?.let { seek(it.span.startIn(EditParts.total(history.parts))) }
                     setPicking(false)
                     updateLanes()
                     redraw()
@@ -1558,6 +1612,24 @@ class EditorActivity : Activity() {
             box.addView(label("Klip ${at + 1} bagian dari gabungan."))
             box.addView(button("Lepas gabungan") { edit(EditParts.unjoin(history.parts, at), "") })
         }
+        val images = imageGroup()
+        val video = part != null && part.cells.isNotEmpty()
+        if (video && images.isNotEmpty()) {
+            box.addView(button(if (editImages) "Atur: gambar (ketuk untuk video)" else "Atur: video (ketuk untuk gambar)") {
+                editImages = !editImages
+                refreshResults()
+                updateRight()
+            })
+        }
+        if (images.isNotEmpty() && (editImages || !video)) {
+            imageCell = imageCell.coerceIn(0, images.lastIndex)
+            box.addView(label("Layar bagi gambar"))
+            cellPicker(box, images.size, imageCell) { imageCell = it }
+            val entry = images[imageCell]
+            cellControls(box, entry.look) { saveImageLook(entry.uri, it) }
+            if (history.parts.size > 1 || images.size > 1) box.addView(button("Pilih klip lain") { setPicking(true) })
+            return
+        }
         if (part == null || part.cells.isEmpty()) {
             box.addView(label("Tekan Split, pilih klip, lalu tekan Split lagi."))
             return
@@ -1572,45 +1644,10 @@ class EditorActivity : Activity() {
             box.addView(b)
         }
         splitCell = splitCell.coerceIn(0, count - 1)
-        var row = LinearLayout(this)
-        for (i in 0 until count) {
-            // Empat tombol per baris supaya tetap terbaca.
-            if (i % 4 == 0) {
-                row = LinearLayout(this)
-                box.addView(row)
-            }
-            val b = button(if (count > 3) "${i + 1}" else "Potongan ${i + 1}") {
-                splitCell = i
-                refreshResults()
-            }
-            dark(b, i == splitCell)
-            b.textSize = 11f
-            row.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
-        }
+        cellPicker(box, count, splitCell) { splitCell = it }
         val look = if (splitCell == 0) part.look else part.cells[splitCell - 1].look
         fun set(edit: (EditParts.Look) -> EditParts.Look) = change(EditParts.cellLook(history.parts, at, splitCell, edit))
-        box.addView(label("Di pratinjau: ketuk potongan, geser untuk posisi, cubit atau tarik sudut untuk skala."))
-        box.addView(slider("Skala (%)", 100, 400, look.scaleX) { v -> set { it.copy(scaleX = v, scaleY = v) } })
-        box.addView(slider("Geser datar", -100, 100, look.moveX) { v -> set { it.copy(moveX = v) } })
-        box.addView(slider("Geser tegak", -100, 100, look.moveY) { v -> set { it.copy(moveY = v) } })
-        fun field(value: Int) = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
-            isSingleLine = true
-            setText(value.toString())
-        }
-        val fields = listOf(field(look.scaleX), field(look.moveX), field(look.moveY))
-        box.addView(label("Skala (100 s/d 400), X dan Y (-100 s/d 100)"))
-        val inputs = LinearLayout(this)
-        fields.forEach { inputs.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
-        box.addView(inputs)
-        box.addView(button("Pakai angka") {
-            fun read(i: Int, fallback: Int) = fields[i].text.toString().toIntOrNull() ?: fallback
-            val s = read(0, look.scaleX).coerceIn(100, 400)
-            val x = read(1, look.moveX).coerceIn(-100, 100)
-            val y = read(2, look.moveY).coerceIn(-100, 100)
-            set { it.copy(scaleX = s, scaleY = s, moveX = x, moveY = y) }
-        })
-        box.addView(button("Reset potongan ini") { set { it.copy(scaleX = 100, scaleY = 100, moveX = 0, moveY = 0) } })
+        cellControls(box, look) { next -> set { next } }
         if (history.parts.size > 1) box.addView(button("Pilih klip lain") { setPicking(true) })
         box.addView(slider("Terang", -50, 50, look.brightness) { v -> set { it.copy(brightness = v) } })
         box.addView(slider("Kontras", -50, 50, look.contrast) { v -> set { it.copy(contrast = v) } })
@@ -1620,6 +1657,53 @@ class EditorActivity : Activity() {
         })
         box.addView(label("Lama mengikuti klip terpendek. Semua suara yang nyala dicampur."))
         box.addView(button("Pisahkan lagi") { edit(EditParts.unsplit(history.parts, at), "") })
+    }
+
+    /** Tombol pilih petak, empat per baris. */
+    private fun cellPicker(box: LinearLayout, count: Int, current: Int, pick: (Int) -> Unit) {
+        var row = LinearLayout(this)
+        for (i in 0 until count) {
+            if (i % 4 == 0) {
+                row = LinearLayout(this)
+                box.addView(row)
+            }
+            val b = button(if (count > 3) "${i + 1}" else "Potongan ${i + 1}") {
+                pick(i)
+                refreshResults()
+            }
+            dark(b, i == current)
+            b.textSize = 11f
+            row.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+    }
+
+    /** Pengaturan isi satu petak, sama untuk video dan gambar. */
+    private fun cellControls(box: LinearLayout, look: EditParts.Look, set: (EditParts.Look) -> Unit) {
+        box.addView(label("Di pratinjau: geser isi, sudut atau cubit untuk skala, titik sisi untuk potong, bulatan atas untuk putar."))
+        box.addView(slider("Skala (%)", 20, 400, look.scaleX) { v ->
+            set(look.copy(scaleX = v, scaleY = (look.scaleY * v / look.scaleX.coerceAtLeast(1)).coerceIn(20, 400)))
+        })
+        box.addView(slider("Rotasi (derajat)", -180, 180, look.angle) { v -> set(look.copy(angle = v)) })
+        box.addView(button("Putar 90\u00b0") { set(look.copy(rotation = (look.rotation + 90) % 360)) })
+        box.addView(button("Balik arah") { set(look.copy(flip = !look.flip)) })
+        fun field(value: Int) = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+            isSingleLine = true
+            setText(value.toString())
+        }
+        val fields = listOf(field(look.scaleX), field(look.moveX), field(look.moveY))
+        box.addView(label("Skala (20 s/d 400), X dan Y (-200 s/d 200)"))
+        val inputs = LinearLayout(this)
+        fields.forEach { inputs.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
+        box.addView(inputs)
+        box.addView(button("Pakai angka") {
+            fun read(i: Int, fallback: Int) = fields[i].text.toString().toIntOrNull() ?: fallback
+            val s = read(0, look.scaleX).coerceIn(20, 400)
+            set(look.copy(scaleX = s, scaleY = s, moveX = read(1, look.moveX).coerceIn(-200, 200), moveY = read(2, look.moveY).coerceIn(-200, 200)))
+        })
+        box.addView(button("Reset potongan ini") {
+            set(EditParts.Look(speed = look.speed, volume = look.volume, brightness = look.brightness, contrast = look.contrast, saturation = look.saturation))
+        })
     }
 
     private fun redraw() {

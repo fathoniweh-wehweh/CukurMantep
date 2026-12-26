@@ -467,10 +467,12 @@ class ExportService : Service() {
             val editor = job.parts != null
             val split = part?.takeIf { it.cells.isNotEmpty() && output != null }
             // Di layar bagi, ukuran dan geser berlaku di dalam kotak, bukan untuk seluruh bingkai.
-            val picture = if (split == null) look else look.copy(scaleX = 100, scaleY = 100, moveX = 0, moveY = 0)
+            val picture = if (split == null) look else look.copy(scaleX = 100, scaleY = 100, angle = 0, moveX = 0, moveY = 0, cropLeft = 0, cropTop = 0, cropRight = 0, cropBottom = 0)
             effects.addAll(if (editor) pictureEffects(picture, output, from) else frameEffects())
             if (split != null && output != null) {
-                effects += splitHost(split, contentRatio(split.look, output, from))
+                val content = contentRatio(split.look, output, from)
+                effects += OverlayEffect(listOf(SplitHostMask(split.look, content)))
+                effects += splitHost(split, content)
                 if (Layers.on(this, Layers.VIDEO)) {
                     val boxes = SplitLayout.boxes(split.cells.size + 1, split.layout)
                     split.cells.forEachIndexed { i, cell ->
