@@ -114,7 +114,7 @@ class EditTimelineView(context: Context) : View(context) {
     /** Buang trek [row]; untuk trek video, bagian nomor [part]. */
     var onDelete: (row: Int, part: Int) -> Unit = { _, _ -> }
     /** Aset pustaka dijatuhkan; [slot] posisi sisip bila berupa video. */
-    var onDropAsset: (MediaLibrary.Item, Int, Long) -> Unit = { _, _, _ -> }
+    var onDropAsset: (MediaLibrary.Item, Int, Long, Int?) -> Unit = { _, _, _, _ -> }
 
     var onDropLayer: (MediaLibrary.Item) -> Unit = {}
     /** Tepi klip selesai digeser; waktu dalam video sumber. */
@@ -182,13 +182,21 @@ class EditTimelineView(context: Context) : View(context) {
     private fun rows(): List<Row> {
         val list = ArrayList<Row>()
         for (id in Layers.overlayOrder(context)) {
-            if (clips.none { it.row == id } && !(id == Layers.TEXT && hasText)) continue
-            list += Row(id, if (id == Layers.TEXT) "Teks" else if (id == Layers.ANIM) "Animasi" else "Gambar")
+            val extra = id in Layers.extras(context)
+            if (!extra && clips.none { it.row == id } && !(id == Layers.TEXT && hasText)) continue
+            val kind = Layers.kind(id)
+            val name = if (kind == Layers.TEXT) "Teks" else if (kind == Layers.ANIM) "Animasi" else "Gambar"
+            val number = Layers.extras(context).filter { Layers.kind(it) == kind }.indexOf(id) + 2
+            list += Row(id, if (extra) "$name $number" else name)
         }
         val order = Layers.order(context)
         fun rank(id: Int) = order.indexOf(id).let { if (it < 0) Int.MAX_VALUE else it }
         if (VideoLayers.multi(context)) {
             VideoLayers.list(context).sortedBy { rank(it.id) }.forEach { list += Row(it.id, VideoLayers.name(context, it.id)) }
+        }
+        // Trek video kosong menunggu video ditarik ke sana.
+        if (VideoLayers.multi(context)) {
+            Layers.extras(context).filter { Layers.kind(it) == Layers.VIDEO }.forEach { list += Row(it, "Video baru") }
         }
         if (parts.isNotEmpty()) list += Row(Layers.VIDEO, "Video 1")
         Layers.rows(context).sortedBy { rank(it) }.forEach { list += Row(it, Layers.name(context, it)) }
@@ -354,7 +362,7 @@ class EditTimelineView(context: Context) : View(context) {
             canvas.drawRect(0f, y + lane - density, end, y + lane, paint)
             paint.color = color("#DCE7F2")
             canvas.drawText(fit(row.name, 56 * density), 6 * density, middle, paint)
-            if (row.id >= Layers.VIDEO && !Layers.isOverlay(row.id)) {
+            if (row.id >= Layers.VIDEO && !Layers.isOverlay(row.id) && row.name != "Video baru") {
                 val volume = Layers.volume(context, row.id)
                 paint.color = color("#16202A")
                 canvas.drawRoundRect(64 * density, y + 3 * density, 102 * density, y + lane - 4 * density, 6 * density, 6 * density, paint)
@@ -374,8 +382,7 @@ class EditTimelineView(context: Context) : View(context) {
                 canvas.drawText(fit(text, to - maxOf(from, label) - 8 * density), maxOf(from, label) + 4 * density, middle, paint)
                 canvas.restore()
             }
-            when (row.id) {
-                Layers.IMAGE, Layers.TEXT, Layers.ANIM -> drawClips(canvas, row.id, y, on)
+            if (Layers.isOverlay(row.id)) drawClips(canvas, row.id, y, on) else when (row.id) {
                 Layers.VIDEO -> parts.forEachIndexed { n, p ->
                     val left = xOf(EditParts.offset(parts, n))
                     val right = xOf(EditParts.offset(parts, n) + p.length)
@@ -397,7 +404,7 @@ class EditTimelineView(context: Context) : View(context) {
                         )
                     }
                 }
-                else -> if (row.name.startsWith("Video")) bar(label, end, "#0F5F58", "Layer")
+                else -> if (row.name.startsWith("Video")) bar(label, end, "#0F5F58", if (row.name == "Video baru") "Tarik video ke sini" else "Layer")
                     else drawClips(canvas, row.id, y, on)
             }
         }
@@ -467,7 +474,7 @@ class EditTimelineView(context: Context) : View(context) {
         canvas.save()
         canvas.clipRect(label, header, width.toFloat(), height - bin)
         val total = EditParts.total(parts)
-        val fill = if (row == Layers.TEXT) "#7A5E1C" else if (row == Layers.ANIM) "#6A3D7A" else "#2B5C8A"
+        val fill = if (Layers.kind(row) == Layers.TEXT) "#7A5E1C" else if (Layers.kind(row) == Layers.ANIM) "#6A3D7A" else "#2B5C8A"
         // Yang terpilih digambar terakhir supaya pegangannya tidak tertutup.
         val numbers = clips.filter { it.row == row }.sortedBy { it.span.startIn(total) }.map { it.key }
         for (b in boxes(row).sortedBy { it.clip.key == clipKey }) {
@@ -478,7 +485,7 @@ class EditTimelineView(context: Context) : View(context) {
             canvas.drawRect(b.left, top, b.right, bottom, paint)
             paint.textSize = minOf(11 * density, b.bottom - b.top)
             paint.color = color(if (order >= 0) "#0B1218" else if (on) "#DCE7F2" else "#8A9AAB")
-            val number = if (!picking || row == Layers.TEXT) "" else if (order >= 0) "\u25cf ${order + 1}  " else "${numbers.indexOf(b.clip.key) + 1}. "
+            val number = if (!picking || Layers.kind(row) == Layers.TEXT) "" else if (order >= 0) "\u25cf ${order + 1}  " else "${numbers.indexOf(b.clip.key) + 1}. "
             val text = "$number${b.clip.name} \u00b7 ${seconds(b.span.endIn(total) - b.span.startIn(total))}"
             val start = maxOf(b.left, label) + 4 * density
             canvas.drawText(fit(text, b.right - start - 4 * density), start, (top + bottom) / 2 + paint.textSize * 0.36f, paint)
@@ -783,7 +790,7 @@ class EditTimelineView(context: Context) : View(context) {
                     if (overTrash(event.x, event.y)) onDelete(row, pressedPart)
                     else if (row == Layers.VIDEO && event.y < height - bin) onReorder(pressedPart, EditParts.slotAt(parts, timeAt(event.x)))
                 } else if (picking && !scrubbing && !scrolling && downX >= label &&
-                    rowAt(downY)?.let { Layers.isOverlay(it.id) && it.id != Layers.TEXT } == true
+                    rowAt(downY)?.let { Layers.isOverlay(it.id) && Layers.kind(it.id) != Layers.TEXT } == true
                 ) {
                     val all = rows()
                     val at = rowAt(downY)!!
@@ -845,7 +852,13 @@ class EditTimelineView(context: Context) : View(context) {
         val (x, y) = local(rawX, rawY) ?: return
         if (ExportState.running) return
         if (item.kind == MediaLibrary.VIDEO && parts.isNotEmpty() && rowAt(y)?.id != Layers.VIDEO) onDropLayer(item)
-        else onDropAsset(item, EditParts.slotAt(parts, timeAt(x)), timeAt(x))
+        else onDropAsset(item, EditParts.slotAt(parts, timeAt(x)), timeAt(x), rowAt(y)?.id)
+    }
+
+    /** Waktu dan trek di bawah jari; null bila di luar timeline. */
+    fun spot(rawX: Float, rawY: Float): Pair<Long, Int?>? {
+        val (x, y) = local(rawX, rawY) ?: return null
+        return timeAt(x) to rowAt(y)?.id
     }
 }
 

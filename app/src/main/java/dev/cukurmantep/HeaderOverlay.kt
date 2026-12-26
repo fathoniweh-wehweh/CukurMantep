@@ -21,6 +21,7 @@ class HeaderOverlay(
     private val anim: Int = TextAnim.NONE,
     private val shown: Long = 0,
     private val textId: Int = 0,
+    private val fx: Fx.Pair2? = null,
 ) : BitmapOverlay() {
     private var size: Size? = null
     private var lastStep = -1
@@ -53,7 +54,14 @@ class HeaderOverlay(
         return checkNotNull(moving)
     }
 
-    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = position
+    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+        val full = bitmap ?: return position
+        val box = size ?: return position
+        if (fx == null || fx.none) return position
+        val since = window?.since(presentationTimeUs) ?: return position
+        val (left, top) = place(style, full, box.width, box.height)
+        return Fx.settings(left, top, full.width, full.height, box.width, box.height, Fx.state(fx, since, shown))
+    }
 
     companion object {
         /** Jarak teks dari tepi atas pada posisi "Atas". */

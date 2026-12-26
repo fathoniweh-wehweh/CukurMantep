@@ -21,10 +21,37 @@ object Layers {
 
     /** Trek gambar, teks, dan animasi: satu-satunya yang boleh ditukar posisinya. Urutan bawaan, dari atas. */
     private val OVERLAYS = listOf(TEXT, IMAGE, ANIM)
-    fun isOverlay(id: Int) = id in OVERLAYS
+    fun isOverlay(id: Int) = kind(id) in OVERLAYS
+
+    /** Jenis trek suara tambahan yang dibuat lewat "Trek baru". */
+    const val SOUND = 4
+    private const val EXTRA = 1000
+
+    /** Trek buatan pengguna bernomor 1000 ke atas; angka terakhirnya jenis trek. */
+    fun kind(id: Int) = if (id >= EXTRA) id % 10 else id
+
+    fun extras(c: Context): List<Int> =
+        prefs(c).getString("lyr_extra", "")!!.split(",").mapNotNull { it.toIntOrNull() }
+
+    fun addTrack(c: Context, kind: Int): Int {
+        val n = prefs(c).getInt("lyr_next_track", 0)
+        val id = EXTRA + n * 10 + kind
+        prefs(c).edit().putInt("lyr_next_track", n + 1)
+            .putString("lyr_extra", (extras(c) + id).joinToString(",")).apply()
+        return id
+    }
+
+    fun removeTrack(c: Context, id: Int) {
+        prefs(c).edit().putString("lyr_extra", (extras(c) - id).joinToString(",")).apply()
+    }
 
     /** Urutan trek tempelan dari atas; yang di atas tampil paling depan. */
-    fun overlayOrder(c: Context): List<Int> = (order(c).filter { it in OVERLAYS } + OVERLAYS).distinct()
+    fun overlayOrder(c: Context): List<Int> {
+        val extra = extras(c).filter { isOverlay(it) }
+        val known = order(c).filter { it in OVERLAYS || it in extra }
+        // Trek baru yang belum pernah ditukar berada paling atas.
+        return (extra.filter { it !in known }.reversed() + known + OVERLAYS).distinct()
+    }
 
     /**
      * Satu klip musik (diulang) atau sound (sekali putar). Klip hasil potong memakai [row] yang sama,
@@ -55,12 +82,13 @@ object Layers {
         .apply()
 
     /** Trek baru mulai di posisi [at]; [length] = lama file. Mengembalikan nomor klipnya. */
-    fun add(c: Context, music: Boolean, uri: Uri, at: Long, length: Long): Int {
+    fun add(c: Context, music: Boolean, uri: Uri, at: Long, length: Long, row: Int? = null): Int {
         val id = prefs(c).getInt("lyr_next", 10)
-        prefs(c).edit().putInt("lyr_next", id + 1).putInt("lyr_vol$id", if (music) 40 else 100).apply()
+        prefs(c).edit().putInt("lyr_next", id + 1).apply()
+        if (row == null || audio(c).none { it.row == row }) setVolume(c, row ?: id, if (music) 40 else 100)
         // Musik diulang sampai akhir video; sound selama filenya.
         val end = if (music || length <= 0) Span.OPEN else at + length
-        store(c, audio(c) + Audio(id, music, uri, id, AudioPiece(Span(at, end))))
+        store(c, audio(c) + Audio(id, music, uri, row ?: id, AudioPiece(Span(at, end))))
         return id
     }
 
@@ -87,7 +115,7 @@ object Layers {
     /** Buang satu trek beserta semua klipnya. */
     fun removeRow(c: Context, row: Int) = store(c, audio(c).filter { it.row != row })
 
-    fun rows(c: Context): List<Int> = audio(c).map { it.row }.distinct()
+    fun rows(c: Context): List<Int> = (audio(c).map { it.row } + extras(c).filter { kind(it) == SOUND }).distinct()
 
     fun name(c: Context, row: Int) = "Audio " + (rows(c).indexOf(row) + 1)
 

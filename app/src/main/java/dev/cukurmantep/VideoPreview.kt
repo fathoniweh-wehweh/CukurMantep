@@ -208,11 +208,18 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         if (dragged != null) return
         val moved = ms != time
         time = ms
-        if (state() != onScreen || moved && typing() || gif && moved && placed.any { it.movie != null && shows(it) }) render()
+        if (state() != onScreen || moved && typing() || gif && moved && placed.any { it.movie != null && shows(it) } || moved && fx.isNotEmpty()) render()
     }
 
+    private var fx = emptyMap<String, Fx.Pair2>()
+
     private fun shows(item: Ornaments.Placed) =
-        (if (item.track == Layers.ANIM) showAnim else showImages) && (total <= 0 || item.span.visible(time, total))
+        (if (item.track == Layers.ANIM) showAnim else if (item.track == Layers.IMAGE) showImages else Layers.on(context, item.track)) &&
+            (total <= 0 || item.span.visible(time, total))
+
+    private fun fxState(key: String, span: dev.cukurmantep.plan.Span): Fx.State =
+        if (total <= 0) Fx.State()
+        else Fx.state(fx[key], time - span.startIn(total), span.endIn(total) - span.startIn(total))
 
     private var lastAnim = listOf<Int>()
 
@@ -249,6 +256,7 @@ class VideoPreview(context: Context) : FrameLayout(context) {
     /** Baca ulang gambar dan bingkai setelah pengaturan berubah. */
     fun reload() {
         placed = Ornaments.load(context)
+        fx = Fx.all(context)
         subtitle = SubtitleStyle.load(context)
         header = SubtitleStyle.load(context, SubtitleStyle.HEADER)
         fit()
@@ -351,14 +359,20 @@ class VideoPreview(context: Context) : FrameLayout(context) {
             val box = Ornaments.box(item, w, h)
             val target = Rect(box.left, box.top, box.left + box.width, box.top + box.height)
             val at = if (total > 0) maxOf(0L, time - item.span.startIn(total)) else time
+            val motion = fxState(Ornaments.source(item.uri), item.span)
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = (motion.alpha * 255).toInt() }
+            canvas.save()
+            canvas.translate(0f, motion.down * h)
+            canvas.scale(motion.scale, motion.scale, target.exactCenterX(), target.exactCenterY())
             if (item.corner == Ornaments.CELL) {
                 val area = android.graphics.RectF(target)
-                canvas.drawRect(area, Paint().apply { color = Color.BLACK })
+                canvas.drawRect(area, Paint().apply { color = Color.BLACK; alpha = paint.alpha })
                 val look = cellDraft?.takeIf { it.first == item.uri }?.second ?: item.look
-                drawInCell(canvas, item.at(at), area, look, Paint(Paint.FILTER_BITMAP_FLAG))
+                drawInCell(canvas, item.at(at), area, look, paint)
             } else {
-                canvas.drawBitmap(item.at(at), null, target, Paint(Paint.FILTER_BITMAP_FLAG))
+                canvas.drawBitmap(item.at(at), null, target, paint)
             }
+            canvas.restore()
             // Bingkai penuh tidak digeser.
             if (item.corner == Ornaments.CELL || AssetLayout.CORNERS[item.corner] == "Bingkai penuh") return
             spots.add(Spot(target, { x, y ->
@@ -369,16 +383,22 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         }
         // Teks kosong = tidak ada yang tampil, sama seperti hasil render.
         val lines = HeaderLayout.lines(HeaderText.load(context), title)
-        fun drawText() {
+        fun drawText(row: Int? = null) {
             lastAnim = HeaderText.ids(context).map { animStep(it) }
             for (id in HeaderText.ids(context)) {
+                if (row != null && (HeaderText.row(context, id) != row || !Layers.on(context, row) && row != Layers.TEXT)) continue
                 val words = textLines(id)
                 if (!showsText(id) || words.isEmpty()) continue
                 val style = if (id == 0 && header.position == Placement.FREE) header else HeaderText.style(context, id)
                 val text = HeaderOverlay.render(context, words, w, h)
                 val (left, top) = HeaderOverlay.place(style, text, w, h)
                 val now = TextAnim.frame(context, HeaderText.anim(context, id), words, animStep(id), text, w, h)
-                canvas.drawBitmap(now, left.toFloat(), top.toFloat(), null)
+                val motion = fxState(Fx.textKey(id), HeaderText.span(context, id))
+                canvas.save()
+                canvas.translate(0f, motion.down * h)
+                canvas.scale(motion.scale, motion.scale, left + text.width / 2f, top + text.height / 2f)
+                canvas.drawBitmap(now, left.toFloat(), top.toFloat(), Paint().apply { alpha = (motion.alpha * 255).toInt() })
+                canvas.restore()
                 spots.add(Spot(Rect(left, top, left + text.width, top + text.height), { x, y ->
                     if (id == 0) header = header.copy(position = Placement.FREE, x = x, y = y)
                     else HeaderText.setPosition(context, id, x, y)
@@ -389,7 +409,7 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         if (total > 0) {
             // Editor: ikut urutan trek, yang paling atas digambar terakhir.
             for (track in Layers.overlayOrder(context).reversed()) {
-                if (track == Layers.TEXT) drawText()
+                if (Layers.kind(track) == Layers.TEXT) drawText(track)
                 else placed.filter { it.track == track && shows(it) }.forEach { drawImage(it) }
             }
         } else {

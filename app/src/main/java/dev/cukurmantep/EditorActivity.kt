@@ -114,7 +114,7 @@ class EditorActivity : Activity() {
         }
         timeline.clips = clips + HeaderText.ids(this).mapNotNull { id ->
             HeaderLayout.lines(HeaderText.load(this, id), "").firstOrNull()?.let {
-                EditTimelineView.Clip(textKey(id), Layers.TEXT, it, HeaderText.span(this, id))
+                EditTimelineView.Clip(textKey(id), HeaderText.row(this, id), it, HeaderText.span(this, id))
             }
         } + audioClips()
     }
@@ -136,13 +136,13 @@ class EditorActivity : Activity() {
     private fun audioId(key: String) = if (key.startsWith(AUDIO_KEY)) key.removePrefix(AUDIO_KEY).toIntOrNull() else null
 
     /** Trek audio baru mulai di [ms], langsung terpilih supaya bisa digeser atau dipotong. */
-    private fun addAudio(uri: Uri, music: Boolean, ms: Long) {
+    private fun addAudio(uri: Uri, music: Boolean, ms: Long, row: Int? = null) {
         val total = EditParts.total(history.parts)
         val at = Span.at(ms, total).start
-        val id = Layers.add(this, music, uri, at, Layers.length(this, uri))
+        val id = Layers.add(this, music, uri, at, Layers.length(this, uri), row)
         updateLanes()
         timeline.selectClip("$AUDIO_KEY$id")
-        timeline.reveal(id)
+        timeline.reveal(row ?: id)
         redraw()
     }
 
@@ -454,7 +454,7 @@ class EditorActivity : Activity() {
                 change(next)
             }
         }
-        timeline.onDropAsset = { item, slot, ms -> drop(item, slot, ms) }
+        timeline.onDropAsset = { item, slot, ms, row -> drop(item, slot, ms, row) }
         timeline.onSpan = { key, span ->
             val id = textId(key)
             if (id != null) HeaderText.setSpan(this, span, id) else Ornaments.setSpan(this, key, span)
@@ -479,6 +479,7 @@ class EditorActivity : Activity() {
                 addVideos(listOf(item.uri))
             } else {
                 keep(item.uri)
+                Layers.extras(this).firstOrNull { Layers.kind(it) == Layers.VIDEO }?.let { Layers.removeTrack(this, it) }
                 VideoLayers.add(this, item.uri)
                 redraw()
             }
@@ -971,9 +972,9 @@ class EditorActivity : Activity() {
 
     /** Yang bisa diurungkan. Pengaturan render dan hasil transkripsi sengaja tidak ikut. */
     private fun undoable(key: String) = key in setOf(
-        KEY_PARTS, KEY_EDIT_VIDEO, ProjectFiles.KEY_VIDEO, "ornaments", "persistent_text", "persistent_text_time",
+        KEY_PARTS, KEY_EDIT_VIDEO, ProjectFiles.KEY_VIDEO, "ornaments", "text_library",
         "edit_sources", "edit_ratio", "edit_crop", "edit_position", "edit_manual_w", "edit_manual_h",
-    ) || key.startsWith("lyr_") || key.startsWith(SubtitleStyle.HEADER + "_")
+    ) || key.startsWith("lyr_") || key.startsWith("persistent_text") || key.startsWith(SubtitleStyle.HEADER + "_")
 
     private fun snapshot(): Map<String, Any?> = ProjectFiles.prefs(this).all.filterKeys { undoable(it) }.toMap()
 
@@ -1109,67 +1110,189 @@ class EditorActivity : Activity() {
         })
     }
 
-    private fun textPanel() {
-        if (activeText !in HeaderText.ids(this)) activeText = 0
-        val textNo = activeText
-        add(button("+ Teks baru") {
-            // Teks baru langsung jadi klip 3 detik di posisi putar.
-            val new = HeaderText.add(this)
-            val start = position().toLong()
-            HeaderText.save(this, "Teks baru", new)
-            HeaderText.setSpan(this, Span(start, start + 3000L), new)
-            HeaderText.setPosition(this, new, 0.5f, 0.5f)
-            activeText = new
-            updateLanes()
-            timeline.invalidate()
-            showPanel(TEXT)
-            screen.show("")
+    /** Tulisan yang sedang dibuat, belum disimpan. */
+    private var textDraft = ""
+    /** Nomor teks tersimpan yang sedang diubah; -1 = teks baru. */
+    private var editing = -1
+
+    private fun field(value: String, hintText: String, changed: (String) -> Unit) = EditText(this).apply {
+        setText(value)
+        hint = hintText
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        filters = arrayOf(android.text.InputFilter.LengthFilter(HeaderLayout.MAX_PERSISTENT_CHARS))
+        addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) = changed(s?.toString().orEmpty())
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
         })
-        for (other in HeaderText.ids(this)) {
-            val words = HeaderText.load(this, other)
-            if (words.isBlank()) continue
-            val pick = button(words.lineSequence().first().take(24)) {
+    }
+
+    /** Pilih animasi masuk dan keluar. */
+    private fun fxDialog(current: Fx.Pair2, enterNames: List<String>, apply: (Fx.Pair2) -> Unit) {
+        if (ExportState.running) return
+        var chosen = current
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun fill() {
+            box.removeAllViews()
+            for ((title, names) in listOf("Masuk" to enterNames, "Keluar" to Fx.NAMES)) {
+                val enter = title == "Masuk"
+                box.addView(label(title))
+                names.forEachIndexed { i, name ->
+                    val b = button(name) {
+                        chosen = if (enter) chosen.copy(enter = i) else chosen.copy(exit = i)
+                        fill()
+                    }
+                    dark(b, i == if (enter) chosen.enter else chosen.exit)
+                    box.addView(b)
+                }
+            }
+        }
+        fill()
+        AlertDialog.Builder(this)
+            .setTitle("Animasi")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Pakai") { _, _ -> apply(chosen) }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    /** Teks punya dua animasi masuk tambahan: Mesin tik dan Putar 3D (nomor sesudah daftar Fx). */
+    private fun textFxDialog(fx: Fx.Pair2, anim: Int, apply: (Fx.Pair2, Int) -> Unit) {
+        val extra = Fx.NAMES.size - 1
+        val now = if (anim != TextAnim.NONE) fx.copy(enter = anim + extra) else fx
+        fxDialog(now, Fx.NAMES + TextAnim.NAMES.drop(1)) { next ->
+            if (next.enter > extra) apply(next.copy(enter = 0), next.enter - extra) else apply(next, TextAnim.NONE)
+        }
+    }
+
+    private fun setTextFx(id: Int, fx: Fx.Pair2, anim: Int) {
+        Fx.set(this, Fx.textKey(id), fx)
+        HeaderText.setAnim(this, anim, id)
+    }
+
+    /** Teks tersimpan dijatuhkan di garis waktu: jadi klip 3 detik. */
+    private fun dropText(item: TextLibrary.Item, rawX: Float, rawY: Float) {
+        val (ms, row) = timeline.spot(rawX, rawY) ?: return
+        if (ExportState.running) return
+        val id = if (HeaderText.load(this, 0).isBlank()) 0 else HeaderText.add(this)
+        HeaderText.save(this, item.text, id)
+        HeaderText.setSpan(this, Span(ms, ms + 3000L), id)
+        HeaderText.setPosition(this, id, 0.5f, 0.5f)
+        HeaderText.setRow(this, id, row?.takeIf { Layers.kind(it) == Layers.TEXT } ?: Layers.TEXT)
+        setTextFx(id, item.fx, item.anim)
+        activeText = id
+        updateLanes()
+        screen.reload()
+        showPanel(TEXT)
+        screen.show("")
+    }
+
+    private fun savedTextDialog(index: Int) {
+        AlertDialog.Builder(this)
+            .setItems(arrayOf("Ubah", "Hapus dari daftar")) { _, choice ->
+                val list = TextLibrary.list(this)
+                val item = list.getOrNull(index) ?: return@setItems
+                if (choice == 0) {
+                    editing = index
+                    textDraft = item.text
+                } else {
+                    TextLibrary.store(this, list.filterIndexed { i, _ -> i != index })
+                    editing = -1
+                }
+                showPanel(TEXT)
+            }
+            .show()
+    }
+
+    private fun textPanel() {
+        add(button("+ Impor teks (.txt)") {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "text/*"
+            }
+            startActivityForResult(intent, REQUEST_TEXT)
+        })
+        add(button("+ Trek baru") { newTrack(Layers.TEXT) })
+        add(field(textDraft, "Tulis teks") { textDraft = it })
+        add(button(if (editing >= 0) "Simpan perubahan" else "Simpan teks") {
+            if (textDraft.isBlank()) return@button toast("Tulis teksnya dulu.")
+            val list = TextLibrary.list(this)
+            TextLibrary.store(
+                this,
+                if (editing in list.indices) list.mapIndexed { i, it -> if (i == editing) it.copy(text = textDraft) else it }
+                else list + TextLibrary.Item(textDraft),
+            )
+            textDraft = ""
+            editing = -1
+            showPanel(TEXT)
+        })
+        val saved = TextLibrary.list(this)
+        if (saved.isNotEmpty()) add(label("Tersimpan. Tarik teksnya ke timeline; ketuk untuk ubah atau hapus."))
+        saved.forEachIndexed { index, item ->
+            val words = TextView(this).apply {
+                text = item.text
+                maxLines = 2
+                textSize = 14f
+                setTextColor(0xFFFFFFFF.toInt())
+                setBackgroundColor(0xFF1C2733.toInt())
+                val pad = Ui.dp(context, 10)
+                setPadding(pad, pad, pad, pad)
+            }
+            add(words)
+            dragByTouch(
+                words,
+                makeGhost = {
+                    TextView(this).apply {
+                        text = item.text
+                        maxLines = 2
+                        setTextColor(0xFFFFFFFF.toInt())
+                    }
+                },
+                onTap = { savedTextDialog(index) },
+                onOver = { x, y -> timeline.dragOver(MediaLibrary.Item(MediaLibrary.IMAGE, Uri.EMPTY), x, y) },
+                onDrop = { x, y ->
+                    timeline.dragCancel()
+                    dropText(item, x, y)
+                },
+            )
+            add(button("Animasi") {
+                textFxDialog(item.fx, item.anim) { fx, anim ->
+                    TextLibrary.store(this, TextLibrary.list(this).mapIndexed { i, it ->
+                        if (i == index) it.copy(fx = fx, anim = anim) else it
+                    })
+                    // Teks yang sama di timeline ikut berganti.
+                    HeaderText.ids(this).filter { HeaderText.load(this, it) == item.text }.forEach { setTextFx(it, fx, anim) }
+                    screen.reload()
+                    screen.show("")
+                }
+            })
+        }
+
+        val placed = HeaderText.ids(this).filter { HeaderText.load(this, it).isNotBlank() }
+        if (placed.isEmpty()) return
+        if (activeText !in placed) activeText = placed.first()
+        val textNo = activeText
+        add(label("Di timeline (geser posisinya di pratinjau):"))
+        for (other in placed) {
+            val pick = button(HeaderText.load(this, other).lineSequence().first().take(24)) {
                 activeText = other
                 showPanel(TEXT)
             }
             dark(pick, other == textNo)
             add(pick)
         }
-        add(label("Animasi teks (tekan Putar untuk melihat):"))
-        TextAnim.NAMES.forEachIndexed { kind, name ->
-            val choice = button(name) {
-                HeaderText.setAnim(this, kind, textNo)
-                showPanel(TEXT)
+        add(field(HeaderText.load(this, textNo), "Ubah teks ini") {
+            HeaderText.save(this, it, textNo)
+            updateLanes()
+            timeline.invalidate()
+            screen.show("")
+        })
+        add(button("Animasi teks ini") {
+            textFxDialog(Fx.all(this)[Fx.textKey(textNo)] ?: Fx.Pair2(), HeaderText.anim(this, textNo)) { fx, anim ->
+                setTextFx(textNo, fx, anim)
+                screen.reload()
                 screen.show("")
             }
-            dark(choice, HeaderText.anim(this, textNo) == kind)
-            add(choice)
-        }
-        add(label("Teks di atas video. Geser dengan jari di pratinjau. Lamanya diatur dengan menarik tepi klip teks di garis waktu."))
-        add(EditText(this).apply {
-            setText(HeaderText.load(context, textNo))
-            setSelectAllOnFocus(textNo != 0 && HeaderText.load(context, textNo) == "Teks baru")
-            hint = "Tulis teks"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            filters = arrayOf(android.text.InputFilter.LengthFilter(HeaderLayout.MAX_PERSISTENT_CHARS))
-            addTextChangedListener(object : TextWatcher {
-                override fun afterTextChanged(s: Editable?) {
-                    // Teks baru: tampil 1 detik mulai posisi putar.
-                    val fresh = HeaderText.load(context, textNo).isBlank() && !s.isNullOrBlank()
-                    HeaderText.save(context, s?.toString().orEmpty(), textNo)
-                    if (fresh) {
-                        val start = position().toLong()
-                        HeaderText.setSpan(context, Span(start, start + 3000L), textNo)
-                    }
-                    updateLanes()
-                    timeline.invalidate()
-                    screen.animate(position())
-                    screen.show("")
-                }
-
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            })
         })
     }
 
@@ -1184,14 +1307,14 @@ class EditorActivity : Activity() {
         val question = when (id) {
             Layers.IMAGE -> "Buang semua gambar dari trek?"
             Layers.ANIM -> "Buang semua animasi dari trek?"
-            Layers.TEXT -> "Hapus teks?"
+            Layers.TEXT -> "Hapus semua teks di trek ini?"
             else -> "Buang trek ini?"
         }
         AlertDialog.Builder(this)
             .setMessage(question)
             .setPositiveButton("Buang") { _, _ ->
                 // Asetnya tetap ada di pustaka.
-                when (id) {
+                when (Layers.kind(id)) {
                     Layers.IMAGE, Layers.ANIM -> Ornaments.list(this).filter { Ornaments.track(this, it.uri) == id }.forEach {
                         if (it.uri != Ornaments.LEGACY) {
                             val from = Uri.parse(Ornaments.source(it.uri))
@@ -1199,7 +1322,7 @@ class EditorActivity : Activity() {
                         }
                         Ornaments.remove(this, it.uri)
                     }
-                    Layers.TEXT -> HeaderText.ids(this).forEach { HeaderText.remove(this, it) }
+                    Layers.TEXT -> HeaderText.ids(this).filter { HeaderText.row(this, it) == id }.forEach { HeaderText.remove(this, it) }
                     else -> {
                         VideoLayers.list(this).filter { it.id == id }.forEach {
                             MediaLibrary.add(this, MediaLibrary.Item(MediaLibrary.VIDEO, it.uri))
@@ -1211,6 +1334,7 @@ class EditorActivity : Activity() {
                         Layers.removeRow(this, id)
                     }
                 }
+                Layers.removeTrack(this, id)
                 updateLanes()
                 timeline.invalidate()
                 redraw()
@@ -1253,8 +1377,10 @@ class EditorActivity : Activity() {
     }
 
     /** Gambar atau GIF tampil 1 detik mulai [ms]. Tiap penambahan jadi klip sendiri, tanpa batas. */
-    private fun placeImage(uri: Uri, ms: Long) {
+    private fun placeImage(uri: Uri, ms: Long, row: Int? = null) {
         val key = Ornaments.add(this, uri) ?: return toast("File itu bukan gambar yang bisa dibaca.")
+        // Trek tambahan hanya menerima jenis yang sama.
+        if (row != null && row >= 1000 && Layers.kind(row) == Ornaments.fileTrack(this, key)) Ornaments.setRow(this, key, row)
         Ornaments.setSpan(this, key, Span.at(ms, EditParts.total(history.parts)))
         updateLanes()
         timeline.reveal(Ornaments.track(this, key))
@@ -1279,7 +1405,7 @@ class EditorActivity : Activity() {
         else -> MediaLibrary.AUDIO
     }
 
-    /** Tampilkan aset sejenis di panel; dari sana bisa diseret atau ditambahkan. */
+    /** Tampilkan aset sejenis di panel; dari sana diseret ke garis waktu. */
     private fun shortcut(target: String) {
         // Ketuk tombol yang sama sekali lagi untuk menampilkan semua aset.
         filter = kindOf(target).takeIf { it != filter }
@@ -1288,22 +1414,15 @@ class EditorActivity : Activity() {
         showPanel(ASSETS)
     }
 
-    private fun addToTrack(target: String, item: MediaLibrary.Item) {
-        when (target) {
-            "Gambar", "Animasi" -> {
-                drop(item, 0)
-            }
-            "Video" -> timeline.onDropLayer(item)
-            else -> addAudio(item.uri, false, position())
-        }
-    }
-
-    /** Aset yang diseret lalu dijatuhkan di garis waktu. */
-    private fun drop(item: MediaLibrary.Item, slot: Int, ms: Long = position()) {
+    /** Aset yang diseret lalu dijatuhkan di garis waktu; [row] = trek di bawah jari. */
+    private fun drop(item: MediaLibrary.Item, slot: Int, ms: Long, row: Int?) {
         when (item.kind) {
             MediaLibrary.VIDEO -> addVideos(listOf(item.uri), slot - 1)
-            MediaLibrary.IMAGE, MediaLibrary.ANIM -> placeImage(item.uri, ms)
-            else -> addAudio(item.uri, false, ms)
+            MediaLibrary.IMAGE, MediaLibrary.ANIM -> placeImage(item.uri, ms, row)
+            else -> addAudio(
+                item.uri, ProjectFiles.prefs(this).getBoolean("audio_loop", false), ms,
+                row?.takeIf { it in Layers.rows(this) },
+            )
         }
     }
 
@@ -1332,12 +1451,41 @@ class EditorActivity : Activity() {
         }.start()
     }
 
+    private fun newTrack(kind: Int) {
+        val id = Layers.addTrack(this, kind)
+        updateLanes()
+        timeline.reveal(id)
+        timeline.invalidate()
+        screen.show("")
+    }
+
     private fun assetPanel() {
-        val only = shortcutButtons.keys.firstOrNull { it != "Teks" && kindOf(it) == filter }
+        val only = when (filter) {
+            MediaLibrary.VIDEO -> "Video"
+            MediaLibrary.IMAGE -> "Gambar"
+            MediaLibrary.AUDIO -> "Audio"
+            MediaLibrary.ANIM -> "Animasi"
+            else -> null
+        }
         add(button(if (only == null) "+ Impor video, gambar, atau suara" else "+ Impor $only") { importAssets(only) })
+        val track = when (filter) {
+            MediaLibrary.VIDEO -> Layers.VIDEO.takeIf { VideoLayers.multi(this) }
+            MediaLibrary.IMAGE -> Layers.IMAGE
+            MediaLibrary.ANIM -> Layers.ANIM
+            MediaLibrary.AUDIO -> Layers.SOUND
+            else -> null
+        }
+        if (track != null) add(button("+ Trek baru") { newTrack(track) })
+        if (filter == MediaLibrary.AUDIO) {
+            val loop = ProjectFiles.prefs(this).getBoolean("audio_loop", false)
+            add(button(if (loop) "Audio ditarik: diulang" else "Audio ditarik: sekali putar") {
+                ProjectFiles.prefs(this).edit().putBoolean("audio_loop", !loop).apply()
+                showPanel(ASSETS)
+            })
+        }
         val items = MediaLibrary.list(this).filter { filter == null || it.kind == filter }
-        if (items.isEmpty()) return add(label("Pustaka masih kosong. Impor dulu, lalu ketuk untuk memasukkan ke trek."))
-        add(label("Ketuk aset, atau tarik gambarnya ke timeline."))
+        if (items.isEmpty()) return add(label("Pustaka masih kosong. Impor dulu, lalu tarik ke timeline."))
+        add(label("Tarik gambar kecilnya ke timeline."))
         val used = MediaLibrary.used(this)
         val columns = if (resources.configuration.screenWidthDp >= 600) 3 else 2
         for ((kind, title) in listOf(
@@ -1371,33 +1519,40 @@ class EditorActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
         })
         setOnClickListener { assetDialog(item) }
-        // Tanpa multi trek, video hanya bisa diseret ke timeline.
-        if (item.kind != MediaLibrary.VIDEO || VideoLayers.multi(context)) addView(button("+ Tambah") {
-            if (ExportState.running) return@button
-            addToTrack(when (item.kind) {
-                MediaLibrary.VIDEO -> "Video"
-                MediaLibrary.IMAGE -> "Gambar"
-                MediaLibrary.ANIM -> "Animasi"
-                else -> "Audio"
-            }, item)
-        })
+        if (item.kind == MediaLibrary.IMAGE || item.kind == MediaLibrary.ANIM) {
+            val key = item.uri.toString()
+            addView(button("Animasi") {
+                fxDialog(Fx.all(context)[key] ?: Fx.Pair2(), Fx.NAMES) { next ->
+                    Fx.set(this@EditorActivity, key, next)
+                    screen.reload()
+                    screen.show("")
+                }
+            })
+        }
         // Gambar kecilnya bisa langsung ditarik dengan jari ke timeline.
         dragByTouch(
-            picture, item, onTap = { assetDialog(item) },
+            picture,
+            makeGhost = {
+                ImageView(context).apply {
+                    scaleType = picture.scaleType
+                    setImageDrawable(picture.drawable?.constantState?.newDrawable() ?: picture.drawable)
+                }
+            },
+            onTap = { assetDialog(item) },
             onOver = { x, y -> timeline.dragOver(item, x, y) }, onDrop = { x, y -> timeline.dropAt(item, x, y) },
         )
     }
 
     /** Geser gambar kecil = tarik aset; ketuk = buka pilihan. Panel digulir lewat nama file atau sela. */
     private fun dragByTouch(
-        source: ImageView, item: MediaLibrary.Item,
+        source: View, makeGhost: () -> View,
         onTap: () -> Unit, onOver: (Float, Float) -> Unit, onDrop: (Float, Float) -> Unit,
     ) {
         val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
         val size = Ui.dp(this, 72)
         var startX = 0f
         var startY = 0f
-        var ghost: ImageView? = null
+        var ghost: View? = null
         fun clear() {
             ghost?.let { (it.parent as? ViewGroup)?.removeView(it) }
             ghost = null
@@ -1413,9 +1568,7 @@ class EditorActivity : Activity() {
                     val root = window.decorView as ViewGroup
                     val far = kotlin.math.hypot(event.rawX - startX, event.rawY - startY) > slop
                     if (ghost == null && far && !ExportState.running) {
-                        ghost = ImageView(this).apply {
-                            scaleType = source.scaleType
-                            setImageDrawable(source.drawable?.constantState?.newDrawable() ?: source.drawable)
+                        ghost = makeGhost().apply {
                             setBackgroundColor(0xFF0F4F4A.toInt())
                             alpha = 0.85f
                         }
@@ -1474,8 +1627,6 @@ class EditorActivity : Activity() {
         val used = item in MediaLibrary.used(this)
         when (item.kind) {
             MediaLibrary.VIDEO -> {
-                val multi = VideoLayers.multi(this)
-                if (multi) choice("Jadikan trek video baru (layer)") { timeline.onDropLayer(item) }
                 if (VideoLayers.list(this).any { it.uri == item.uri }) {
                     choice("Lepas layer video ini") {
                         MediaLibrary.add(this, item)
@@ -1483,15 +1634,9 @@ class EditorActivity : Activity() {
                         redraw()
                     }
                 }
-                if (multi) choice("Tambahkan ke trek video") {
-                    addVideos(listOf(item.uri))
-                    toast("Video masuk sesudah bagian yang dipilih.")
-                }
             }
             MediaLibrary.IMAGE, MediaLibrary.ANIM -> {
                 val copies = Ornaments.list(this).filter { Ornaments.source(it.uri) == item.uri.toString() }
-                val track = if (item.kind == MediaLibrary.ANIM) "animasi" else "gambar"
-                choice("Tambahkan ke trek $track") { placeImage(item.uri, position()) }
                 copies.firstOrNull()?.let { entry ->
                     val size = entry.size.coerceIn(0, AssetLayout.SIZES.lastIndex)
                     choice("Ukuran: ${AssetLayout.SIZES[size].first} (ketuk untuk ganti)") {
@@ -1512,9 +1657,6 @@ class EditorActivity : Activity() {
                 }
             }
             else -> {
-                fun sound(music: Boolean) = addAudio(item.uri, music, position())
-                choice("Tambahkan ke trek (diulang)") { sound(true) }
-                choice("Tambahkan ke trek (sekali)") { sound(false) }
                 if (used) choice("Lepas dari trek") {
                     MediaLibrary.add(this, item)
                     Layers.audio(this).filter { it.uri == item.uri }.forEach { Layers.remove(this, it.id) }
@@ -1573,9 +1715,6 @@ class EditorActivity : Activity() {
             }
             ProjectFiles.keepAsset(this, uri, sub) { ui.post { toast("Aset gagal disalin ke folder proyek.") } }
             MediaLibrary.add(this, item)
-            pending?.let {
-                if (kindOf(it) == item.kind && (item.kind != MediaLibrary.VIDEO || VideoLayers.multi(this))) addToTrack(it, item)
-            }
         }
         pending = null
         showPanel(ASSETS)
@@ -1781,7 +1920,7 @@ class EditorActivity : Activity() {
                 refreshResults()
                 return
             }
-            val stackable = timeline.clips.filter { it.row != Layers.TEXT }.groupBy { it.row }.any { it.value.size >= 2 }
+            val stackable = timeline.clips.filter { Layers.kind(it.row) != Layers.TEXT }.groupBy { it.row }.any { it.value.size >= 2 }
             if (history.parts.size < 2 && !stackable) return toast("Butuh minimal dua klip di satu trek.")
             player.pause()
             setPicking(true)
@@ -2036,7 +2175,14 @@ class EditorActivity : Activity() {
             return importPicked(picked)
         }
         val uri = data?.data ?: return
-        if (requestCode == REQUEST_VIDEO) {
+        if (requestCode == REQUEST_TEXT) {
+            val words = runCatching {
+                contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull().orEmpty().replace("\u001D", "").replace("\u001E", "").trim()
+            if (words.isEmpty()) return toast("File teksnya kosong atau tidak terbaca.")
+            TextLibrary.store(this, TextLibrary.list(this) + TextLibrary.Item(words.take(HeaderLayout.MAX_PERSISTENT_CHARS)))
+            showPanel(TEXT)
+        } else if (requestCode == REQUEST_VIDEO) {
             keep(uri)
             ProjectFiles.prefs(this).edit().putString(ProjectFiles.KEY_VIDEO, uri.toString()).apply()
             player.clearMediaItems()
@@ -2222,6 +2368,7 @@ class EditorActivity : Activity() {
         const val KEY_FRAMES = "edit_frames"
         /** Kunci klip teks di garis waktu; kunci gambar adalah alamat filenya. */
         const val TEXT_KEY = "teks"
+        const val REQUEST_TEXT = 2010
         const val ASSETS = 0
         const val CUT = 1
         const val CANVAS = 5

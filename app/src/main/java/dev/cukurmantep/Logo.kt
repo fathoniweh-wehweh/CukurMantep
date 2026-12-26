@@ -41,6 +41,8 @@ object Ornaments {
         val boxW: Float = 1f,
         val boxH: Float = 1f,
         val look: EditParts.Look = EditParts.Look(),
+        /** Trek tambahan; -1 = trek bawaan sesuai jenis file. */
+        val row: Int = -1,
     )
     class Placed(
         val uri: String, val bitmap: Bitmap, var corner: Int, val size: Int, var x: Float, var y: Float,
@@ -78,14 +80,14 @@ object Ornaments {
                 p.getOrNull(3)?.toFloatOrNull() ?: 0.5f, p.getOrNull(4)?.toFloatOrNull() ?: 0.5f,
                 Span(p.getOrNull(5)?.toLongOrNull() ?: 0L, p.getOrNull(6)?.toLongOrNull() ?: Span.OPEN),
                 p.getOrNull(7)?.toFloatOrNull() ?: 1f, p.getOrNull(8)?.toFloatOrNull() ?: 1f,
-                readLook(p.getOrNull(9)),
+                readLook(p.getOrNull(9)), p.getOrNull(10)?.toIntOrNull() ?: -1,
             )
         }
     }
 
     private fun store(context: Context, entries: List<Entry>) {
         ProjectFiles.prefs(context).edit()
-            .putString(KEY, entries.joinToString("\n") { "${it.corner}\t${it.size}\t${it.uri}\t${it.x}\t${it.y}\t${it.span.start}\t${it.span.end}\t${it.boxW}\t${it.boxH}\t${writeLook(it.look)}" }).apply()
+            .putString(KEY, entries.joinToString("\n") { "${it.corner}\t${it.size}\t${it.uri}\t${it.x}\t${it.y}\t${it.span.start}\t${it.span.end}\t${it.boxW}\t${it.boxH}\t${writeLook(it.look)}\t${it.row}" }).apply()
     }
 
     private fun migrate(context: Context) {
@@ -144,8 +146,15 @@ object Ornaments {
         return true
     }
 
+    fun setRow(context: Context, key: String, row: Int) {
+        store(context, list(context).map { if (it.uri == key) it.copy(row = row) else it })
+    }
+
+    fun track(context: Context, uri: String): Int =
+        list(context).firstOrNull { it.uri == uri }?.row?.takeIf { it >= 0 } ?: fileTrack(context, uri)
+
     /** GIF masuk trek animasi, sisanya trek gambar. */
-    fun track(context: Context, uri: String): Int = runCatching {
+    fun fileTrack(context: Context, uri: String): Int = runCatching {
         val head = ByteArray(3)
         file(context, uri).inputStream().use { it.read(head) }
         if (String(head) == "GIF") Layers.ANIM else Layers.IMAGE
@@ -237,15 +246,20 @@ object Ornaments {
 class OrnamentOverlay(
     private val item: Ornaments.Placed,
     /** Terisi di ekspor editor; null = tampil terus (alur kliping). */
-    private val window: TimeWindow? = null,
+    private val window: TimeWindow? = null, private val fx: Fx.Pair2? = null, private val shown: Long = 0,
 ) : BitmapOverlay() {
     private val empty by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
 
     private var bitmap: Bitmap = item.bitmap
     private var position = OverlaySettings.Builder().build()
 
+    private lateinit var area: dev.cukurmantep.plan.AssetLayout.Box
+    private lateinit var frame: Size
+
     override fun configure(videoSize: Size) {
         val box = Ornaments.box(item, videoSize.width, videoSize.height)
+        area = box
+        frame = videoSize
         bitmap = when {
             item.corner == Ornaments.CELL || item.movie != null ->
                 Bitmap.createBitmap(box.width, box.height, Bitmap.Config.ARGB_8888)
@@ -280,5 +294,9 @@ class OrnamentOverlay(
         return bitmap
     }
 
-    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = position
+    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+        if (fx == null || fx.none) return position
+        val since = window?.since(presentationTimeUs) ?: return position
+        return Fx.settings(area.left, area.top, area.width, area.height, frame.width, frame.height, Fx.state(fx, since, shown))
+    }
 }

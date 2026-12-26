@@ -389,24 +389,28 @@ class ExportService : Service() {
         val result = ArrayList<TextureOverlay>()
         // Hanya gambar yang tampil di bagian ini yang dibaca, supaya render per klip hemat RAM.
         val images = Ornaments.load(this) { TimeWindow(it.span, offset, speed, total).touches(length) }
+        val fx = Fx.all(this)
         for (track in Layers.overlayOrder(this).reversed()) {
             if (!Layers.on(this, track)) continue
-            if (track == Layers.TEXT) {
-                for (id in HeaderText.ids(this)) {
+            if (Layers.kind(track) == Layers.TEXT) {
+                for (id in HeaderText.ids(this).filter { HeaderText.row(this, it) == track }) {
                     val header = HeaderLayout.lines(HeaderText.load(this, id), "")
                     val span = HeaderText.span(this, id)
                     val window = TimeWindow(span, offset, speed, total)
                     if (header.isNotEmpty() && window.touches(length)) {
                         result += HeaderOverlay(
                             this, header, window, HeaderText.anim(this, id),
-                            span.endIn(total) - span.startIn(total), id,
+                            span.endIn(total) - span.startIn(total), id, fx[Fx.textKey(id)],
                         )
                     }
                 }
             } else {
                 for (item in images.filter { it.track == track }) {
                     val window = TimeWindow(item.span, offset, speed, total)
-                    if (window.touches(length)) result += OrnamentOverlay(item, window)
+                    if (window.touches(length)) result += OrnamentOverlay(
+                        item, window, fx[Ornaments.source(item.uri)],
+                        item.span.endIn(total) - item.span.startIn(total),
+                    )
                 }
             }
         }

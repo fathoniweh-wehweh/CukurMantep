@@ -33,8 +33,15 @@ object HeaderText {
         if (id == 0) return save(context, "")
         prefs(context).edit()
             .putString(KEY_IDS, (ids(context).drop(1) - id).joinToString(","))
-            .remove(key(KEY, id)).remove(key(KEY_TIME, id)).remove(key(KEY_ANIM, id)).remove(key(KEY_POS, id))
+            .remove(key("persistent_text_row", id)).remove(key(KEY, id)).remove(key(KEY_TIME, id)).remove(key(KEY_ANIM, id)).remove(key(KEY_POS, id))
             .apply()
+    }
+
+    /** Trek tempat teks ini. */
+    fun row(context: Context, id: Int): Int = prefs(context).getInt(key("persistent_text_row", id), Layers.TEXT)
+
+    fun setRow(context: Context, id: Int, row: Int) {
+        prefs(context).edit().putInt(key("persistent_text_row", id), row).apply()
     }
 
     fun load(context: Context, id: Int = 0): String = prefs(context).getString(key(KEY, id), "").orEmpty()
