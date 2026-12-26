@@ -104,6 +104,26 @@ Teks wajib dan teks konteks **bukan** subtitle. Ketiganya tidak boleh saling men
 
 Satu tata letak berlaku untuk semua klip dalam proyek, dan bisa diubah per klip bila perlu.
 
+## Layar editor
+
+Satu layar: bilah atas (Home, Pengaturan, Simpan), pratinjau video, **dek** (trek, garis waktu, dan tombol fiturnya), panel aset, dan bilah pengaturan kanan.
+
+Di dialog **Pengaturan** (ikon roda gigi):
+
+| Baris | Arti |
+|---|---|
+| **Multi trek video** | menyalakan trek video tambahan di garis waktu |
+| **Fix Trek dan timeline: Mati (terkunci)** | bawaan; posisi dan ukuran dek tetap, seperti biasa |
+| **Fix Trek dan timeline: Aktif (bebas diatur)** | dek trek dan garis waktu bisa dipindah dan diubah ukurannya |
+
+Saat mode bebas aktif:
+
+- pegangan `⇅ Geser · cubit = ukuran` muncul di atas dek; tarik dengan satu jari untuk memindahkan, cubit dua jari untuk memperbesar atau memperkecil;
+- **Ukuran dek (%)** 60 sampai 180 dan **Tinggi trek (%)** 100 sampai 220 (dibatasi ruang yang tersedia di layar) mengatur hal yang sama lewat slider;
+- **Kembalikan posisi dek** mengembalikan posisi dan ukuran ke semula.
+
+Yang ikut bergerak dan berubah ukuran adalah seluruh isi dek: semua trek, garis waktu, dan tombol fitur di sampingnya. Dek dijaga tetap sebagian di layar (geser paling jauh 35 persen) supaya pegangannya tidak hilang. Setelan ini disimpan per proyek dan ikut ke proyek baru.
+
 ## Folder proyek
 
 ```

@@ -25,7 +25,7 @@ object ProjectLibrary {
     private val PLAN_FILES = listOf(PlannerInputStore.INPUT_FILE, PlannerInputStore.PLAN_FILE)
 
     /** Pengaturan selera yang ikut dibawa ke proyek baru. */
-    private val CARRIED = listOf("sub_", "head_", "cut_manual_mode", "ai_length", "ai_seconds")
+    private val CARRIED = listOf("sub_", "head_", "cut_manual_mode", "ai_length", "ai_seconds", "deck_")
 
     class Item(
         val id: String, val name: String, val video: String?, val cuts: Int, val active: Boolean, val editor: Boolean,

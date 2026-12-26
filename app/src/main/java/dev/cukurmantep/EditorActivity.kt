@@ -17,7 +17,9 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
@@ -36,6 +38,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import dev.cukurmantep.plan.ProjectFolder
 import dev.cukurmantep.plan.AssetLayout
 import dev.cukurmantep.plan.EditCanvas
+import dev.cukurmantep.plan.EditDeck
 import dev.cukurmantep.plan.EditParts
 import dev.cukurmantep.plan.SplitLayout
 import dev.cukurmantep.plan.Span
@@ -51,6 +54,10 @@ class EditorActivity : Activity() {
     private lateinit var transport: LinearLayout
     private lateinit var side: LinearLayout
     private lateinit var bottom: LinearLayout
+    /** Dek trek + garis waktu; bisa digeser dan diubah ukurannya bila tidak dikunci. */
+    private lateinit var deck: LinearLayout
+    private lateinit var deckGrip: Button
+    private var deckState = EditDeck()
     private val speeds = floatArrayOf(0.2f, 0.5f, 1f, 2f, 5f)
     private var speed = 2
     private lateinit var panel: LinearLayout
@@ -452,12 +459,16 @@ class EditorActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             fitsSystemWindows = true
             isFocusableInTouchMode = true
+            // Dek yang digeser atau diperbesar boleh keluar kotaknya; kalau tidak, tepinya terpotong.
+            clipChildren = false
+            clipToPadding = false
             val pad = Ui.dp(this@EditorActivity, 6)
             setPadding(pad, pad, pad, pad)
         }
         // Garis waktu berlapis; lebih pendek bila layarnya rendah (HP mendatar).
         // Cukup untuk mistar, dua trek, dan baris bawah.
-        val track = Ui.dp(this, if (config.screenWidthDp < 600) 314 else 164)
+        deckState = EditSettings.deck(this)
+        val track = Ui.dp(this, deckHeightDp(config))
         root.addView(actions)
         val handle = menuHandle()
         val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -489,6 +500,19 @@ class EditorActivity : Activity() {
             lanes.addView(timeline, LinearLayout.LayoutParams(0, -1, 1f))
             lanes.addView(acts, LinearLayout.LayoutParams(Ui.dp(this, 128), -1))
         }
+        // Dek: pegangan (tampil saat bebas diatur) + trek, garis waktu, dan tombol fiturnya.
+        deck = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            // Skala dipusatkan, supaya dek tidak lari ke pojok saat diperbesar.
+            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                v.pivotX = v.width / 2f
+                v.pivotY = v.height / 2f
+            }
+        }
+        deckGrip = buildDeckGrip()
+        deck.addView(deckGrip, LinearLayout.LayoutParams(-1, Ui.dp(this, 30)))
+        deck.addView(lanes, LinearLayout.LayoutParams(-1, 0, 1f))
+        applyDeck()
         fun apply() {
             panelScroll.visibility = if (menuHidden) View.GONE else View.VISIBLE
             handle.text = if (menuHidden) "⇒" else "⇐"
@@ -508,13 +532,13 @@ class EditorActivity : Activity() {
             row.addView(rightScroll, LinearLayout.LayoutParams(0, -1, 2f))
             root.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
             root.addView(status)
-            root.addView(lanes, LinearLayout.LayoutParams(-1, track))
+            root.addView(deck, LinearLayout.LayoutParams(-1, track))
             root.addView(bottom)
         } else {
             root.addView(screen, LinearLayout.LayoutParams(-1, 0, 3f))
             root.addView(transport)
             root.addView(status)
-            root.addView(lanes, LinearLayout.LayoutParams(-1, track))
+            root.addView(deck, LinearLayout.LayoutParams(-1, track))
             root.addView(bottom)
             root.addView(handle, LinearLayout.LayoutParams(-1, Ui.dp(this, 32)))
             root.addView(panelScroll, LinearLayout.LayoutParams(-1, 0, 2f))
@@ -551,6 +575,121 @@ class EditorActivity : Activity() {
         picture.setBounds(0, 0, Ui.dp(this, 22), Ui.dp(this, 22))
         button.setCompoundDrawables(null, picture, null, null)
         button.textSize = 12f
+    }
+
+    /**
+     * Tinggi dek dalam dp. Bila mode bebas: 314 (HP tegak) atau 164 (mendatar) dikali pilihan
+     * tinggi trek, tetapi tidak lebih dari ruang yang ada di layar.
+     */
+    private fun deckHeightDp(config: Configuration): Int {
+        val base = deckBaseDp(config)
+        if (!deckState.free) return base
+        return base * deckState.height.coerceAtMost(deckHeightMax(config)) / 100
+    }
+
+    /** Tinggi dek bawaan dalam dp: lebih pendek bila layarnya mendatar. */
+    private fun deckBaseDp(config: Configuration): Int = if (config.screenWidthDp < 600) 314 else 164
+
+    /** Sebagian layar yang boleh dipakai dek: HP tegak butuh lebih banyak ruang pratinjau. */
+    private fun deckShare(config: Configuration): Float = if (config.screenWidthDp < 600) 0.55f else 0.65f
+
+    /** Batas tinggi trek (persen) yang masih muat di layar ini. */
+    private fun deckHeightMax(config: Configuration): Int {
+        val metrics = resources.displayMetrics
+        val screenDp = (metrics.heightPixels / metrics.density).toInt()
+        return EditDeck.fitHeight(screenDp, deckBaseDp(config), deckShare(config))
+    }
+
+    /** Posisi dan ukuran dek; terkunci seperti biasa bila "Fix Trek dan timeline" mati. */
+    private fun applyDeck() {
+        if (!::deck.isInitialized || !::deckGrip.isInitialized) return
+        val free = deckState.free
+        deckGrip.visibility = if (free) View.VISIBLE else View.GONE
+        deckGrip.text = if (free) "\u21d5 Geser \u00b7 cubit = ukuran" else ""
+        val density = resources.displayMetrics.density
+        deck.translationX = if (free) deckState.x * density else 0f
+        deck.translationY = if (free) deckState.y * density else 0f
+        deck.scaleX = if (free) deckState.scale else 1f
+        deck.scaleY = if (free) deckState.scale else 1f
+    }
+
+    /** Tinggi trek berubah tanpa membangun ulang seluruh layar. */
+    private fun applyDeckHeight() {
+        if (!::deck.isInitialized) return
+        val box = deck.layoutParams ?: return
+        val px = Ui.dp(this, deckHeightDp(resources.configuration))
+        if (box.height == px) return
+        box.height = px
+        deck.layoutParams = box
+    }
+
+    /** Pegangan dek: satu jari menggeser, dua jari memperbesar atau memperkecil. */
+    private fun buildDeckGrip(): Button {
+        val grip = Button(this)
+        dark(grip, false)
+        grip.textSize = 11f
+        grip.minWidth = 0
+        grip.minimumWidth = 0
+        grip.minHeight = 0
+        grip.minimumHeight = 0
+        grip.setPadding(0, 0, 0, 0)
+        var changed = false
+        val pinch = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                deckState = deckState.scaled(detector.scaleFactor)
+                applyDeck()
+                changed = true
+                return true
+            }
+        })
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        val density = resources.displayMetrics.density
+        var downX = 0f
+        var downY = 0f
+        var lastX = 0f
+        var lastY = 0f
+        var dragged = false
+        grip.setOnTouchListener { _, event ->
+            pinch.onTouchEvent(event)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    lastX = downX
+                    lastY = downY
+                    dragged = false
+                    changed = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (pinch.isInProgress) {
+                        // Cubit: jangan ikut tergeser.
+                        dragged = false
+                    } else {
+                        val far = kotlin.math.abs(event.rawX - downX) > slop || kotlin.math.abs(event.rawY - downY) > slop
+                        if (!dragged && far) dragged = true
+                        if (dragged) {
+                            deckState = deckState.moved(
+                                (event.rawX - lastX) / density,
+                                (event.rawY - lastY) / density,
+                                deck.width / density,
+                                deck.height / density,
+                            )
+                            applyDeck()
+                            changed = true
+                        }
+                    }
+                    lastX = event.rawX
+                    lastY = event.rawY
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (changed) EditSettings.saveDeck(this, deckState)
+                    dragged = false
+                    changed = false
+                }
+            }
+            true
+        }
+        return grip
     }
 
     private fun menuHandle() = Button(this).apply {
@@ -1804,6 +1943,8 @@ class EditorActivity : Activity() {
     /** Pengaturan editor; ketuk baris untuk menyalakan atau mematikan. */
     private fun settings() {
         if (ExportState.running) return toast("Pengaturan dikunci selama video diproses.")
+        var dialog: AlertDialog? = null
+        deckState = EditSettings.deck(this)
         fun name() = "Multi trek video: " + if (VideoLayers.multi(this)) "Aktif" else "Mati"
         val row = button(name()) {}
         fun show() {
@@ -1821,16 +1962,72 @@ class EditorActivity : Activity() {
             redraw()
         }
         show()
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = Ui.dp(context, 16)
-            setPadding(pad, pad, pad, pad)
-            addView(row, LinearLayout.LayoutParams(-1, -2))
-            if (video != null) addView(button("Ganti video utama (potongan diulang)") { pick("video/*", REQUEST_VIDEO) })
+        // Mati = posisi trek dan garis waktu tetap; aktif = bebas digeser dan diubah ukurannya.
+        fun fixName() = "Fix Trek dan timeline: " + if (deckState.free) "Aktif (bebas diatur)" else "Mati (terkunci)"
+        val fixRow = button(fixName()) {}
+        fun showFix() {
+            fixRow.text = fixName()
+            val dot = getDrawable(if (deckState.free) R.drawable.ed_track_on else R.drawable.ed_track_off)!!
+            dot.setBounds(0, 0, Ui.dp(this, 24), Ui.dp(this, 24))
+            fixRow.setCompoundDrawables(dot, null, null, null)
         }
-        AlertDialog.Builder(this)
+        fixRow.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12))
+        fixRow.setOnClickListener {
+            deckState = deckState.adjustable(!deckState.free)
+            EditSettings.saveDeck(this, deckState)
+            applyDeck()
+            applyDeckHeight()
+            dialog?.dismiss()
+            settings()
+        }
+        showFix()
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        val pad = Ui.dp(this, 16)
+        box.setPadding(pad, pad, pad, pad)
+        box.addView(row, LinearLayout.LayoutParams(-1, -2))
+        box.addView(fixRow, LinearLayout.LayoutParams(-1, -2))
+        box.addView(
+            label(
+                if (!deckState.free) "Trek dan garis waktu terkunci di tempatnya."
+                else "Geser pegangan dek untuk memindahkan; cubit untuk ukuran.",
+            ),
+        )
+        if (deckState.free) {
+            box.addView(
+                slider("Ukuran dek (%)", 60, 180, (deckState.scale * 100).toInt()) { value ->
+                    deckState = deckState.copy(scale = (value / 100f).coerceIn(EditDeck.MIN_SCALE, EditDeck.MAX_SCALE))
+                    EditSettings.saveDeck(this, deckState)
+                    applyDeck()
+                },
+            )
+            // Batas atas mengikuti ruang di layar ini, supaya dek tidak menelan pratinjau.
+            val tinggiMax = deckHeightMax(resources.configuration)
+            box.addView(
+                slider(
+                    "Tinggi trek (%)", EditDeck.MIN_HEIGHT, tinggiMax,
+                    deckState.height.coerceIn(EditDeck.MIN_HEIGHT, tinggiMax),
+                ) { value ->
+                    deckState = deckState.taller(value)
+                    EditSettings.saveDeck(this, deckState)
+                    applyDeckHeight()
+                },
+            )
+            box.addView(
+                button("Kembalikan posisi dek") {
+                    deckState = deckState.reset()
+                    EditSettings.saveDeck(this, deckState)
+                    applyDeck()
+                    applyDeckHeight()
+                    dialog?.dismiss()
+                    settings()
+                },
+            )
+        }
+        if (video != null) box.addView(button("Ganti video utama (potongan diulang)") { pick("video/*", REQUEST_VIDEO) })
+        dialog = AlertDialog.Builder(this)
             .setTitle("Pengaturan")
-            .setView(box)
+            .setView(ScrollView(this).apply { addView(box) })
             .setPositiveButton("Selesai", null)
             .show()
     }
