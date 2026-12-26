@@ -17,6 +17,8 @@ object EditSettings {
             position = prefs.getInt("edit_position", FrameSettings.position(context)),
             resolution = prefs.getInt("edit_resolution", 0),
             quality = prefs.getInt("edit_quality", 0),
+            manualWidth = prefs.getInt("edit_manual_w", 4),
+            manualHeight = prefs.getInt("edit_manual_h", 5),
         )
     }
 
@@ -49,6 +51,8 @@ object EditSettings {
             .putInt("edit_position", choice.position)
             .putInt("edit_resolution", choice.resolution)
             .putInt("edit_quality", choice.quality)
+            .putInt("edit_manual_w", choice.manualWidth)
+            .putInt("edit_manual_h", choice.manualHeight)
             .apply()
     }
 }

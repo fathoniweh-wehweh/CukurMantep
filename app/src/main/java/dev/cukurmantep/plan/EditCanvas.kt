@@ -2,8 +2,11 @@ package dev.cukurmantep.plan
 
 /** Kanvas hasil editor: rasio, cara mengisi, resolusi, dan kualitas. Kotlin murni. */
 object EditCanvas {
-    val RATIO_NAMES = listOf("Asli", "9:16", "16:9", "1:1")
+    val RATIO_NAMES = listOf("Asli", "9:16", "16:9", "1:1", "Manual")
     private val RATIOS = listOf(0f, 9f / 16f, 16f / 9f, 1f)
+
+    /** Nomor pilihan rasio yang lebar dan tingginya diisi sendiri. */
+    const val MANUAL = 4
 
     /** 0 = ikut video asli. */
     val RESOLUTIONS = listOf(0, 480, 720, 1080)
@@ -18,10 +21,18 @@ object EditCanvas {
         val position: Int = 50,
         val resolution: Int = 0,
         val quality: Int = 0,
+        val manualWidth: Int = 4,
+        val manualHeight: Int = 5,
     )
 
     /** Lebar/tinggi kanvas untuk video asli berasio [source]. */
-    fun frameRatio(choice: Choice, source: Float): Float = RATIOS.getOrElse(choice.ratio) { 0f }.takeIf { it > 0 } ?: source
+    fun frameRatio(choice: Choice, source: Float): Float {
+        // Dibatasi 2:5 sampai 5:2 supaya encoder HP sanggup.
+        if (choice.ratio == MANUAL) {
+            return (choice.manualWidth.toFloat() / choice.manualHeight.coerceAtLeast(1)).coerceIn(0.4f, 2.5f)
+        }
+        return RATIOS.getOrElse(choice.ratio) { 0f }.takeIf { it > 0 } ?: source
+    }
 
     private fun even(value: Float) = (value.toInt() + 1) / 2 * 2
 

@@ -247,6 +247,10 @@ class EditorActivity : Activity() {
             },
             Triple("Video", R.drawable.ed_video) { shortcut("Video") },
             Triple("Animasi", R.drawable.ed_layers) { shortcut("Animasi") },
+            Triple("Kanvas", R.drawable.ed_frame) {
+                revealMenu()
+                showPanel(CANVAS)
+            },
         ).chunked(2).forEach { pair ->
             val line = LinearLayout(this)
             for ((name, res, action) in pair) {
@@ -276,19 +280,6 @@ class EditorActivity : Activity() {
             }
             side.addView(line, LinearLayout.LayoutParams(-1, 0, 1f))
         }
-        fill(
-            bottom,
-            button("Belah") {
-                edit(EditParts.split(history.parts, position()), "Terlalu dekat dengan ujung bagian.")
-                timeline.reveal(Layers.VIDEO)
-            } to R.drawable.ed_split,
-            button("Gabung") {
-                edit(EditParts.merge(history.parts, selected), "Bagian itu tidak bisa digabung.")
-            } to R.drawable.ed_link,
-            button("Duplikat") {
-                edit(EditParts.duplicate(history.parts, selected), "Pilih bagian dulu.")
-            } to R.drawable.ed_layers,
-        )
         timeline.onDelete = { row, part ->
             if (row == Layers.VIDEO) {
                 edit(EditParts.delete(history.parts, part), "Minimal harus ada satu bagian.")
@@ -326,10 +317,15 @@ class EditorActivity : Activity() {
             "Atur" to R.drawable.ed_speed, "Warna" to R.drawable.ed_color,
             "Teks" to R.drawable.ed_text, "Kanvas" to R.drawable.ed_frame,
         ).forEachIndexed { i, (name, res) ->
-            val b = button(name) { showPanel(i) }
+            val b = button(name) {
+                if (i == CUT) {
+                    edit(EditParts.split(history.parts, position()), "Terlalu dekat dengan ujung bagian.")
+                    timeline.reveal(Layers.VIDEO)
+                } else showPanel(i)
+            }
             icon(b, res)
-            // Aset dan Teks sudah ada di bawah.
-            if (i == ASSETS || i == TEXT) b.visibility = View.GONE
+            // Aset, Teks, dan Kanvas sudah ada di samping trek.
+            if (i == ASSETS || i == TEXT || i == CANVAS) b.visibility = View.GONE
             toolButtons.add(b)
             tools.addView(b)
         }
@@ -570,7 +566,14 @@ class EditorActivity : Activity() {
         for (b in toolButtons) b.textSize = 12f
         panel.removeAllViews()
         for ((name, b) in shortcutButtons) {
-            dark(b, if (name == "Teks") index == TEXT else index == ASSETS && filter != null && filter == kindOf(name))
+            dark(
+                b,
+                when (name) {
+                    "Teks" -> index == TEXT
+                    "Kanvas" -> index == CANVAS
+                    else -> index == ASSETS && filter != null && filter == kindOf(name)
+                },
+            )
         }
         if (ExportState.running) {
             panel.addView(label("Pengaturan dikunci selama video diproses."))
@@ -578,7 +581,7 @@ class EditorActivity : Activity() {
         }
         when (index) {
             ASSETS -> assetPanel()
-            CUT -> cutPanel()
+            CUT -> Unit
             ADJUST -> clipPanel()
             COLOR -> colorPanel()
             TRANSITION -> transitionPanel()
@@ -623,29 +626,6 @@ class EditorActivity : Activity() {
         screen.translationX = if (type == 4) screen.width * a else 0f
     }
 
-    private fun cutPanel() {
-        if (video != null) add(button("Mulai ulang dengan video lain") { pick("video/*", REQUEST_VIDEO) })
-        add(button("Belah di sini") {
-            val next = EditParts.split(history.parts, position())
-            if (next == null) toast("Terlalu dekat dengan ujung bagian.") else change(next)
-        })
-        add(button("Gabung ke kanan") {
-            val next = EditParts.merge(history.parts, selected)
-            if (next == null) toast("Hanya bagian yang bersambungan di video asli yang bisa digabung.")
-            else change(next)
-        })
-        add(button("Pangkas awal sampai sini") {
-            edit(EditParts.trimStart(history.parts, position()), "Terlalu dekat dengan ujung bagian.")
-        })
-        add(button("Pangkas akhir dari sini") {
-            edit(EditParts.trimEnd(history.parts, position()), "Terlalu dekat dengan ujung bagian.")
-        })
-        add(button("Duplikat bagian") { edit(EditParts.duplicate(history.parts, selected), "Pilih bagian dulu.") })
-        add(button("Pindah ke kiri") { shiftPart(-1) })
-        add(button("Pindah ke kanan") { shiftPart(1) })
-        add(label("Semua bagian disambung jadi satu video saat Ekspor."))
-    }
-
     private fun change(next: List<EditParts.Part>) {
         if (next.size > history.parts.size) timeline.reveal(Layers.VIDEO)
         history.change(next)
@@ -655,12 +635,6 @@ class EditorActivity : Activity() {
     private fun edit(next: List<EditParts.Part>?, problem: String) {
         if (ExportState.running) return
         if (next == null) toast(problem) else change(next)
-    }
-
-    private fun shiftPart(step: Int) {
-        val next = EditParts.move(history.parts, selected, step) ?: return toast("Sudah di ujung.")
-        selected += step
-        change(next)
     }
 
     private fun adjust(edit: (EditParts.Look) -> EditParts.Look) =
@@ -1154,6 +1128,27 @@ class EditorActivity : Activity() {
         EditCanvas.RATIO_NAMES.forEachIndexed { i, name ->
             add(button(if (i == now.ratio) "\u2713 $name" else name) { setCanvas(now.copy(ratio = i)) })
         }
+        if (now.ratio == EditCanvas.MANUAL) {
+            fun field(value: Int) = EditText(this).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                isSingleLine = true
+                setText(value.toString())
+            }
+            val wide = field(now.manualWidth)
+            val tall = field(now.manualHeight)
+            add(label("Lebar : Tinggi (contoh 4 : 5)"))
+            val row = LinearLayout(this)
+            row.addView(wide, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(label(" : "))
+            row.addView(tall, LinearLayout.LayoutParams(0, -2, 1f))
+            add(row)
+            add(button("Pakai ukuran ini") {
+                val w = wide.text.toString().toIntOrNull() ?: 0
+                val h = tall.text.toString().toIntOrNull() ?: 0
+                if (w !in 1..10000 || h !in 1..10000) toast("Isi angka lebar dan tinggi.")
+                else setCanvas(now.copy(manualWidth = w, manualHeight = h))
+            })
+        }
         if (now.ratio != 0) {
             add(button(if (now.crop) "Isi: penuhi (terpotong)" else "Isi: video utuh") {
                 setCanvas(now.copy(crop = !now.crop))
@@ -1303,6 +1298,7 @@ class EditorActivity : Activity() {
             val pad = Ui.dp(context, 16)
             setPadding(pad, pad, pad, pad)
             addView(row, LinearLayout.LayoutParams(-1, -2))
+            if (video != null) addView(button("Ganti video utama (potongan diulang)") { pick("video/*", REQUEST_VIDEO) })
         }
         AlertDialog.Builder(this)
             .setTitle("Pengaturan")
@@ -1384,6 +1380,7 @@ class EditorActivity : Activity() {
         const val REQUEST_ADD = 2005
         const val ASSETS = 0
         const val CUT = 1
+        const val CANVAS = 5
         const val ADJUST = 2
         const val COLOR = 3
         const val TEXT = 4
