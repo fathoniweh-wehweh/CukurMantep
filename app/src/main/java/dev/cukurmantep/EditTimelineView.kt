@@ -434,6 +434,12 @@ class EditTimelineView(context: Context) : View(context) {
             val y = header + rowTop(rows, first) - scroll
             canvas.drawRect(0f, y - density, end, y + density, paint)
         }
+        // Trek yang sedang ditahan.
+        if (dragging && movingRow) rows.indexOfFirst { it.id == pressedRow }.takeIf { it >= 0 }?.let { i ->
+            val y = header + rowTop(rows, i) - scroll
+            paint.color = color("#3310CBB8")
+            canvas.drawRect(0f, y, end, y + rowHeight(rows[i].id), paint)
+        }
         // Trek tujuan saat trek sedang ditukar.
         if (dragging && movingRow) rowAt(touchY)?.takeIf { Layers.isOverlay(it.id) }?.let { target ->
             val y = header + rowTop(rows, rows.indexOfFirst { it.id == target.id }) - scroll
@@ -457,7 +463,7 @@ class EditTimelineView(context: Context) : View(context) {
             if (x >= label - density) canvas.drawRect(x - density, 0f, x + density, height - bin, paint)
         }
         drawStrip(canvas)
-        if (dragging && !movingRow && !picking && (held == null || holdMode == 0)) drawTrashBox(canvas)
+        if (dragging && !picking && (held == null || holdMode == 0)) drawTrashBox(canvas)
         // Trek yang diseret mengikuti jari.
         if (dragging) {
             paint.color = color("#CCFBC02D")
@@ -669,13 +675,11 @@ class EditTimelineView(context: Context) : View(context) {
                 held = null
                 newSpan = null
                 clipDrag = false
-                if (event.x < 102 * density && overlay) {
-                    // Tahan nama trek lalu geser naik/turun untuk tukar posisi.
+                if (event.x < label && row != null) {
+                    // Tahan nama trek: seret ke tong sampah untuk buang, atau ke trek lain untuk tukar posisi.
                     pressedRow = row?.id
                     movingRow = true
                     postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
-                } else if (event.x < label) {
-                    // Volume dan saklar trek diproses saat jari diangkat, supaya tidak kena waktu menggulir.
                 } else if (row != null && hasClips(row.id)) {
                     val all = rows()
                     val top = header + rowTop(all, all.indexOfFirst { it.id == row.id }) - scroll
@@ -782,9 +786,18 @@ class EditTimelineView(context: Context) : View(context) {
                     }
                 } else if (movingRow) {
                     val target = rowAt(event.y)
-                    if (dragging && row != null && target != null) {
-                        Layers.moveOverlay(context, row, target.id)
-                        onTracksMoved()
+                    if (dragging && row != null) {
+                        if (overTrash(event.x, event.y)) onDelete(row, -1)
+                        else if (target != null) {
+                            Layers.moveOverlay(context, row, target.id)
+                            onTracksMoved()
+                        }
+                    } else if (!scrolling && !ExportState.running) {
+                        // Ketuk biasa: saklar atau volume trek.
+                        rowAt(downY)?.let {
+                            if (downX > 102 * density) Layers.toggle(context, it.id)
+                            else if (downX > 62 * density && it.id >= Layers.VIDEO && !Layers.isOverlay(it.id)) onVolume(it.id)
+                        }
                     }
                 } else if (dragging && row != null) {
                     if (overTrash(event.x, event.y)) onDelete(row, pressedPart)

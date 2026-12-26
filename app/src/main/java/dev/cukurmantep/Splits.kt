@@ -105,6 +105,8 @@ class SplitPreview(context: Context) : FrameLayout(context) {
             item.box.translationY = top.toFloat()
             val look = cell.look
             placeInCell(item.view, w, h, item.ratio, look)
+            // Nuansa mengikuti klipnya, sama dengan hasil render.
+            StyleFx.preview(item.view, host.look.style)
             item.view.setLayerPaint(lookColors(look)?.let { Paint().apply { colorFilter = ColorMatrixColorFilter(it) } })
             val p = item.player ?: return@forEachIndexed
             val level = (volume * look.volume / 100f).coerceIn(0f, 1f)

@@ -135,13 +135,20 @@ class VideoPreview(context: Context) : FrameLayout(context) {
             }
         }
 
-    fun look(rotation: Int, flip: Boolean, colors: ColorMatrix?) {
+    fun look(rotation: Int, flip: Boolean, colors: ColorMatrix?, style: Int = 0) {
+        styleKind = style
         val turned = rotation != rotationStep || flip != flipped
         rotationStep = rotation
         flipped = flip
         texture.setLayerPaint(colors?.let { Paint().apply { colorFilter = ColorMatrixColorFilter(it) } })
         if (turned) fit()
+        StyleFx.preview(texture, styleKind)
     }
+
+    private var styleKind = 0
+
+    /** Ukuran tampilan berubah: shader nuansa disesuaikan. */
+    fun refreshStyle() = StyleFx.preview(texture, styleKind)
 
     /** Diisi layar tata letak: benda bisa digeser dengan jari, lalu fungsi ini dipanggil. */
     var onMoved: (() -> Unit)? = null

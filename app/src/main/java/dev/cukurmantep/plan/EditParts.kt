@@ -30,6 +30,8 @@ object EditParts {
         val cropBottom: Int = 0,
         /** Animasi kamera, lihat [CameraMotion]; 0 = diam. */
         val motion: Int = 0,
+        /** Nuansa video (jadul, sketsa, dll); 0 = tanpa. */
+        val style: Int = 0,
     ) {
         val plain get() = scaleX == 100 && scaleY == 100 && angle == 0 && moveX == 0 && moveY == 0
         val trimmed get() = cropLeft + cropTop + cropRight + cropBottom > 0
@@ -263,7 +265,8 @@ object EditParts {
         val l = it.look
         val extra = if (l == Look()) "" else
             "@${l.speed},${l.volume},${l.rotation},${if (l.flip) 1 else 0},${l.brightness},${l.contrast},${l.saturation}" +
-                if (l.plain && !l.trimmed && l.motion == 0) "" else ",${l.scaleX},${l.scaleY},${l.angle},${l.moveX},${l.moveY},${l.cropLeft},${l.cropTop},${l.cropRight},${l.cropBottom}" + if (l.motion == 0) "" else ",${l.motion}"
+                if (l.plain && !l.trimmed && l.motion == 0 && l.style == 0) "" else ",${l.scaleX},${l.scaleY},${l.angle},${l.moveX},${l.moveY},${l.cropLeft},${l.cropTop},${l.cropRight},${l.cropBottom}" + (if (l.motion == 0 && l.style == 0) "" else ",${l.motion}") +
+                    (if (l.style == 0) "" else ",${l.style}")
         val from = if (it.source == 0) "" else "#${it.source}"
         val fade = if (it.transition == 0) "" else "~${it.transition}"
         return "${it.startMs}-${it.endMs}$extra$from$fade"
@@ -295,10 +298,10 @@ object EditParts {
     private fun parseLook(raw: String): Look? {
         if (raw.isEmpty()) return Look()
         val n = raw.split(',').map { it.toIntOrNull() ?: return null }
-        if ((n.size != 7 && n.size != 16 && n.size != 17) || n[0] !in SPEEDS) return null
+        if ((n.size != 7 && n.size != 16 && n.size != 17 && n.size != 18) || n[0] !in SPEEDS) return null
         val look = Look(n[0], n[1], n[2], n[3] == 1, n[4], n[5], n[6])
         if (n.size == 7) return look
-        return look.copy(scaleX = n[7], scaleY = n[8], angle = n[9], moveX = n[10], moveY = n[11], cropLeft = n[12], cropTop = n[13], cropRight = n[14], cropBottom = n[15], motion = n.getOrElse(16) { 0 })
+        return look.copy(scaleX = n[7], scaleY = n[8], angle = n[9], moveX = n[10], moveY = n[11], cropLeft = n[12], cropTop = n[13], cropRight = n[14], cropBottom = n[15], motion = n.getOrElse(16) { 0 }, style = n.getOrElse(17) { 0 })
     }
 
     /** Riwayat untuk undo dan redo. */

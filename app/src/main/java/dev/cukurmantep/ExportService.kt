@@ -489,7 +489,7 @@ class ExportService : Service() {
             val editor = job.parts != null
             val split = part?.takeIf { it.cells.isNotEmpty() && output != null }
             // Di layar bagi, ukuran dan geser berlaku di dalam kotak, bukan untuk seluruh bingkai.
-            val picture = if (split == null) look else look.copy(scaleX = 100, scaleY = 100, angle = 0, moveX = 0, moveY = 0, cropLeft = 0, cropTop = 0, cropRight = 0, cropBottom = 0)
+            val picture = if (split == null) look else look.copy(scaleX = 100, scaleY = 100, angle = 0, style = 0, moveX = 0, moveY = 0, cropLeft = 0, cropTop = 0, cropRight = 0, cropBottom = 0)
             effects.addAll(if (editor) pictureEffects(picture, output, from, part?.let { it.endMs - it.startMs } ?: 0L) else frameEffects())
             if (split != null && output != null) {
                 val content = contentRatio(split.look, output, from)
@@ -500,6 +500,12 @@ class ExportService : Service() {
                     split.cells.forEachIndexed { i, cell ->
                         overlays += SplitOverlay(this, sources[cell.source], cell, boxes[i + 1], split.look.speed)
                     }
+                }
+                // Layar bagi: nuansa dipasang sesudah semua potongan tersusun.
+                if (split.look.style != 0 && Layers.on(this, Layers.VIDEO)) {
+                    overlays.chunked(8).forEach { effects += OverlayEffect(it) }
+                    overlays.clear()
+                    effects += StyleFx.effect(split.look.style)
                 }
             }
             if (!editor) {
@@ -612,6 +618,8 @@ class ExportService : Service() {
         if (look.saturation != 0) {
             effects += HslAdjustment.Builder().adjustSaturation(look.saturation.toFloat()).build()
         }
+        // Nuansa sebelum bilah hitam ditambahkan.
+        if (look.style != 0 && Layers.on(this, Layers.VIDEO)) effects += StyleFx.effect(look.style)
         if (look.trimmed) effects += OverlayEffect(listOf(EdgeMask(look)))
         if (!look.plain) effects += reposition(look)
         if (look.motion != 0) effects += cameraMotion(look.motion, length)

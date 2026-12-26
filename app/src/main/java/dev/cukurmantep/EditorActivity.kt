@@ -184,6 +184,7 @@ class EditorActivity : Activity() {
             )
             screen.animate(position())
             screen.extras.sync(player.isPlaying && speeds[speed] == 1f, position())
+            screen.refreshStyle()
             syncCells()
             // Posisi putar pindah ke layar bagi gambar lain: bingkai sentuhnya ikut.
             if (!resultsHidden && rightTool == SPLIT && imageGroup().map { it.uri } != shownImages) refreshResults()
@@ -243,7 +244,7 @@ class EditorActivity : Activity() {
         if (player.playbackParameters.speed != rate) player.setPlaybackSpeed(rate)
         if (look != shown) {
             shown = look
-            screen.look(look.rotation, look.flip, lookColors(look))
+            screen.look(look.rotation, look.flip, StyleFx.fallback(look.style, lookColors(look)), look.style)
             screen.shape(look)
         }
         screen.split = if (part.cells.isEmpty()) null
@@ -441,7 +442,9 @@ class EditorActivity : Activity() {
         }
 
         timeline.onDelete = { row, part ->
-            if (row == Layers.VIDEO) {
+            if (row == Layers.VIDEO && part < 0) {
+                removeMainTrack()
+            } else if (row == Layers.VIDEO) {
                 edit(EditParts.delete(history.parts, part), "Minimal harus ada satu bagian.")
             } else {
                 removeLayer(row)
@@ -1077,7 +1080,7 @@ class EditorActivity : Activity() {
         })
         add(button("Kembalikan posisi") {
             adjust {
-                EditParts.Look(it.speed, it.volume, 0, false, it.brightness, it.contrast, it.saturation)
+                EditParts.Look(it.speed, it.volume, 0, false, it.brightness, it.contrast, it.saturation, style = it.style)
             }
         })
     }
@@ -1089,6 +1092,20 @@ class EditorActivity : Activity() {
                 android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, colors,
             )
             target.addView(it, LinearLayout.LayoutParams(-1, Ui.dp(this, 10)))
+        }
+        add(label("Nuansa video (berlaku untuk bagian yang dipilih)"))
+        StyleFx.NAMES.withIndex().chunked(2).forEach { pair ->
+            val row = LinearLayout(this)
+            for ((i, name) in pair) {
+                val b = button(name) {
+                    adjust { it.copy(style = i) }
+                    showPanel(tool)
+                }
+                dark(b, i == look.style)
+                b.textSize = 11f
+                row.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            add(row)
         }
         add(slider("Terang", -50, 50, look.brightness) { v -> adjust { it.copy(brightness = v) } })
         strip(0xFF000000.toInt(), 0xFFFFFFFF.toInt())
@@ -1105,7 +1122,9 @@ class EditorActivity : Activity() {
         }
         add(button("Pakai untuk semua bagian") {
             change(history.parts.map {
-                it.copy(look = it.look.copy(brightness = look.brightness, contrast = look.contrast, saturation = look.saturation))
+                it.copy(look = it.look.copy(
+                    brightness = look.brightness, contrast = look.contrast, saturation = look.saturation, style = look.style,
+                ))
             })
         })
     }
@@ -1337,6 +1356,24 @@ class EditorActivity : Activity() {
                 Layers.removeTrack(this, id)
                 updateLanes()
                 timeline.invalidate()
+                redraw()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    /** Buang seluruh Video 1; trek lain tetap, dan bisa diurungkan. */
+    private fun removeMainTrack() {
+        if (ExportState.running) return
+        AlertDialog.Builder(this)
+            .setMessage("Buang semua video di Video 1?")
+            .setPositiveButton("Buang") { _, _ ->
+                // Asetnya tetap ada di pustaka.
+                history.parts.flatMap { listOf(it) + it.cells }.mapNotNull { sources.getOrNull(it.source) }.distinct()
+                    .forEach { MediaLibrary.add(this, MediaLibrary.Item(MediaLibrary.VIDEO, it)) }
+                ProjectFiles.prefs(this).edit().remove(ProjectFiles.KEY_VIDEO).remove(KEY_EDIT_VIDEO).remove(KEY_PARTS).apply()
+                player.clearMediaItems()
+                load()
                 redraw()
             }
             .setNegativeButton("Batal", null)
@@ -2093,7 +2130,7 @@ class EditorActivity : Activity() {
             set(look.copy(scaleX = s, scaleY = s, moveX = read(1, look.moveX).coerceIn(-200, 200), moveY = read(2, look.moveY).coerceIn(-200, 200)))
         })
         box.addView(button("Reset potongan ini") {
-            set(EditParts.Look(speed = look.speed, volume = look.volume, brightness = look.brightness, contrast = look.contrast, saturation = look.saturation))
+            set(EditParts.Look(speed = look.speed, volume = look.volume, brightness = look.brightness, contrast = look.contrast, saturation = look.saturation, style = look.style))
         })
     }
 
