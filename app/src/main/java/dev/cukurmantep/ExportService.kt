@@ -384,7 +384,10 @@ class ExportService : Service() {
             if (track == Layers.TEXT) {
                 val header = HeaderLayout.lines(HeaderText.load(this), "")
                 val window = TimeWindow(HeaderText.span(this), offset, speed, total)
-                if (header.isNotEmpty() && window.touches(length)) result += HeaderOverlay(this, header, window)
+                if (header.isNotEmpty() && window.touches(length)) {
+                    val span = HeaderText.span(this)
+                    result += HeaderOverlay(this, header, window, HeaderText.anim(this), span.endIn(total) - span.startIn(total))
+                }
             } else {
                 for (item in images.filter { it.track == track }) {
                     val window = TimeWindow(item.span, offset, speed, total)

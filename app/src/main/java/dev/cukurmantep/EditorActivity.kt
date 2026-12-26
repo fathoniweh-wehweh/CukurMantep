@@ -307,6 +307,7 @@ class EditorActivity : Activity() {
             Triple("Gambar", R.drawable.ed_image) { shortcut("Gambar") },
             Triple("Audio", R.drawable.ed_audio) { shortcut("Audio") },
             Triple("Teks", R.drawable.ed_text) {
+                resultsHidden = true
                 revealMenu()
                 showPanel(TEXT)
                 timeline.reveal(Layers.TEXT)
@@ -314,6 +315,7 @@ class EditorActivity : Activity() {
             Triple("Video", R.drawable.ed_video) { shortcut("Video") },
             Triple("Animasi", R.drawable.ed_layers) { shortcut("Animasi") },
             Triple("Kanvas", R.drawable.ed_frame) {
+                resultsHidden = true
                 revealMenu()
                 showPanel(CANVAS)
             },
@@ -1025,6 +1027,16 @@ class EditorActivity : Activity() {
     }
 
     private fun textPanel() {
+        add(label("Animasi teks (tekan Putar untuk melihat):"))
+        TextAnim.NAMES.forEachIndexed { kind, name ->
+            val choice = button(name) {
+                HeaderText.setAnim(this, kind)
+                showPanel(TEXT)
+                screen.show("")
+            }
+            dark(choice, HeaderText.anim(this) == kind)
+            add(choice)
+        }
         add(label("Teks di atas video. Geser dengan jari di pratinjau. Lamanya diatur dengan menarik tepi klip teks di garis waktu."))
         add(EditText(this).apply {
             setText(HeaderText.load(context))
@@ -1148,6 +1160,7 @@ class EditorActivity : Activity() {
     private fun shortcut(target: String) {
         // Ketuk tombol yang sama sekali lagi untuk menampilkan semua aset.
         filter = kindOf(target).takeIf { it != filter }
+        resultsHidden = true
         revealMenu()
         showPanel(ASSETS)
     }
@@ -1552,6 +1565,11 @@ class EditorActivity : Activity() {
     private fun openRight(which: Int) {
         resultsHidden = !resultsHidden && rightTool == which
         rightTool = which
+        // Satu fitur aktif: matikan sorotan fitur di sisi kiri.
+        if (!resultsHidden) {
+            filter = null
+            showLeft(ASSETS)
+        }
         refreshResults()
     }
 
@@ -1561,7 +1579,7 @@ class EditorActivity : Activity() {
             colorButton to COLOR, adjustButton to ADJUST, clipsButton to CLIP_RENDER, exportButton to FULL_RENDER,
         )) {
             dark(b, !resultsHidden && rightTool == which)
-            b.textSize = 9f
+            b.textSize = if (deckState.free) thumbDp(resources.configuration) / 6f else 9f
         }
         // Di layar bagi, posisi diatur lewat pengaturan Split.
         val part = history.parts.getOrNull(selected)

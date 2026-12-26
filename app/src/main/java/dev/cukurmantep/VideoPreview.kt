@@ -199,11 +199,25 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         if (dragged != null) return
         val moved = ms != time
         time = ms
-        if (state() != onScreen || gif && moved && placed.any { it.movie != null && shows(it) }) render()
+        if (state() != onScreen || moved && typing() || gif && moved && placed.any { it.movie != null && shows(it) }) render()
     }
 
     private fun shows(item: Ornaments.Placed) =
         (if (item.track == Layers.ANIM) showAnim else showImages) && (total <= 0 || item.span.visible(time, total))
+
+    private var lastAnim = -1
+
+    /** Langkah animasi teks saat ini; -1 = tidak sedang beranimasi. */
+    private fun animStep(): Int {
+        if (total <= 0 || !showsText()) return -1
+        val span = HeaderText.span(context)
+        return TextAnim.step(
+            HeaderText.anim(context), HeaderLayout.lines(HeaderText.load(context), title),
+            time - span.startIn(total), span.endIn(total) - span.startIn(total),
+        )
+    }
+
+    private fun typing() = animStep() != lastAnim
 
     private fun showsText() = showText && (total <= 0 || HeaderText.span(context).visible(time, total))
 
@@ -346,7 +360,9 @@ class VideoPreview(context: Context) : FrameLayout(context) {
             if (showsText() && lines.isNotEmpty()) {
                 val text = HeaderOverlay.render(context, lines, w, h)
                 val (left, top) = HeaderOverlay.place(header, text, w, h)
-                canvas.drawBitmap(text, left.toFloat(), top.toFloat(), null)
+                lastAnim = animStep()
+                val now = TextAnim.frame(context, HeaderText.anim(context), lines, lastAnim, text, w, h)
+                canvas.drawBitmap(now, left.toFloat(), top.toFloat(), null)
                 spots.add(Spot(Rect(left, top, left + text.width, top + text.height), { x, y ->
                     header = header.copy(position = Placement.FREE, x = x, y = y)
                     // Gambar teks membaca gaya tersimpan; posisi disimpan saat jari diangkat.

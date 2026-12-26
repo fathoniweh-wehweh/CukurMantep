@@ -23,6 +23,13 @@ object HeaderText {
             .putString(KEY_TIME, "${span.start},${span.end}").apply()
     }
 
+    fun anim(context: Context): Int =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("persistent_text_anim", TextAnim.NONE)
+
+    fun setAnim(context: Context, kind: Int) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("persistent_text_anim", kind).apply()
+    }
+
     fun save(context: Context, text: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, text).apply()
     }

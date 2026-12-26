@@ -18,7 +18,12 @@ class HeaderOverlay(
     private val context: Context,
     private val lines: List<String>,
     private val window: TimeWindow? = null,
+    private val anim: Int = TextAnim.NONE,
+    private val shown: Long = 0,
 ) : BitmapOverlay() {
+    private var size: Size? = null
+    private var lastStep = -1
+    private var moving: Bitmap? = null
     private val empty by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
 
     private var bitmap: Bitmap? = null
@@ -29,12 +34,23 @@ class HeaderOverlay(
     override fun configure(videoSize: Size) {
         val drawn = render(context, lines, videoSize.width, videoSize.height)
         bitmap = drawn
+        size = videoSize
         val (left, top) = place(style, drawn, videoSize.width, videoSize.height)
         position = overlayAt(left, top, videoSize.width, videoSize.height)
     }
 
-    override fun getBitmap(presentationTimeUs: Long): Bitmap =
-        if (window != null && window.since(presentationTimeUs) == null) empty else checkNotNull(bitmap)
+    override fun getBitmap(presentationTimeUs: Long): Bitmap {
+        val full = checkNotNull(bitmap)
+        val since = if (window == null) return full else window.since(presentationTimeUs) ?: return empty
+        val step = TextAnim.step(anim, lines, since, shown)
+        if (step < 0) return full
+        val box = checkNotNull(size)
+        if (step != lastStep || moving == null) {
+            moving = TextAnim.frame(context, anim, lines, step, full, box.width, box.height)
+            lastStep = step
+        }
+        return checkNotNull(moving)
+    }
 
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = position
 
