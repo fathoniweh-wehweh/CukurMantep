@@ -82,6 +82,8 @@ class ExportService : Service() {
         val cut: RenderedClip? = null,
         /** Terisi pada ekspor editor: bagian video yang disambung berurutan. */
         val parts: List<EditParts.Part>? = null,
+        /** Tambahan nama file untuk render satu blok, mis. "klip3". */
+        val label: String? = null,
     )
 
     private val ui = Handler(Looper.getMainLooper())
@@ -145,7 +147,7 @@ class ExportService : Service() {
         folder = ProjectFiles.folder(this)
 
         val error = if (intent == null) "Gagal: perintah render kosong." else if (cutting) prepareCut(intent)
-        else if (edit != null) prepareEdit(edit, intent.getBooleanExtra(EXTRA_PER_CLIP, false))
+        else if (edit != null) prepareEdit(edit, intent.getBooleanExtra(EXTRA_PER_CLIP, false), intent.getIntExtra(EXTRA_BLOCK, -1))
         else prepareFinal(intent.getStringExtra(EXTRA_FILE).orEmpty())
         if (error != null) {
             finish(error)
@@ -184,7 +186,7 @@ class ExportService : Service() {
     /** Seluruh bagian di garis waktu editor. */
     private var timeline = emptyList<EditParts.Part>()
 
-    private fun prepareEdit(raw: String, perClip: Boolean): String? {
+    private fun prepareEdit(raw: String, perClip: Boolean, only: Int): String? {
         val video = ProjectFiles.prefs(this).getString(ProjectFiles.KEY_VIDEO, null)
             ?: return "Gagal: video sumber tidak ditemukan."
         source = Uri.parse(video)
@@ -194,7 +196,16 @@ class ExportService : Service() {
         timeline = parts
         if (parts.any { p -> p.source !in sources.indices || p.cells.any { it.source !in sources.indices } }) return "Gagal: salah satu video sumber tidak ditemukan."
         // Untuk editor, startMs = letak awal hasil ini di garis waktu.
-        jobs = if (perClip) {
+        jobs = if (perClip && only in parts.indices) {
+            // Hanya blok yang dipilih; klip gabungan tetap satu blok.
+            val block = EditParts.block(parts, only)
+            listOf(
+                Job(
+                    source, EditParts.offset(parts, block.first), null,
+                    parts = parts.subList(block.first, block.last + 1), label = "klip${block.first + 1}",
+                ),
+            )
+        } else if (perClip) {
             // Klip gabungan dirender sebagai satu file.
             parts.indices.filter { EditParts.block(parts, it).first == it }.map { i ->
                 val block = EditParts.block(parts, i)
@@ -694,7 +705,7 @@ class ExportService : Service() {
     private fun save(temp: File, job: Job) {
         Thread {
             val name = if (job.parts != null) {
-                if (jobs.size > 1) "edit_${stamp}_klip${index + 1}.mp4" else "edit_$stamp.mp4"
+                if (job.label != null) "edit_${stamp}_${job.label}.mp4" else if (jobs.size > 1) "edit_${stamp}_klip${index + 1}.mp4" else "edit_$stamp.mp4"
             } else {
                 val range = "${fileTime(job.startMs)}-${fileTime(job.cut?.endMs ?: job.clip!!.endMs)}"
                 val prefix = if (job.cut != null) "potongan" else "klip"
@@ -832,6 +843,7 @@ class ExportService : Service() {
         const val EXTRA_FILE = "clip_file"
         const val EXTRA_EDIT = "edit_parts"
         const val EXTRA_PER_CLIP = "per_clip"
+        const val EXTRA_BLOCK = "block"
         private const val CHANNEL_ID = "proses"
         private const val NOTIF_ID = 3
         private const val DONE_ID = 4

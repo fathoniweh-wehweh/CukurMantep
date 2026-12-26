@@ -79,10 +79,28 @@ class EditorActivity : Activity() {
     private val animator = object : Runnable {
         override fun run() {
             transitionPreview()
+            previewEnd?.let {
+                // Pratinjau blok berhenti di ujung blok, atau dibatalkan bila dijeda.
+                val reached = position() >= it - 40
+                if (reached || !player.playWhenReady) {
+                    if (reached) player.pause()
+                    previewEnd = null
+                }
+            }
             screen.animate(position(), gif = false)
             ui.postDelayed(this, 40)
         }
     }
+    private var previewEnd: Long? = null
+
+    /** Rentang blok yang dipilih di Video 1; klip gabungan dihitung satu blok. */
+    private fun blockRange(): LongRange? {
+        if (selected !in history.parts.indices) return null
+        val block = EditParts.block(history.parts, selected)
+        return EditParts.offset(history.parts, block.first)..
+            EditParts.offset(history.parts, block.last) + history.parts[block.last].length
+    }
+
     /** Jenis tombol samping yang sedang menunggu hasil impor. */
     private var pending: String? = null
     /** Jenis aset yang ditampilkan panel; null berarti semua. */
@@ -304,12 +322,14 @@ class EditorActivity : Activity() {
         })
         timeline = EditTimelineView(this)
         timeline.onSeek = { ms ->
+            previewEnd = null
             seek(ms)
             val i = EditParts.indexAt(history.parts, ms)
             if (i >= 0) select(i)
         }
 
         playButton = button("Putar") {
+            previewEnd = null
             if (player.playWhenReady) {
                 player.pause()
             } else {
@@ -1864,6 +1884,8 @@ class EditorActivity : Activity() {
 
     /** Warnai tombol yang pengaturannya terbuka, dan tampilkan bingkai sentuh saat Reposisi. */
     private fun updateRight() {
+        timeline.renderRange = if (!resultsHidden && rightTool == CLIP_RENDER) blockRange() else null
+        timeline.invalidate()
         for ((b, which) in listOf(
             colorButton to COLOR, adjustButton to ADJUST, clipsButton to CLIP_RENDER, exportButton to FULL_RENDER,
         )) {
@@ -1915,7 +1937,23 @@ class EditorActivity : Activity() {
     }
 
     private fun renderSettings(box: LinearLayout, perClip: Boolean) {
-        add(label(if (perClip) "Clip render: satu file untuk tiap klip" else "Full render: satu video utuh"))
+        add(label(if (perClip) "Clip render: hanya blok yang dipilih" else "Full render: satu video utuh"))
+        if (perClip) {
+            val range = blockRange()
+            if (range == null) add(label("Pilih klip di Video 1 dulu."))
+            else {
+                val block = EditParts.block(history.parts, selected)
+                val name = if (block.first == block.last) "Klip ${block.first + 1}" else "Klip ${block.first + 1}-${block.last + 1}"
+                fun time(ms: Long) = dev.cukurmantep.plan.CutList.time(ms)
+                add(label("$name: ${time(range.first)} - ${time(range.last)}. Ketuk klip lain di garis waktu untuk ganti blok."))
+                add(button("Pratinjau blok") {
+                    if (ExportState.running) return@button
+                    seek(range.first)
+                    previewEnd = range.last
+                    player.play()
+                })
+            }
+        }
         val now = EditSettings.load(this)
         val res = if (now.resolution == 0) "Asli" else "${now.resolution}p"
         add(button("Resolusi: $res") {
@@ -2324,7 +2362,8 @@ class EditorActivity : Activity() {
         startForegroundService(
             Intent(this, ExportService::class.java)
                 .putExtra(ExportService.EXTRA_EDIT, EditParts.format(history.parts))
-                .putExtra(ExportService.EXTRA_PER_CLIP, perClip),
+                .putExtra(ExportService.EXTRA_PER_CLIP, perClip)
+                .putExtra(ExportService.EXTRA_BLOCK, if (perClip) selected else -1),
         )
         showExport()
     }

@@ -26,6 +26,8 @@ import kotlin.math.abs
 class EditTimelineView(context: Context) : View(context) {
     var parts: List<EditParts.Part> = emptyList()
     var selected = 0
+    /** Rentang waktu yang akan dirender (render per klip); null = tidak ditandai. */
+    var renderRange: LongRange? = null
     var playhead = 0L
     /** Trek teks ditampilkan walau belum ada teksnya (fitur Teks sedang dibuka). */
     var hasText = false
@@ -448,6 +450,19 @@ class EditTimelineView(context: Context) : View(context) {
             canvas.drawRect(0f, y, end, y + lane, paint)
         }
         canvas.restore()
+        renderRange?.let { range ->
+            val left = maxOf(label, xOf(range.first))
+            val right = minOf(end, xOf(range.last))
+            if (total > 0 && right > left) {
+                // Blok cokelat menembus semua trek: semua yang ada di dalamnya ikut dirender.
+                paint.color = color("#668B5A2B")
+                canvas.drawRect(left, 0f, right, height - bin, paint)
+                paint.color = color("#FF8B5A2B")
+                canvas.drawRect(left, 0f, left + 2 * density, height - bin, paint)
+                canvas.drawRect(right - 2 * density, 0f, right, height - bin, paint)
+                canvas.drawRect(left, 0f, right, 5 * density, paint)
+            }
+        }
         if (total > 0) {
             // Garis tempat klip akan disisipkan.
             val insert = dropX ?: touchX.takeIf { dragging && pressedRow == Layers.VIDEO && !movingRow && touchY < height - bin }
