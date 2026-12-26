@@ -35,6 +35,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import dev.cukurmantep.plan.ProjectFolder
 import dev.cukurmantep.plan.AssetLayout
+import dev.cukurmantep.plan.CameraMotion
 import dev.cukurmantep.plan.EditCanvas
 import dev.cukurmantep.plan.EditDeck
 import dev.cukurmantep.plan.EditParts
@@ -199,6 +200,9 @@ class EditorActivity : Activity() {
         }
         screen.split = if (part.cells.isEmpty()) null
         else SplitLayout.boxes(part.cells.size + 1, part.layout)[0]
+        val at = position()
+        val start = EditParts.offset(history.parts, EditParts.indexAt(history.parts, at).coerceAtLeast(0))
+        screen.motion(CameraMotion.at(look.motion, (at - start) * look.speed / 100, part.endMs - part.startMs))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -977,6 +981,15 @@ class EditorActivity : Activity() {
     private fun clipPanel() {
         val look = history.parts.getOrNull(selected)?.look ?: return add(label("Pilih video dulu."))
         add(label("Bagian ${selected + 1}"))
+        add(label("Animasi kamera (tekan Putar untuk melihat):"))
+        CameraMotion.NAMES.forEachIndexed { kind, name ->
+            val choice = button(name) {
+                adjust { it.copy(motion = kind) }
+                refreshResults()
+            }
+            dark(choice, look.motion == kind)
+            add(choice)
+        }
         fun speedStep(step: Int) = adjust {
             val i = EditParts.SPEEDS.indexOf(it.speed)
             it.copy(speed = EditParts.SPEEDS[(i + step).coerceIn(0, EditParts.SPEEDS.lastIndex)])

@@ -42,6 +42,7 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import dev.cukurmantep.plan.CaptionText
 import dev.cukurmantep.plan.CutList
+import dev.cukurmantep.plan.CameraMotion
 import dev.cukurmantep.plan.EditCanvas
 import dev.cukurmantep.plan.Clip
 import dev.cukurmantep.plan.DecodeResult
@@ -476,7 +477,7 @@ class ExportService : Service() {
             val split = part?.takeIf { it.cells.isNotEmpty() && output != null }
             // Di layar bagi, ukuran dan geser berlaku di dalam kotak, bukan untuk seluruh bingkai.
             val picture = if (split == null) look else look.copy(scaleX = 100, scaleY = 100, angle = 0, moveX = 0, moveY = 0, cropLeft = 0, cropTop = 0, cropRight = 0, cropBottom = 0)
-            effects.addAll(if (editor) pictureEffects(picture, output, from) else frameEffects())
+            effects.addAll(if (editor) pictureEffects(picture, output, from, part?.let { it.endMs - it.startMs } ?: 0L) else frameEffects())
             if (split != null && output != null) {
                 val content = contentRatio(split.look, output, from)
                 effects += OverlayEffect(listOf(SplitHostMask(split.look, content)))
@@ -561,7 +562,19 @@ class ExportService : Service() {
         }
     }
 
-    private fun pictureEffects(look: EditParts.Look, output: Pair<Int, Int>?, from: Uri): List<Effect> {
+    private fun cameraMotion(kind: Int, length: Long) = object : androidx.media3.effect.MatrixTransformation {
+        private var first = -1L
+        override fun getMatrix(presentationTimeUs: Long): android.graphics.Matrix {
+            if (first < 0) first = presentationTimeUs
+            val pose = CameraMotion.at(kind, (presentationTimeUs - first) / 1000, length)
+            return android.graphics.Matrix().apply {
+                postScale(pose.scale, pose.scale)
+                postTranslate(pose.x * 2f, -pose.y * 2f)
+            }
+        }
+    }
+
+    private fun pictureEffects(look: EditParts.Look, output: Pair<Int, Int>?, from: Uri, length: Long): List<Effect> {
         val effects = ArrayList<Effect>()
         if (look.rotation != 0 || look.flip) {
             effects += ScaleAndRotateTransformation.Builder()
@@ -588,6 +601,7 @@ class ExportService : Service() {
         }
         if (look.trimmed) effects += OverlayEffect(listOf(EdgeMask(look)))
         if (!look.plain) effects += reposition(look)
+        if (look.motion != 0) effects += cameraMotion(look.motion, length)
         if (output != null) {
             effects += Presentation.createForWidthAndHeight(output.first, output.second, Presentation.LAYOUT_SCALE_TO_FIT)
         }

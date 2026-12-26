@@ -117,6 +117,15 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         fit()
     }
 
+    /** Pratinjau animasi kamera; hanya video yang bergerak, teks dan gambar tetap. */
+    fun motion(pose: dev.cukurmantep.plan.CameraMotion.Pose) {
+        if (split != null) return
+        host.scaleX = pose.scale
+        host.scaleY = pose.scale
+        host.translationX = pose.x * stage.width
+        host.translationY = pose.y * stage.height
+    }
+
     /** Terisi bila bagian yang tampil memakai layar bagi: kotak potongan 1. */
     var split: dev.cukurmantep.plan.SplitLayout.Box? = null
         set(value) {
@@ -275,6 +284,8 @@ class VideoPreview(context: Context) : FrameLayout(context) {
             val bw = (((box.x + box.w) * w).toInt() - left).coerceAtLeast(1)
             val bh = (((box.y + box.h) * h).toInt() - top).coerceAtLeast(1)
             host.layoutParams = LayoutParams(bw, bh, Gravity.TOP or Gravity.LEFT)
+            host.scaleX = 1f
+            host.scaleY = 1f
             host.translationX = left.toFloat()
             host.translationY = top.toFloat()
             val look = form.copy(rotation = rotationStep, flip = flipped)
