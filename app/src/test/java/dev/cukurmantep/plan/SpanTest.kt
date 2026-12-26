@@ -32,7 +32,8 @@ class SpanTest {
     @Test fun digeserTanpaMengubahLama() {
         assertEquals(Span(8000, 9000), Span(5000, 6000).move(3000, 60_000))
         assertEquals(Span(0, 1000), Span(5000, 6000).move(-999_999, 60_000))
-        assertEquals(Span(59_000, Span.OPEN), Span(5000, 6000).move(999_999, 60_000))
+        assertEquals(Span(59_000, 60_000), Span(5000, 6000).move(999_999, 60_000))
+        assertEquals(Span(7000, Span.OPEN), Span().move(7000, 60_000))
     }
 
     @Test fun yangBertabrakanDitumpuk() {

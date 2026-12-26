@@ -128,6 +128,22 @@ object Ornaments {
         store(context, list(context).map { if (it.uri == uri) it.copy(span = span) else it })
     }
 
+    /** Belah klip di posisi [at] menjadi dua klip dengan setelan yang sama; false bila di luar klip. */
+    fun split(context: Context, uri: String, at: Long, total: Long): Boolean {
+        val all = list(context)
+        val e = all.firstOrNull { it.uri == uri } ?: return false
+        val from = e.span.startIn(total)
+        if (at - from < Span.MIN_MS || e.span.endIn(total) - at < Span.MIN_MS) return false
+        val used = all.map { it.uri }.toSet()
+        val name = source(uri)
+        val key = generateSequence(2) { it + 1 }.map { "$name$COPY$it" }.first { it !in used }
+        store(context, all.flatMap {
+            if (it.uri != uri) listOf(it)
+            else listOf(it.copy(span = Span(from, at)), it.copy(uri = key, span = Span(at, it.span.end)))
+        })
+        return true
+    }
+
     /** GIF masuk trek animasi, sisanya trek gambar. */
     fun track(context: Context, uri: String): Int = runCatching {
         val head = ByteArray(3)

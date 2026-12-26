@@ -18,9 +18,11 @@ data class Span(val start: Long = 0, val end: Long = OPEN) {
 
     /** Geser seluruh rentang tanpa mengubah lamanya. */
     fun move(delta: Long, total: Long): Span {
+        // Klip "sampai akhir" tetap begitu; yang pindah hanya awalnya.
+        if (end < 0) return Span((startIn(total) + delta).coerceIn(0L, maxOf(0L, total - MIN_MS)), OPEN)
         val length = endIn(total) - startIn(total)
         val from = (startIn(total) + delta).coerceIn(0L, maxOf(0L, total - length))
-        return of(from, from + length, total)
+        return Span(from, from + length)
     }
 
     fun resizeStart(delta: Long, total: Long): Span {

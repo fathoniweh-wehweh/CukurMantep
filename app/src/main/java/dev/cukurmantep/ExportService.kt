@@ -46,6 +46,7 @@ import dev.cukurmantep.plan.CameraMotion
 import dev.cukurmantep.plan.EditCanvas
 import dev.cukurmantep.plan.Clip
 import dev.cukurmantep.plan.DecodeResult
+import dev.cukurmantep.plan.AudioCut
 import dev.cukurmantep.plan.EditParts
 import dev.cukurmantep.plan.SplitLayout
 import dev.cukurmantep.plan.Framing
@@ -316,18 +317,26 @@ class ExportService : Service() {
                 }
                 val sequences = mutableListOf(EditedMediaItemSequence(items))
                 val length = EditParts.total(parts)
+                // Tiap klip audio satu trek: hening sampai waktunya, lalu potongan file yang dipakai.
                 for (layer in Layers.audio(this)) {
-                    if (!Layers.on(this, layer.id)) continue
-                    val media = MediaItem.Builder().setUri(layer.uri)
-                    // Sound dipotong mengikuti letak video di garis waktu; musik diulang dari awal.
-                    if (!layer.music) {
-                        media.setClippingConfiguration(window(layer.uri, job.startMs, length) ?: continue)
+                    val volume = Layers.volume(this, layer.row)
+                    if (!Layers.on(this, layer.row) || volume == 0) continue
+                    val (lead, pieces) = AudioCut.segments(
+                        layer.piece, job.startMs, job.startMs + length, timelineLength,
+                        Layers.length(this, layer.uri), layer.music,
+                    ) ?: continue
+                    val chain = ArrayList<EditedMediaItem>()
+                    if (lead > 0) chain += EditedMediaItem.Builder(MediaItem.fromUri(silence(lead))).build()
+                    for ((from, to) in pieces) {
+                        val media = MediaItem.Builder().setUri(layer.uri).setClippingConfiguration(
+                            MediaItem.ClippingConfiguration.Builder().setStartPositionMs(from).setEndPositionMs(to).build(),
+                        ).build()
+                        chain += EditedMediaItem.Builder(media)
+                            .setRemoveVideo(true)
+                            .setEffects(Effects(Layers.gain(volume), emptyList()))
+                            .build()
                     }
-                    val sound = EditedMediaItem.Builder(media.build())
-                        .setRemoveVideo(true)
-                        .setEffects(Effects(Layers.gain(Layers.volume(this, layer.id)), emptyList()))
-                        .build()
-                    sequences += EditedMediaItemSequence(listOf(sound), layer.music)
+                    sequences += EditedMediaItemSequence(chain)
                 }
                 for (layer in VideoLayers.stack(this)) {
                     if (Layers.volume(this, layer.id) == 0 || !hasAudio(layer.uri)) continue

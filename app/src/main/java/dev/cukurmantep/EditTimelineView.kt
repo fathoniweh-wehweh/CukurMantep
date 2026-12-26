@@ -30,13 +30,29 @@ class EditTimelineView(context: Context) : View(context) {
     /** Trek teks ditampilkan walau belum ada teksnya (fitur Teks sedang dibuka). */
     var hasText = false
     /** Gambar, animasi, dan teks beserta waktu tampilnya. */
-    class Clip(val key: String, val row: Int, val name: String, val span: Span)
+    class Clip(
+        val key: String, val row: Int, val name: String, val span: Span,
+        /** Audio: rentang hasil geser atau tarik, dibatasi lama filenya. null = aturan [Span] biasa. */
+        val adjust: ((mode: Int, delta: Long) -> Span)? = null,
+        val color: String? = null,
+    )
     var clips: List<Clip> = emptyList()
     var onSpan: (key: String, span: Span) -> Unit = { _, _ -> }
     var onDeleteClip: (key: String) -> Unit = {}
+    /** Klip yang punya [Clip.adjust] selesai digeser ([mode] 0) atau ditarik tepinya. */
+    var onAdjust: (key: String, mode: Int, delta: Long) -> Unit = { _, _, _ -> }
+    private var heldDelta = 0L
     /** Urutan trek tempelan baru saja ditukar. */
     var onTracksMoved: () -> Unit = {}
     private var clipKey: String? = null
+    /** Klip yang sedang dipilih, atau null. */
+    val selectedClip: String? get() = clipKey?.takeIf { key -> clips.any { it.key == key } }
+    fun selectClip(key: String?) {
+        clipKey = key
+        invalidate()
+    }
+    /** Trek yang isinya klip bisa dipilih: tempelan dan suara. */
+    private fun hasClips(id: Int) = Layers.isOverlay(id) || clips.any { it.row == id }
     private var held: Clip? = null
     /** 0 = geser, 1 = tepi awal, 2 = tepi akhir. */
     private var holdMode = 0
@@ -175,7 +191,7 @@ class EditTimelineView(context: Context) : View(context) {
             VideoLayers.list(context).sortedBy { rank(it.id) }.forEach { list += Row(it.id, VideoLayers.name(context, it.id)) }
         }
         if (parts.isNotEmpty()) list += Row(Layers.VIDEO, "Video 1")
-        Layers.audio(context).sortedBy { rank(it.id) }.forEach { list += Row(it.id, Layers.name(context, it)) }
+        Layers.rows(context).sortedBy { rank(it) }.forEach { list += Row(it, Layers.name(context, it)) }
         return list
     }
 
@@ -232,7 +248,7 @@ class EditTimelineView(context: Context) : View(context) {
     /** Trek tempelan meninggi bila klipnya bertumpuk, supaya tiap klip tetap bisa disentuh. */
     private fun rowHeight(id: Int): Float {
         val total = EditParts.total(parts)
-        if (!Layers.isOverlay(id) || total <= 0) return laneHeight()
+        if (!hasClips(id) || total <= 0) return laneHeight()
         val lanes = Span.lanes(clips.filter { it.row == id }.map { it.span }, total)
         return maxOf(laneHeight(), ((lanes.maxOrNull() ?: 0) + 1) * 22 * density + 7 * density)
     }
@@ -382,8 +398,7 @@ class EditTimelineView(context: Context) : View(context) {
                     }
                 }
                 else -> if (row.name.startsWith("Video")) bar(label, end, "#0F5F58", "Layer")
-                    else if (Layers.audio(context).any { it.id == row.id && it.music }) bar(label, end, "#80452F", "Diulang")
-                    else bar(label, label + (end - label) / 4, "#563B7A", "Sekali")
+                    else drawClips(canvas, row.id, y, on)
             }
         }
         // Kotak transisi transparan di tiap potongan.
@@ -404,7 +419,8 @@ class EditTimelineView(context: Context) : View(context) {
         }
         // Sekat di atas kelompok video dan kelompok suara.
         val firstVideo = rows.indexOfFirst { !Layers.isOverlay(it.id) }
-        val firstAudio = rows.indexOfFirst { r -> Layers.audio(context).any { it.id == r.id } }
+        val sounds = Layers.rows(context)
+        val firstAudio = rows.indexOfFirst { it.id in sounds }
         for (first in listOf(firstVideo, firstAudio)) {
             if (first < 0) continue
             paint.color = color("#3A4B5C")
@@ -458,7 +474,7 @@ class EditTimelineView(context: Context) : View(context) {
             val order = if (picking) clipPicks.indexOf(b.clip.key) else -1
             val top = y + b.top
             val bottom = y + b.bottom
-            paint.color = color(if (order >= 0) PICK_COLORS[order % PICK_COLORS.size] else if (on) fill else "#2A3947")
+            paint.color = color(if (order >= 0) PICK_COLORS[order % PICK_COLORS.size] else if (on) b.clip.color ?: fill else "#2A3947")
             canvas.drawRect(b.left, top, b.right, bottom, paint)
             paint.textSize = minOf(11 * density, b.bottom - b.top)
             paint.color = color(if (order >= 0) "#0B1218" else if (on) "#DCE7F2" else "#8A9AAB")
@@ -653,7 +669,7 @@ class EditTimelineView(context: Context) : View(context) {
                     postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                 } else if (event.x < label) {
                     // Volume dan saklar trek diproses saat jari diangkat, supaya tidak kena waktu menggulir.
-                } else if (row != null && overlay) {
+                } else if (row != null && hasClips(row.id)) {
                     val all = rows()
                     val top = header + rowTop(all, all.indexOfFirst { it.id == row.id }) - scroll
                     val hit = if (picking) null else clipAt(row.id, event.x, event.y - top)
@@ -699,7 +715,8 @@ class EditTimelineView(context: Context) : View(context) {
                     if (clipDrag || dragging) {
                         val total = EditParts.total(parts)
                         val delta = (dx / (span * zoom) * total).toLong()
-                        newSpan = when (holdMode) {
+                        heldDelta = delta
+                        newSpan = clip.adjust?.invoke(holdMode, delta) ?: when (holdMode) {
                             1 -> clip.span.resizeStart(delta, total)
                             2 -> clip.span.resizeEnd(delta, total)
                             else -> clip.span.move(delta, total)
@@ -740,7 +757,10 @@ class EditTimelineView(context: Context) : View(context) {
                     val next = newSpan
                     if (dragging && holdMode == 0 && overTrash(event.x, event.y)) onDeleteClip(clip.key)
                     else if (clipDrag || dragging) {
-                        if (next != null && next != clip.span && !ExportState.running) onSpan(clip.key, next)
+                        if (next != null && !ExportState.running) {
+                            if (clip.adjust != null) onAdjust(clip.key, holdMode, heldDelta)
+                            else if (next != clip.span) onSpan(clip.key, next)
+                        }
                     } else {
                         // Ketuk: pilih, dan pindah posisi ke dalam klip supaya terlihat di pratinjau.
                         val total = EditParts.total(parts)
@@ -809,7 +829,7 @@ class EditTimelineView(context: Context) : View(context) {
 
     /** Aset sedang ditarik dengan jari: tampilkan garis tempat sisip. */
     fun dragOver(item: MediaLibrary.Item, rawX: Float, rawY: Float) {
-        dropX = local(rawX, rawY)?.first?.takeIf { item.kind != MediaLibrary.AUDIO }
+        dropX = local(rawX, rawY)?.first
         dropVideo = item.kind == MediaLibrary.VIDEO
         invalidate()
     }

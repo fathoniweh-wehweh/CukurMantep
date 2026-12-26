@@ -1,11 +1,15 @@
 package dev.cukurmantep
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
+import dev.cukurmantep.plan.AudioCut
+import dev.cukurmantep.plan.AudioPiece
+import dev.cukurmantep.plan.Span
 import kotlin.math.abs
 
 /** Pengaturan lapisan editor: hidup/mati, volume (persen), dan file musik atau sound. */
@@ -22,28 +26,87 @@ object Layers {
     /** Urutan trek tempelan dari atas; yang di atas tampil paling depan. */
     fun overlayOrder(c: Context): List<Int> = (order(c).filter { it in OVERLAYS } + OVERLAYS).distinct()
 
-    /** Satu lapisan musik (diulang) atau sound (sekali putar). */
-    data class Audio(val id: Int, val music: Boolean, val uri: Uri)
+    /**
+     * Satu klip musik (diulang) atau sound (sekali putar). Klip hasil potong memakai [row] yang sama,
+     * jadi tetap satu trek dengan satu volume dan satu saklar.
+     */
+    data class Audio(
+        val id: Int, val music: Boolean, val uri: Uri,
+        val row: Int = id, val piece: AudioPiece = AudioPiece(Span()),
+    )
 
     fun audio(c: Context): List<Audio> = prefs(c).getString("lyr_audio", "")!!.lines().mapNotNull {
         val f = it.split("\t")
-        if (f.size == 3) Audio(f[0].toInt(), f[1] == "m", Uri.parse(f[2])) else null
+        when (f.size) {
+            // Simpanan lama: mulai dari awal video, tanpa potongan.
+            3 -> Audio(f[0].toInt(), f[1] == "m", Uri.parse(f[2]))
+            7 -> Audio(
+                f[0].toInt(), f[1] == "m", Uri.parse(f[2]), f[3].toInt(),
+                AudioPiece(Span(f[4].toLong(), f[5].toLong()), f[6].toLong()),
+            )
+            else -> null
+        }
     }
 
     private fun store(c: Context, list: List<Audio>) = prefs(c).edit()
-        .putString("lyr_audio", list.joinToString("\n") { "${it.id}\t${if (it.music) "m" else "s"}\t${it.uri}" })
+        .putString("lyr_audio", list.joinToString("\n") {
+            "${it.id}\t${if (it.music) "m" else "s"}\t${it.uri}\t${it.row}\t${it.piece.span.start}\t${it.piece.span.end}\t${it.piece.offset}"
+        })
         .apply()
 
-    fun add(c: Context, music: Boolean, uri: Uri) {
+    /** Trek baru mulai di posisi [at]; [length] = lama file. Mengembalikan nomor klipnya. */
+    fun add(c: Context, music: Boolean, uri: Uri, at: Long, length: Long): Int {
         val id = prefs(c).getInt("lyr_next", 10)
         prefs(c).edit().putInt("lyr_next", id + 1).putInt("lyr_vol$id", if (music) 40 else 100).apply()
-        store(c, audio(c) + Audio(id, music, uri))
+        // Musik diulang sampai akhir video; sound selama filenya.
+        val end = if (music || length <= 0) Span.OPEN else at + length
+        store(c, audio(c) + Audio(id, music, uri, id, AudioPiece(Span(at, end))))
+        return id
     }
 
+    /** Ubah waktu satu klip (geser atau tarik tepi). */
+    fun edit(c: Context, id: Int, piece: AudioPiece) =
+        store(c, audio(c).map { if (it.id == id) it.copy(piece = piece) else it })
+
+    /** Belah klip di posisi [at]; false bila posisinya di luar klip atau terlalu dekat tepi. */
+    fun split(c: Context, id: Int, at: Long, total: Long): Boolean {
+        val all = audio(c)
+        val a = all.firstOrNull { it.id == id } ?: return false
+        val (first, second) = AudioCut.split(a.piece, at, total, length(c, a.uri), a.music) ?: return false
+        val next = prefs(c).getInt("lyr_next", 10)
+        prefs(c).edit().putInt("lyr_next", next + 1).apply()
+        store(c, all.flatMap {
+            if (it.id != id) listOf(it) else listOf(it.copy(piece = first), it.copy(id = next, piece = second))
+        })
+        return true
+    }
+
+    /** Buang satu klip. */
     fun remove(c: Context, id: Int) = store(c, audio(c).filter { it.id != id })
 
-    fun name(c: Context, a: Audio) =
-        "Audio " + (audio(c).indexOf(a) + 1)
+    /** Buang satu trek beserta semua klipnya. */
+    fun removeRow(c: Context, row: Int) = store(c, audio(c).filter { it.row != row })
+
+    fun rows(c: Context): List<Int> = audio(c).map { it.row }.distinct()
+
+    fun name(c: Context, row: Int) = "Audio " + (rows(c).indexOf(row) + 1)
+
+    private val lengths = HashMap<Uri, Long>()
+
+    /** Lama file audio; 0 bila tidak terbaca. */
+    fun length(c: Context, uri: Uri): Long = lengths[uri] ?: run {
+        val reader = MediaMetadataRetriever()
+        val ms = try {
+            reader.setDataSource(c, uri)
+            reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (_: Exception) {
+            0L
+        } finally {
+            reader.release()
+        }
+        if (ms > 0) lengths[uri] = ms
+        ms
+    }
 
     fun order(c: Context): List<Int> =
         prefs(c).getString("lyr_order", "")!!.split(",").mapNotNull { it.toIntOrNull() }
@@ -81,20 +144,25 @@ object Layers {
 class TrackPreview(private val context: Context) {
     private val players = HashMap<Int, Pair<Uri, MediaPlayer>>()
 
-    fun sync(playing: Boolean, position: Long) {
-        val layers = Layers.audio(context)
-        players.keys.filter { id -> layers.none { it.id == id } }.forEach { players.remove(it)?.second?.release() }
-        for (a in layers) {
+    fun sync(playing: Boolean, position: Long, total: Long) {
+        // Pemutar hanya dibuat untuk klip yang sedang atau sebentar lagi berbunyi.
+        val near = Layers.audio(context).filter {
+            val s = AudioCut.shown(it.piece, total, Layers.length(context, it.uri), it.music)
+            position >= s.start - 2000 && position < s.end
+        }
+        players.keys.filter { id -> near.none { it.id == id } }.forEach { players.remove(it)?.second?.release() }
+        for (a in near) {
             val entry = players[a.id] ?: run {
                 val made = runCatching { MediaPlayer.create(context, a.uri) }.getOrNull() ?: return@run null
                 made.isLooping = a.music
                 (a.uri to made).also { players[a.id] = it }
             } ?: continue
             val p = entry.second
-            val length = p.duration.coerceAtLeast(1)
-            val wanted = if (a.music) position % length else position
-            if (playing && Layers.on(context, a.id) && wanted < length) {
-                val v = Layers.volume(context, a.id) / 100f
+            val length = Layers.length(context, a.uri)
+            val span = AudioCut.shown(a.piece, total, length, a.music)
+            if (playing && Layers.on(context, a.row) && position >= span.start) {
+                val wanted = AudioCut.source(a.piece, position, total, length, a.music)
+                val v = Layers.volume(context, a.row) / 100f
                 p.setVolume(v, v)
                 if (!p.isPlaying) {
                     p.seekTo(wanted.toInt())
