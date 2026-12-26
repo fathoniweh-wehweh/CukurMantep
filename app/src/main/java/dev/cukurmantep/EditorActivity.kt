@@ -92,6 +92,54 @@ class EditorActivity : Activity() {
         }
     }
     private var previewEnd: Long? = null
+    private lateinit var monitor: TextView
+    private val fileSizes = HashMap<Uri, Long>()
+    private val videoSizes = HashMap<Uri, Pair<Int, Int>>()
+
+    private fun bytesOf(uri: Uri): Long = fileSizes.getOrPut(uri) {
+        runCatching { contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }
+            .getOrNull()?.coerceAtLeast(0) ?: 0L
+    }
+
+    private fun pixelsOf(uri: Uri): Pair<Int, Int> = videoSizes.getOrPut(uri) {
+        val reader = MediaMetadataRetriever()
+        try {
+            reader.setDataSource(this, uri)
+            fun read(key: Int) = reader.extractMetadata(key)?.toIntOrNull() ?: 0
+            val w = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+            val h = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+            if (read(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 != 0) h to w else w to h
+        } catch (_: Exception) {
+            0 to 0
+        } finally {
+            reader.release()
+        }
+    }
+
+    /** Lama garis waktu, ukuran semua file asetnya, dan perkiraan ukuran hasil full render. */
+    private fun updateMonitor() {
+        val total = EditParts.total(history.parts)
+        val videos = history.parts.flatMap { listOf(it) + it.cells }.mapNotNull { sources.getOrNull(it.source) }
+        val layers = if (VideoLayers.multi(this)) VideoLayers.list(this).map { it.uri } else emptyList()
+        val images = Ornaments.list(this).filter { it.uri != Ornaments.LEGACY }.map { Uri.parse(Ornaments.source(it.uri)) }
+        // File yang dipakai berkali-kali dihitung sekali.
+        val bytes = (videos + layers + Layers.audio(this).map { it.uri } + images).distinct().sumOf { bytesOf(it) }
+
+        var output = 0.0
+        val first = history.parts.firstOrNull()?.let { sources.getOrNull(it.source) }
+        if (first != null && total > 0) {
+            val (w, h) = pixelsOf(first)
+            val choice = EditSettings.load(this)
+            val fixed = history.parts.any { it.look.rotation % 180 != 0 || it.cells.isNotEmpty() } || videos.distinct().size > 1
+            val (outW, outH) = EditCanvas.size(choice, w, h, fixed) ?: (w to h)
+            // Kualitas otomatis: encoder yang memilih, jadi dipakai perkiraan menengah.
+            val bitrate = EditCanvas.bitrate(choice.quality, outW, outH).takeIf { it > 0 } ?: (outW * outH * 3)
+            output = EditCanvas.megabytes(bitrate, total)
+        }
+        val seconds = total / 1000
+        val time = "%d:%02d".format(seconds / 60, seconds % 60)
+        monitor.text = "Durasi $time \u00b7 Aset ${(bytes / 1_000_000.0).toInt()} MB\nHasil full render \u00b1${output.toInt()} MB"
+    }
 
     /** Rentang blok yang dipilih di Video 1; klip gabungan dihitung satu blok. */
     private fun blockRange(): LongRange? {
@@ -187,6 +235,7 @@ class EditorActivity : Activity() {
     private val tick = object : Runnable {
         override fun run() {
             timeline.playhead = position()
+            if (tickCount % 10 == 0) updateMonitor()
             if (tickCount++ % 10 == 0) updateLanes()
             timeline.invalidate()
             val playing = player.playWhenReady
@@ -371,7 +420,14 @@ class EditorActivity : Activity() {
         }
         iconButton(R.drawable.ic_rumah, "Home") { home() }
         iconButton(R.drawable.ed_settings, "Pengaturan") { settings() }
-        actions.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        // Monitor garis waktu di samping Pengaturan.
+        monitor = TextView(this).apply {
+            textSize = 11f
+            maxLines = 2
+            gravity = android.view.Gravity.CENTER
+            setTextColor(0xFFDCE7F2.toInt())
+        }
+        actions.addView(monitor, LinearLayout.LayoutParams(0, tall, 1f))
         val saveButton = button("Simpan") { save(); toast("Proyek tersimpan.") }
         icon(saveButton, R.drawable.ed_save)
         saveButton.textSize = 11f
