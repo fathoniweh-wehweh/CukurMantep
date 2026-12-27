@@ -48,6 +48,8 @@ object Layers {
     /** Urutan trek tempelan dari atas; yang di atas tampil paling depan. */
     fun overlayOrder(c: Context): List<Int> {
         val extra = extras(c).filter { isOverlay(it) }
+        // Susunan bawaan selama "Fix Trek" mati.
+        if (!EditSettings.deck(c).free) return (extra.reversed() + OVERLAYS).distinct()
         val known = order(c).filter { it in OVERLAYS || it in extra }
         // Trek baru yang belum pernah ditukar berada paling atas.
         return (extra.filter { it !in known }.reversed() + known + OVERLAYS).distinct()
@@ -159,7 +161,7 @@ object Layers {
 
     /** Pindahkan trek tempelan [from] ke tempat [to]; trek video dan suara tidak ikut. */
     fun moveOverlay(c: Context, from: Int, to: Int) {
-        if (from == to || !isOverlay(from) || !isOverlay(to)) return
+        if (from == to || !isOverlay(from) || !isOverlay(to) || !EditSettings.deck(c).free) return
         val next = overlayOrder(c).toMutableList()
         val at = next.indexOf(to)
         next.remove(from)

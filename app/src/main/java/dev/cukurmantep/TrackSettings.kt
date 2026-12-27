@@ -1,0 +1,74 @@
+package dev.cukurmantep
+
+import android.content.Context
+import android.view.Gravity
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+
+/** "Jumlah trek": dipakai bersama oleh editor video dan proyek kliping. */
+object TrackSettings {
+    private const val MAX = 4
+    private val kinds = listOf(
+        "Teks" to Layers.TEXT, "Gambar" to Layers.IMAGE, "Animasi" to Layers.ANIM,
+        "Video" to Layers.VIDEO, "Audio" to Layers.SOUND,
+    )
+
+    private fun extras(c: Context, kind: Int) = Layers.extras(c).filter { Layers.kind(it) == kind }
+
+    private fun count(c: Context, kind: Int) = when (kind) {
+        Layers.SOUND -> maxOf(1, Layers.rows(c).size)
+        Layers.VIDEO -> 1 + VideoLayers.list(c).size + extras(c, kind).size
+        else -> 1 + extras(c, kind).size
+    }
+
+    /** Hanya trek tambahan yang masih kosong yang boleh dibuang, supaya isi tidak hilang. */
+    private fun empty(c: Context, id: Int) = when (Layers.kind(id)) {
+        Layers.SOUND -> Layers.audio(c).none { it.row == id }
+        Layers.VIDEO -> true
+        else -> Ornaments.list(c).none { Ornaments.track(c, it.uri) == id } &&
+            HeaderText.ids(c).none { HeaderText.row(c, it) == id }
+    }
+
+    private fun change(c: Context, kind: Int, step: Int) {
+        if (step > 0) {
+            val now = count(c, kind)
+            if (now >= MAX) return toast(c, "Maksimal $MAX trek, supaya HP tetap lancar.")
+            // Audio tanpa isi belum punya trek, jadi dibuat sampai jumlahnya bertambah.
+            while (count(c, kind) <= now) Layers.addTrack(c, kind)
+        } else {
+            val spare = extras(c, kind).lastOrNull { empty(c, it) }
+                ?: return toast(c, "Minimal 1. Trek yang berisi harus dikosongkan dulu.")
+            Layers.removeTrack(c, spare)
+        }
+        if (kind == Layers.VIDEO) VideoLayers.setMulti(c, count(c, kind) > 1)
+    }
+
+    fun panel(c: Context, onChange: () -> Unit): LinearLayout {
+        val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        fun build() {
+            box.removeAllViews()
+            box.addView(TextView(c).apply { text = "Jumlah trek" })
+            for ((name, kind) in kinds) {
+                val row = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
+                fun stepper(sign: String, step: Int) = Button(c).apply {
+                    text = sign
+                    setOnClickListener {
+                        change(c, kind, step)
+                        build()
+                        onChange()
+                    }
+                }
+                row.addView(TextView(c).apply { text = "$name = ${count(c, kind)}" }, LinearLayout.LayoutParams(0, -2, 1f))
+                row.addView(stepper("−", -1))
+                row.addView(stepper("+", 1))
+                box.addView(row)
+            }
+        }
+        build()
+        return box
+    }
+
+    private fun toast(c: Context, message: String) = Toast.makeText(c, message, Toast.LENGTH_LONG).show()
+}

@@ -27,6 +27,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
+import dev.cukurmantep.plan.EditDeck
 import dev.cukurmantep.plan.AssetKind
 import dev.cukurmantep.plan.AssetLayout
 import dev.cukurmantep.plan.CutList
@@ -194,7 +195,7 @@ class LayoutActivity : Activity() {
         val rightGrid = grid(
             tile("Potong", R.drawable.ik_cut) { Nav.open(this, Nav.CUT) }, soon("Split", R.drawable.ik_split),
             soon("Nuansa", R.drawable.ik_color_adjust), soon("Reposisi", R.drawable.ik_position),
-            soon("Per bagian", R.drawable.ik_storyboard), soon("Pengaturan", R.drawable.ik_project_settings),
+            soon("Per bagian", R.drawable.ik_storyboard), tile("Pengaturan", R.drawable.ik_project_settings) { trackSettings() },
         )
         tracks = KlipTracks(this) { player.seekTo((it * player.duration.coerceAtLeast(0)).toLong()) }
         preview.onMoved = {
@@ -224,8 +225,42 @@ class LayoutActivity : Activity() {
             StepLock.set(this, Nav.LAYOUT, true)
             Nav.open(this, Nav.CUT)
         }.also { Ui.style(it, main = true) }
-        val footer = row(lock)
-        if (flowSection != null) footer.addView(button("Atur alur klip") { section("Alur") }, 0)
+        // Bilah alur klip di atas garis waktu; tombol lanjut kecil di ujungnya supaya tidak tak sengaja tertekan.
+        fun paint(b: Button, color: Int) = b.apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = Ui.dp(this@LayoutActivity, 10).toFloat()
+                setColor(color)
+            }
+            setTextColor(0xFF1F2C3C.toInt())
+            isAllCaps = false
+            textSize = 12f
+            stateListAnimator = null
+        }
+        val bar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        fun part(b: Button, weight: Float) =
+            bar.addView(b, LinearLayout.LayoutParams(0, Ui.dp(this, 44), weight).apply { setMargins(3, 3, 3, 3) })
+        flowSection?.let { flow ->
+            listOf(
+                "Thumbnail" to 0xFFBDE0FE.toInt(), "Hook" to 0xFFFFD6A5.toInt(),
+                "Isi video" to 0xFFF9B9DD.toInt(), "Penutup" to 0xFFCDEAC0.toInt(),
+            ).forEachIndexed { kind, (name, color) ->
+                part(paint(button(name) {
+                    val index = sections.indexOfFirst { it.first == "Alur" }
+                    if (opened != index) openSection(index)
+                    flow.open(kind)
+                }, color), if (name == "Isi video") 2.5f else 1f)
+            }
+        }
+        lock.text = "Lanjut ➜"
+        part(paint(lock, 0xFFFF8A3D.toInt()), 0.9f)
+        // Ukuran tombol dari Pengaturan; garis waktu mengisi sisa ruang.
+        val deck = EditSettings.deck(this)
+        if (deck.free) {
+            for (grid in listOf(leftGrid, rightGrid)) {
+                grid.layoutParams = LinearLayout.LayoutParams(Ui.dp(this, deck.width * 2 + 12), -1)
+            }
+        }
+        val bottomHeight = if (deck.free) maxOf(210, deck.height * 3 + 24) else 230
         body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             fitsSystemWindows = true
@@ -235,8 +270,8 @@ class LayoutActivity : Activity() {
             addView(top, LinearLayout.LayoutParams(-1, 0, 1.3f))
             addView(transport)
             // Tinggi tetap supaya trek dan tulisan tombol tidak terpotong.
-            addView(bottom, LinearLayout.LayoutParams(-1, Ui.dp(this@LayoutActivity, 230)))
-            addView(footer)
+            addView(bar)
+            addView(bottom, LinearLayout.LayoutParams(-1, Ui.dp(this@LayoutActivity, bottomHeight)))
         }
         arrange(resources.configuration)
         setContentView(body)
@@ -267,6 +302,40 @@ class LayoutActivity : Activity() {
             tracks.invalidate()
             time.postDelayed(this, 250)
         }
+    }
+
+    /** Isinya sama dengan Pengaturan di editor video. */
+    private fun trackSettings() {
+        val box = column()
+        val pad = Ui.dp(this, 16)
+        box.setPadding(pad, pad, pad, pad)
+        fun fixName() = "Fix Trek dan timeline: " +
+            if (EditSettings.deck(this).free) "Aktif (fleksibel)" else "Mati (susunan bawaan)"
+        lateinit var fix: Button
+        fix = button(fixName()) {
+            val deck = EditSettings.deck(this)
+            EditSettings.saveDeck(this, deck.adjustable(!deck.free))
+            fix.text = fixName()
+        }
+        box.addView(fix)
+        box.addView(label("Ukuran tombol (berlaku bila Fix aktif):"))
+        box.addView(row(*listOf("Kecil" to EditDeck.SMALL, "Sedang" to EditDeck.MEDIUM, "Besar" to EditDeck.BIG)
+            .map { (name, size) ->
+                button(name) {
+                    val deck = EditSettings.deck(this)
+                    EditSettings.saveDeck(this, deck.copy(free = true, width = size, height = size))
+                    fix.text = fixName()
+                }
+            }.toTypedArray()))
+        box.addView(TrackSettings.panel(this) {})
+        box.addView(label("Catatan: di Tata letak kliping, jumlah dan susunan trek ini belum mengubah hasil render."))
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Pengaturan")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Selesai", null)
+            // Layar disusun ulang supaya ukuran baru langsung terlihat.
+            .setOnDismissListener { recreate() }
+            .show()
     }
 
     private fun arrange(config: Configuration) {

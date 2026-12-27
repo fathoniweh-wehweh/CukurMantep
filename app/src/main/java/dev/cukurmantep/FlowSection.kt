@@ -39,7 +39,6 @@ class FlowSection(
         track = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             addView(timeline, LinearLayout.LayoutParams(-1, -2))
-            addView(zoom, LinearLayout.LayoutParams(-1, -2))
         }
         build()
     }

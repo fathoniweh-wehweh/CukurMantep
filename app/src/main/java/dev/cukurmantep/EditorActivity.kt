@@ -2761,23 +2761,6 @@ class EditorActivity : Activity() {
         if (ExportState.running) return toast("Pengaturan dikunci selama video diproses.")
         var dialog: AlertDialog? = null
         deckState = EditSettings.deck(this)
-        fun name() = "Multi trek video: " + if (VideoLayers.multi(this)) "Aktif" else "Mati"
-        val row = button(name()) {}
-        fun show() {
-            row.text = name()
-            val dot = getDrawable(if (VideoLayers.multi(this)) R.drawable.ed_track_on else R.drawable.ed_track_off)!!
-            dot.setBounds(0, 0, Ui.dp(this, 24), Ui.dp(this, 24))
-            row.setCompoundDrawables(dot, null, null, null)
-        }
-        row.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12))
-        row.setOnClickListener {
-            VideoLayers.setMulti(this, !VideoLayers.multi(this))
-            show()
-            timeline.invalidate()
-            videoShortcut.invalidate()
-            redraw()
-        }
-        show()
         // Mode jempol: cukup pilih ukuran tombol, trek menyesuaikan sendiri.
         fun setDeck(next: EditDeck) {
             deckState = next
@@ -2787,7 +2770,7 @@ class EditorActivity : Activity() {
             dialog?.dismiss()
             settings()
         }
-        val fixRow = button("Fix Trek dan timeline: " + if (deckState.free) "Aktif (mode jempol)" else "Mati (bawaan)") {
+        val fixRow = button("Fix Trek dan timeline: " + if (deckState.free) "Aktif (fleksibel)" else "Mati (susunan bawaan)") {
             setDeck(deckState.adjustable(!deckState.free))
         }
         val dot = getDrawable(if (deckState.free) R.drawable.ed_track_on else R.drawable.ed_track_off)!!
@@ -2798,7 +2781,6 @@ class EditorActivity : Activity() {
         box.orientation = LinearLayout.VERTICAL
         val pad = Ui.dp(this, 16)
         box.setPadding(pad, pad, pad, pad)
-        box.addView(row, LinearLayout.LayoutParams(-1, -2))
         box.addView(fixRow, LinearLayout.LayoutParams(-1, -2))
         if (deckState.free) {
             box.addView(label("Ukuran tombol (trek mengikuti):"))
@@ -2817,6 +2799,11 @@ class EditorActivity : Activity() {
                 },
             )
         }
+        box.addView(TrackSettings.panel(this) {
+            timeline.invalidate()
+            videoShortcut.invalidate()
+            redraw()
+        })
         if (video != null) box.addView(button("Ganti video utama (potongan diulang)") { pick("video/*", REQUEST_VIDEO) })
         dialog = AlertDialog.Builder(this)
             .setTitle("Pengaturan")
