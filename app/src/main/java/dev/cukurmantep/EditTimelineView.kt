@@ -32,6 +32,13 @@ class EditTimelineView(context: Context) : View(context) {
     var playhead = 0L
     /** Trek yang potongannya diberi nomor besar (fitur Per bagian). */
     var numberRow: Int? = null
+    /** Dua klip satu trek ditukar (hanya di Per bagian). */
+    var onSwap: (first: String, second: String) -> Unit = { _, _ -> }
+    var onLocked: () -> Unit = {}
+    /** Trek yang punya bagian untuk disusun. */
+    fun tracks(): List<Pair<Int, String>> = rows()
+        .filter { it.id == Layers.VIDEO || clips.any { c -> c.row == it.id } }
+        .map { it.id to it.name }
     /** Penanda alur; tidak null = mode review: hanya penanda yang bisa digeser. */
     var flow: List<FlowPlan.Mark>? = null
     var onFlow: (index: Int, mark: FlowPlan.Mark) -> Unit = { _, _ -> }
@@ -479,7 +486,9 @@ class EditTimelineView(context: Context) : View(context) {
         }
         if (total > 0) {
             // Garis tempat klip akan disisipkan.
-            val insert = dropX ?: touchX.takeIf { dragging && pressedRow == Layers.VIDEO && !movingRow && touchY < height - bin }
+            val insert = dropX ?: touchX.takeIf {
+                dragging && pressedRow == Layers.VIDEO && !movingRow && touchY < height - bin && (picking || numberRow == Layers.VIDEO)
+            }
             if (insert != null) {
                 // Video disisipkan di antara klip; gambar tepat di posisi jari.
                 val x = if (dropX != null && !dropVideo) insert
@@ -907,7 +916,16 @@ class EditTimelineView(context: Context) : View(context) {
                 val clip = held
                 if (clip != null && !scrolling && !scrubbing) {
                     val next = newSpan
+                    // Per bagian: dijatuhkan di atas klip lain pada trek yang sama = bertukar.
+                    val total = EditParts.total(parts)
+                    val other = if ((clipDrag || dragging) && holdMode == 0 && clip.row == numberRow && rowAt(event.y)?.id == clip.row) {
+                        val at = timeAt(event.x)
+                        clips.lastOrNull {
+                            it.row == clip.row && it.key != clip.key && at >= it.span.startIn(total) && at < it.span.endIn(total)
+                        }
+                    } else null
                     if (dragging && holdMode == 0 && overTrash(event.x, event.y)) onDeleteClip(clip.key)
+                    else if (other != null) onSwap(clip.key, other.key)
                     else if (clipDrag || dragging) {
                         if (next != null && !ExportState.running) {
                             if (clip.adjust != null) onAdjust(clip.key, holdMode, heldDelta)
@@ -915,7 +933,6 @@ class EditTimelineView(context: Context) : View(context) {
                         }
                     } else {
                         // Ketuk: pilih, dan pindah posisi ke dalam klip supaya terlihat di pratinjau.
-                        val total = EditParts.total(parts)
                         val from = clip.span.startIn(total)
                         onSeek(timeAt(event.x).coerceIn(from, maxOf(from, clip.span.endIn(total) - 1)))
                     }
@@ -942,7 +959,10 @@ class EditTimelineView(context: Context) : View(context) {
                     }
                 } else if (dragging && row != null) {
                     if (overTrash(event.x, event.y)) onDelete(row, pressedPart)
-                    else if (row == Layers.VIDEO && event.y < height - bin) onReorder(pressedPart, EditParts.slotAt(parts, timeAt(event.x)))
+                    else if (row == Layers.VIDEO && event.y < height - bin) {
+                        if (numberRow == Layers.VIDEO) onReorder(pressedPart, EditParts.slotAt(parts, timeAt(event.x)))
+                        else onLocked()
+                    }
                 } else if (picking && !scrubbing && !scrolling && downX >= label &&
                     rowAt(downY)?.let { Layers.isOverlay(it.id) && Layers.kind(it.id) != Layers.TEXT } == true
                 ) {

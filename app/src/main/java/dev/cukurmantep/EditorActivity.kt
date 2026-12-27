@@ -497,11 +497,18 @@ class EditorActivity : Activity() {
             side.addView(line, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         flowButton = button("Alur video") { toggleFlow() }
+        dark(flowButton, false)
+        icon(flowButton, R.drawable.ed_flow)
+        flowButton.compoundDrawables[1]?.setBounds(0, 0, Ui.dp(this, 18), Ui.dp(this, 18))
+        flowButton.setCompoundDrawables(null, flowButton.compoundDrawables[1], null, null)
         flowButton.textSize = 9f
+        flowButton.maxLines = 1
         flowButton.minHeight = 0
         flowButton.minimumHeight = 0
-        dark(flowButton, false)
-        side.addView(flowButton, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(2, 2, 2, 2) })
+        // Dibungkus baris supaya ikut membesar di mode jempol.
+        val flowLine = LinearLayout(this)
+        flowLine.addView(flowButton, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(2, 2, 2, 2) })
+        side.addView(flowLine, LinearLayout.LayoutParams(-1, 0, 1f))
         timeline.onFlow = { index, mark ->
             saveFlow(flowMarks().mapIndexed { i, m -> if (i == index) mark else m })
         }
@@ -529,7 +536,7 @@ class EditorActivity : Activity() {
         exportButton = act("Full render", R.drawable.ed_render) {
             if (ExportState.running) export() else openRight(FULL_RENDER)
         }
-        partButton = act("Per bagian", R.drawable.ed_scissors) { togglePartPanel() }
+        partButton = act("Per bagian", R.drawable.ed_part) { togglePartPanel() }
         for (pair in listOf(cutButton, splitButton, colorButton, clipsButton, adjustButton, exportButton, partButton).chunked(2)) {
             val line = LinearLayout(this).apply { isBaselineAligned = false }
             for (b in pair) line.addView(b, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(2, 2, 2, 2) })
@@ -552,6 +559,8 @@ class EditorActivity : Activity() {
                 change(next)
             }
         }
+        timeline.onSwap = { first, second -> swapClips(first, second) }
+        timeline.onLocked = { toast("Menyusun urutan hanya lewat Per bagian.") }
         timeline.onDropAsset = { item, slot, ms, row -> drop(item, slot, ms, row) }
         timeline.onSpan = { key, span ->
             val id = textId(key)
@@ -676,10 +685,6 @@ class EditorActivity : Activity() {
             lanes.addView(side, LinearLayout.LayoutParams(column, -1))
             lanes.addView(timeline, LinearLayout.LayoutParams(0, -1, 1f))
             lanes.addView(acts, LinearLayout.LayoutParams(column, -1))
-            // Baris tombol sejajar dengan trek.
-            for (grid in listOf(side, acts)) {
-                grid.setPadding(0, if (thumb > 0) Ui.dp(this, EditDeck.TOP) else 0, 0, if (thumb > 0) Ui.dp(this, EditDeck.BOTTOM) else 0)
-            }
         }
         // Mode atur ukuran: gagang tinggi di atas dek, gagang lebar di samping tombol.
         var tallBar: View? = null
@@ -703,9 +708,6 @@ class EditorActivity : Activity() {
                     }
                 }
                 sizeButtons(h)
-                if (!narrow) for (grid in listOf(side, acts)) {
-                    grid.setPadding(0, Ui.dp(this, EditDeck.TOP), 0, Ui.dp(this, EditDeck.BOTTOM))
-                }
             }
             var from = 0
             val tall = LinearLayout(this)
@@ -833,7 +835,7 @@ class EditorActivity : Activity() {
     /** Ikon dan tulisan tombol ikut membesar; [thumb] 0 = ukuran bawaan. */
     private fun sizeButtons(thumb: Int) {
         for (grid in listOf(side, acts)) {
-            // Padding bawaan dikembalikan di sini; mode jempol layar lebar mengisinya lagi.
+            // Kolom tombol mengisi penuh tinggi dek, tanpa ruang kosong.
             grid.setPadding(0, 0, 0, 0)
             for (i in 0 until grid.childCount) {
                 val line = grid.getChildAt(i) as? ViewGroup ?: continue
@@ -1969,8 +1971,10 @@ class EditorActivity : Activity() {
     private fun togglePartPanel() {
         if (ExportState.running) return
         if (!resultsHidden && rightTool == PART) return openRight(PART)
-        val rows = listOf(Layers.VIDEO) + Layers.rows(this)
-        val names = rows.map { if (it == Layers.VIDEO) "Video 1" else Layers.name(this, it) }
+        val tracks = timeline.tracks()
+        if (tracks.isEmpty()) return toast("Belum ada trek yang bisa disusun.")
+        val rows = tracks.map { it.first }
+        val names = tracks.map { it.second }
         AlertDialog.Builder(this)
             .setTitle("Per bagian: pilih trek")
             .setItems(names.toTypedArray()) { _, i ->
@@ -1980,12 +1984,6 @@ class EditorActivity : Activity() {
                 if (!resultsHidden && rightTool == PART) refreshResults() else openRight(PART)
             }
             .show()
-    }
-
-    /** Potongan suara satu trek, urut waktu; urutannya sama dengan nomor di garis waktu. */
-    private fun pieces(row: Int): List<Layers.Audio> {
-        val total = EditParts.total(history.parts)
-        return Layers.audio(this).filter { it.row == row }.sortedBy { it.piece.span.startIn(total) }
     }
 
     private fun partPanel() {
@@ -2011,18 +2009,80 @@ class EditorActivity : Activity() {
                 }
                 add(line)
             }
-            add(label("Ketuk nomor lain di garis waktu untuk ganti bagian."))
+            val block = EditParts.block(history.parts, index)
+            fun move(slot: Int) {
+                timeline.onReorder(index, slot)
+                seek(EditParts.offset(history.parts, selected))
+                refreshResults()
+            }
+            swapButtons(
+                if (block.first > 0) ({ move(EditParts.block(history.parts, block.first - 1).first) }) else null,
+                if (block.last < history.parts.lastIndex) ({ move(EditParts.block(history.parts, block.last + 1).last + 1) }) else null,
+            )
+            add(label("Ketuk nomor lain untuk ganti bagian. Tahan lalu seret untuk pindah posisi."))
             return
         }
-        val list = pieces(partRow)
         shownPiece = timeline.selectedClip
-        val number = list.indexOfFirst { "$AUDIO_KEY${it.id}" == shownPiece }
-        val name = Layers.name(this, partRow)
+        val total = EditParts.total(history.parts)
+        val list = timeline.clips.filter { it.row == partRow }.sortedBy { it.span.startIn(total) }
+        val number = list.indexOfFirst { it.key == shownPiece }
+        val name = timeline.tracks().firstOrNull { it.first == partRow }?.second ?: "Trek"
         if (number < 0) return add(label("$name: ketuk salah satu nomor di garis waktu."))
-        val piece = list[number]
+        val clip = list[number]
         add(label("Bagian potong: $name no ${number + 1}"))
-        add(slider("Volume bagian (%)", 0, 100, piece.volume) { v -> Layers.setPieceVolume(this, piece.id, v) })
-        add(label("Kecepatan hanya tersedia untuk bagian video."))
+        swapButtons(
+            list.getOrNull(number - 1)?.let { other -> { swapClips(clip.key, other.key) } },
+            list.getOrNull(number + 1)?.let { other -> { swapClips(clip.key, other.key) } },
+        )
+        val audio = audioId(clip.key)?.let { id -> Layers.audio(this).firstOrNull { it.id == id } }
+        if (audio != null) {
+            add(slider("Volume bagian (%)", 0, 100, audio.volume) { v -> Layers.setPieceVolume(this, audio.id, v) })
+        }
+        add(label("Tahan lalu seret ke klip lain di trek ini untuk bertukar posisi."))
+    }
+
+    private fun swapButtons(left: (() -> Unit)?, right: (() -> Unit)?) {
+        val line = LinearLayout(this)
+        for ((title, action) in listOf("\u25c0 Tukar kiri" to left, "Tukar kanan \u25b6" to right)) {
+            val b = button(title) { if (!ExportState.running) action?.invoke() }
+            b.isEnabled = action != null
+            b.textSize = 11f
+            line.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        add(line)
+    }
+
+    /** Dua klip satu trek bertukar urutan; awal yang depan dan akhir yang belakang tetap. */
+    private fun swapClips(first: String, second: String) {
+        if (ExportState.running) return
+        val total = EditParts.total(history.parts)
+        val (a, b) = listOf(first, second)
+            .mapNotNull { key -> timeline.clips.firstOrNull { it.key == key } }
+            .sortedBy { it.span.startIn(total) }
+            .takeIf { it.size == 2 } ?: return
+        val start = a.span.startIn(total)
+        val end = maxOf(a.span.endIn(total), b.span.endIn(total))
+        val lengthA = a.span.endIn(total) - a.span.startIn(total)
+        val lengthB = b.span.endIn(total) - b.span.startIn(total)
+        placeClip(b.key, Span(start, start + lengthB))
+        placeClip(a.key, Span(maxOf(0, end - lengthA), end))
+        updateLanes()
+        screen.reload()
+        screen.show("")
+        timeline.selectClip(first)
+        refreshResults()
+    }
+
+    private fun placeClip(key: String, span: Span) {
+        val text = textId(key)
+        val sound = audioId(key)
+        if (sound != null) {
+            Layers.audio(this).firstOrNull { it.id == sound }?.let { Layers.edit(this, sound, it.piece.copy(span = span)) }
+        } else if (text != null) {
+            HeaderText.setSpan(this, span, text)
+        } else {
+            Ornaments.setSpan(this, key, span)
+        }
     }
 
     private fun flowMarks(): List<FlowPlan.Mark> =
