@@ -272,6 +272,70 @@ class LayoutActivity : Activity() {
         preview.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!::body.isInitialized) return
+        Nav.attach(this, Nav.LAYOUT)
+        arrange(newConfig)
+        body.post { showAssets() }
+    }
+
+    private val refreshPlaces = ArrayList<() -> Unit>()
+
+    /** Judul dan tombol; pilihan posisi dan gaya terbuka di bawahnya. */
+    private fun styleSection(name: String, prefix: String): LinearLayout {
+        fun current() = SubtitleStyle.load(this, prefix)
+        fun keep(style: SubtitleStyle) {
+            style.save(this, prefix)
+            preview.reload()
+        }
+        val places = ArrayList<Button>()
+        fun showPlace() = places.forEachIndexed { i, b ->
+            Ui.style(b, main = i == current().position)
+            b.textSize = 13f
+        }
+        SubtitleStyle.POSITIONS.forEachIndexed { i, label ->
+            places.add(button(label) {
+                keep(current().copy(position = i))
+                showPlace()
+            })
+        }
+        showPlace()
+        refreshPlaces.add { showPlace() }
+
+        fun choose(items: List<String>, selected: Int, change: SubtitleStyle.(Int) -> SubtitleStyle) =
+            Spinner(this).apply {
+                adapter = ArrayAdapter(this@LayoutActivity, android.R.layout.simple_spinner_dropdown_item, items)
+                setSelection(selected)
+                minimumHeight = Ui.dp(this@LayoutActivity, 40)
+                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                        keep(current().change(position))
+                    }
+                    override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                }
+            }
+        val style = current()
+        val box = column(
+            row(*places.toTypedArray()),
+            row(
+                choose(SubtitleStyle.FONTS.map { "Font: ${it.label}" }, style.font) { copy(font = it) },
+                choose(SubtitleStyle.COLORS.map { "Warna: ${it.first}" }, style.color) { copy(color = it) },
+            ),
+            row(
+                choose(SubtitleStyle.EFFECTS.map { "Gaya: $it" }, style.effect) { copy(effect = it) },
+                choose(SubtitleStyle.SIZES.map { "Ukuran: ${it.first}" }, style.size) { copy(size = it) },
+            ),
+        )
+        box.visibility = View.GONE
+        val toggle = button("Pengaturan dan gaya") {
+            box.visibility = if (box.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+        return column(row(heading(name), toggle), box)
+    }
+
+    private fun redraw() = preview.show(clipTitle, "Contoh subtitle klip kamu")
+
     private fun buildAssetPanel(): LinearLayout {
         val prefs = ProjectFiles.prefs(this)
         headerInput = EditText(this).apply {
