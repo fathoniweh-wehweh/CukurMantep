@@ -396,10 +396,12 @@ class VideoPreview(context: Context) : FrameLayout(context) {
                 if (row != null && (HeaderText.row(context, id) != row || !Layers.on(context, row) && row != Layers.TEXT)) continue
                 val words = textLines(id)
                 if (!showsText(id) || words.isEmpty()) continue
-                val style = if (id == 0 && header.position == Placement.FREE) header else HeaderText.style(context, id)
-                val text = HeaderOverlay.render(context, words, w, h)
+                val preset = if (total > 0) HeaderText.preset(context, id) else 0
+                val own = id != 0 || preset > 0
+                val style = if (!own && header.position == Placement.FREE) header else HeaderText.style(context, id)
+                val text = HeaderOverlay.render(context, words, w, h, preset)
                 val (left, top) = HeaderOverlay.place(style, text, w, h)
-                val now = TextAnim.frame(context, HeaderText.anim(context, id), words, animStep(id), text, w, h)
+                val now = TextAnim.frame(context, HeaderText.anim(context, id), words, animStep(id), text, w, h, preset)
                 val motion = fxState(Fx.textKey(id), HeaderText.span(context, id))
                 canvas.save()
                 canvas.translate(0f, motion.down * h)
@@ -407,10 +409,10 @@ class VideoPreview(context: Context) : FrameLayout(context) {
                 canvas.drawBitmap(now, left.toFloat(), top.toFloat(), Paint().apply { alpha = (motion.alpha * 255).toInt() })
                 canvas.restore()
                 spots.add(Spot(Rect(left, top, left + text.width, top + text.height), { x, y ->
-                    if (id == 0) header = header.copy(position = Placement.FREE, x = x, y = y)
+                    if (!own) header = header.copy(position = Placement.FREE, x = x, y = y)
                     else HeaderText.setPosition(context, id, x, y)
                     // Gambar teks membaca gaya tersimpan; posisi disimpan saat jari diangkat.
-                }, { if (id == 0) header.save(context, SubtitleStyle.HEADER) }))
+                }, { if (!own) header.save(context, SubtitleStyle.HEADER) }))
             }
         }
         if (total > 0) {

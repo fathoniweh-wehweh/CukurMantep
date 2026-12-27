@@ -35,10 +35,11 @@ class EditTimelineView(context: Context) : View(context) {
     /** Dua klip satu trek ditukar (hanya di Per bagian). */
     var onSwap: (first: String, second: String) -> Unit = { _, _ -> }
     var onLocked: () -> Unit = {}
+    var onRename: (row: Int, title: String) -> Unit = { _, _ -> }
     /** Trek yang punya bagian untuk disusun. */
     fun tracks(): List<Pair<Int, String>> = rows()
         .filter { it.id == Layers.VIDEO || clips.any { c -> c.row == it.id } }
-        .map { it.id to it.name }
+        .map { it.id to it.title }
     /** Penanda alur; tidak null = mode review: hanya penanda yang bisa digeser. */
     var flow: List<FlowPlan.Mark>? = null
     var onFlow: (index: Int, mark: FlowPlan.Mark) -> Unit = { _, _ -> }
@@ -167,7 +168,10 @@ class EditTimelineView(context: Context) : View(context) {
     private val trackOff = picture(R.drawable.ed_track_off)
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
-    private class Row(val id: Int, val name: String)
+    private class Row(val id: Int, val name: String) {
+        /** Nama yang ditampilkan; [name] tetap bawaan karena menentukan jenis trek. */
+        var title = name
+    }
 
     private var chosen = Layers.VIDEO
     private var downX = 0f
@@ -221,6 +225,7 @@ class EditTimelineView(context: Context) : View(context) {
         }
         if (parts.isNotEmpty()) list += Row(Layers.VIDEO, "Video 1")
         Layers.rows(context).sortedBy { rank(it) }.forEach { list += Row(it, Layers.name(context, it)) }
+        list.forEach { row -> Layers.custom(context, row.id)?.let { row.title = it } }
         return list
     }
 
@@ -382,7 +387,7 @@ class EditTimelineView(context: Context) : View(context) {
             paint.color = color("#2A3947")
             canvas.drawRect(0f, y + lane - density, end, y + lane, paint)
             paint.color = color("#DCE7F2")
-            canvas.drawText(fit(row.name, 56 * density), 6 * density, middle, paint)
+            canvas.drawText(fit(row.title, 56 * density), 6 * density, middle, paint)
             if (row.id >= Layers.VIDEO && !Layers.isOverlay(row.id) && row.name != "Video baru") {
                 val volume = Layers.volume(context, row.id)
                 paint.color = color("#16202A")
@@ -955,6 +960,7 @@ class EditTimelineView(context: Context) : View(context) {
                         rowAt(downY)?.let {
                             if (downX > 102 * density) Layers.toggle(context, it.id)
                             else if (downX > 62 * density && it.id >= Layers.VIDEO && !Layers.isOverlay(it.id)) onVolume(it.id)
+                            else if (downX <= 62 * density) onRename(it.id, it.title)
                         }
                     }
                 } else if (dragging && row != null) {

@@ -33,8 +33,15 @@ object HeaderText {
         if (id == 0) return save(context, "")
         prefs(context).edit()
             .putString(KEY_IDS, (ids(context).drop(1) - id).joinToString(","))
-            .remove(key("persistent_text_row", id)).remove(key(KEY, id)).remove(key(KEY_TIME, id)).remove(key(KEY_ANIM, id)).remove(key(KEY_POS, id))
+            .remove(key("persistent_text_row", id)).remove(key("persistent_text_preset", id)).remove(key(KEY, id)).remove(key(KEY_TIME, id)).remove(key(KEY_ANIM, id)).remove(key(KEY_POS, id))
             .apply()
+    }
+
+    /** Gaya headline teks ini; 0 = teks biasa. */
+    fun preset(context: Context, id: Int): Int = prefs(context).getInt(key("persistent_text_preset", id), 0)
+
+    fun setPreset(context: Context, id: Int, preset: Int) {
+        prefs(context).edit().putInt(key("persistent_text_preset", id), preset).apply()
     }
 
     /** Trek tempat teks ini. */

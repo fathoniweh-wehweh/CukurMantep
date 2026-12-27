@@ -22,6 +22,7 @@ class HeaderOverlay(
     private val shown: Long = 0,
     private val textId: Int = 0,
     private val fx: Fx.Pair2? = null,
+    private val preset: Int = 0,
 ) : BitmapOverlay() {
     private var size: Size? = null
     private var lastStep = -1
@@ -34,7 +35,7 @@ class HeaderOverlay(
     private var position = OverlaySettings.Builder().build()
 
     override fun configure(videoSize: Size) {
-        val drawn = render(context, lines, videoSize.width, videoSize.height)
+        val drawn = render(context, lines, videoSize.width, videoSize.height, preset)
         bitmap = drawn
         size = videoSize
         val (left, top) = place(style, drawn, videoSize.width, videoSize.height)
@@ -48,7 +49,7 @@ class HeaderOverlay(
         if (step < 0) return full
         val box = checkNotNull(size)
         if (step != lastStep || moving == null) {
-            moving = TextAnim.frame(context, anim, lines, step, full, box.width, box.height)
+            moving = TextAnim.frame(context, anim, lines, step, full, box.width, box.height, preset)
             lastStep = step
         }
         return checkNotNull(moving)
@@ -71,7 +72,8 @@ class HeaderOverlay(
             style.position, style.x, style.y, text.width, text.height, width, height, topEdge = TOP,
         )
 
-        fun render(context: Context, lines: List<String>, videoWidth: Int, videoHeight: Int): Bitmap {
+        fun render(context: Context, lines: List<String>, videoWidth: Int, videoHeight: Int, preset: Int = 0): Bitmap {
+            if (preset > 0) return Headline.render(preset, lines, videoWidth, videoHeight)
             val width = (videoWidth * 0.86f).toInt().coerceAtLeast(1)
             val textSize = min(videoWidth, videoHeight) * 0.045f
             val style = SubtitleStyle.load(context, SubtitleStyle.HEADER)

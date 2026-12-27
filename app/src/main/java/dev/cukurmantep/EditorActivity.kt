@@ -561,6 +561,7 @@ class EditorActivity : Activity() {
         }
         timeline.onSwap = { first, second -> swapClips(first, second) }
         timeline.onLocked = { toast("Menyusun urutan hanya lewat Per bagian.") }
+        timeline.onRename = { id, title -> renameTrack(id, title) }
         timeline.onDropAsset = { item, slot, ms, row -> drop(item, slot, ms, row) }
         timeline.onSpan = { key, span ->
             val id = textId(key)
@@ -1237,6 +1238,7 @@ class EditorActivity : Activity() {
 
     /** Tulisan yang sedang dibuat, belum disimpan. */
     private var textDraft = ""
+    private var textPreset = 0
     /** Nomor teks tersimpan yang sedang diubah; -1 = teks baru. */
     private var editing = -1
 
@@ -1301,8 +1303,10 @@ class EditorActivity : Activity() {
         if (ExportState.running) return
         val id = if (HeaderText.load(this, 0).isBlank()) 0 else HeaderText.add(this)
         HeaderText.save(this, item.text, id)
-        HeaderText.setSpan(this, Span(ms, ms + 3000L), id)
-        HeaderText.setPosition(this, id, 0.5f, 0.5f)
+        HeaderText.setPreset(this, id, item.preset)
+        // Headline tampil sampai akhir video; teks biasa 3 detik.
+        HeaderText.setSpan(this, Span(ms, if (item.preset > 0) Span.OPEN else ms + 3000L), id)
+        HeaderText.setPosition(this, id, 0.5f, if (item.preset > 0) 0.28f else 0.5f)
         HeaderText.setRow(this, id, row?.takeIf { Layers.kind(it) == Layers.TEXT } ?: Layers.TEXT)
         setTextFx(id, item.fx, item.anim)
         activeText = id
@@ -1320,12 +1324,49 @@ class EditorActivity : Activity() {
                 if (choice == 0) {
                     editing = index
                     textDraft = item.text
+                    textPreset = item.preset
                 } else {
                     TextLibrary.store(this, list.filterIndexed { i, _ -> i != index })
                     editing = -1
                 }
                 showPanel(TEXT)
             }
+            .show()
+    }
+
+    private fun stylePicker(current: Int, pick: (Int) -> Unit) {
+        Headline.NAMES.withIndex().chunked(2).forEach { pair ->
+            val line = LinearLayout(this)
+            for ((i, name) in pair) {
+                val b = button(name) { if (!ExportState.running) pick(i) }
+                dark(b, i == current)
+                b.textSize = 11f
+                line.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            add(line)
+        }
+    }
+
+    /** Ketuk nama trek untuk menggantinya. */
+    private fun renameTrack(id: Int, title: String) {
+        if (ExportState.running) return
+        val field = EditText(this).apply {
+            setText(title)
+            isSingleLine = true
+            filters = arrayOf(android.text.InputFilter.LengthFilter(24))
+            selectAll()
+        }
+        fun apply(name: String) {
+            Layers.rename(this, id, name)
+            timeline.invalidate()
+            refreshResults()
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Ganti nama trek")
+            .setView(field)
+            .setPositiveButton("Simpan") { _, _ -> apply(field.text.toString()) }
+            .setNeutralButton("Nama bawaan") { _, _ -> apply("") }
+            .setNegativeButton("Batal", null)
             .show()
     }
 
@@ -1339,13 +1380,24 @@ class EditorActivity : Activity() {
         })
         add(button("+ Trek baru") { newTrack(Layers.TEXT) })
         add(field(textDraft, "Tulis teks") { textDraft = it })
+        add(label("Gaya (lower third / headline):"))
+        stylePicker(textPreset) {
+            textPreset = it
+            showPanel(TEXT)
+        }
         add(button(if (editing >= 0) "Simpan perubahan" else "Simpan teks") {
             if (textDraft.isBlank()) return@button toast("Tulis teksnya dulu.")
             val list = TextLibrary.list(this)
             TextLibrary.store(
                 this,
-                if (editing in list.indices) list.mapIndexed { i, it -> if (i == editing) it.copy(text = textDraft) else it }
-                else list + TextLibrary.Item(textDraft),
+                if (editing in list.indices) list.mapIndexed { i, it ->
+                    if (i != editing) it
+                    else it.copy(
+                        text = textDraft, preset = textPreset,
+                        anim = if (it.preset != textPreset) Headline.anim(textPreset) else it.anim,
+                    )
+                }
+                else list + TextLibrary.Item(textDraft, anim = Headline.anim(textPreset), preset = textPreset),
             )
             textDraft = ""
             editing = -1
@@ -1355,8 +1407,8 @@ class EditorActivity : Activity() {
         if (saved.isNotEmpty()) add(label("Tersimpan. Tarik teksnya ke timeline; ketuk untuk ubah atau hapus."))
         saved.forEachIndexed { index, item ->
             val words = TextView(this).apply {
-                text = item.text
-                maxLines = 2
+                text = if (item.preset > 0) "${item.text}\n[${Headline.NAMES[item.preset]}]" else item.text
+                maxLines = 3
                 textSize = 14f
                 setTextColor(0xFFFFFFFF.toInt())
                 setBackgroundColor(0xFF1C2733.toInt())
@@ -1412,6 +1464,20 @@ class EditorActivity : Activity() {
             timeline.invalidate()
             screen.show("")
         })
+        add(label("Gaya teks ini:"))
+        stylePicker(HeaderText.preset(this, textNo)) { preset ->
+            HeaderText.setPreset(this, textNo, preset)
+            setTextFx(textNo, Fx.all(this)[Fx.textKey(textNo)] ?: Fx.Pair2(), Headline.anim(preset))
+            if (preset > 0) {
+                val from = HeaderText.span(this, textNo).start
+                HeaderText.setSpan(this, Span(from, Span.OPEN), textNo)
+                HeaderText.setPosition(this, textNo, 0.5f, 0.28f)
+            }
+            updateLanes()
+            screen.reload()
+            screen.show("")
+            showPanel(TEXT)
+        }
         add(button("Animasi teks ini") {
             textFxDialog(Fx.all(this)[Fx.textKey(textNo)] ?: Fx.Pair2(), HeaderText.anim(this, textNo)) { fx, anim ->
                 setTextFx(textNo, fx, anim)
@@ -1460,6 +1526,7 @@ class EditorActivity : Activity() {
                     }
                 }
                 Layers.removeTrack(this, id)
+                Layers.rename(this, id, "")
                 updateLanes()
                 timeline.invalidate()
                 redraw()
@@ -1889,7 +1956,8 @@ class EditorActivity : Activity() {
     }
 
     private fun volumeDialog(id: Int) {
-        val name = if (id in Layers.rows(this)) Layers.name(this, id) else if (id == Layers.VIDEO) "Video 1" else VideoLayers.name(this, id)
+        val name = Layers.custom(this, id)
+            ?: if (id in Layers.rows(this)) Layers.name(this, id) else if (id == Layers.VIDEO) "Video 1" else VideoLayers.name(this, id)
         val control = slider("Volume (%)", 0, 100, Layers.volume(this, id)) {
             Layers.setVolume(this, id, it)
             timeline.invalidate()

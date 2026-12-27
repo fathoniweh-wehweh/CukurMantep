@@ -126,6 +126,15 @@ object Layers {
 
     fun rows(c: Context): List<Int> = (audio(c).map { it.row } + extras(c).filter { kind(it) == SOUND }).distinct()
 
+    /** Nama trek buatan pengguna; null = nama bawaan. */
+    fun custom(c: Context, id: Int): String? = prefs(c).getString("lyr_name_$id", null)
+
+    fun rename(c: Context, id: Int, name: String) {
+        val edit = prefs(c).edit()
+        if (name.isBlank()) edit.remove("lyr_name_$id") else edit.putString("lyr_name_$id", name.trim())
+        edit.apply()
+    }
+
     fun name(c: Context, row: Int) = "Audio " + (rows(c).indexOf(row) + 1)
 
     private val lengths = HashMap<Uri, Long>()

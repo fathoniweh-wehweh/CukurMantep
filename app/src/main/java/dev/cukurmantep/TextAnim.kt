@@ -12,7 +12,9 @@ object TextAnim {
     const val NONE = 0
     const val TYPE = 1
     const val FLIP = 2
-    val NAMES = listOf("Tanpa animasi", "Mesin tik", "Putar 3D")
+    const val WIPE = 3
+    const val SLIDE = 4
+    val NAMES = listOf("Tanpa animasi", "Mesin tik", "Putar 3D", "Sapuan (wipe)", "Geser dari kiri")
 
     private const val PER_CHAR = 90L
     private const val FLIP_MS = 700L
@@ -21,7 +23,7 @@ object TextAnim {
     fun duration(kind: Int, lines: List<String>, shown: Long): Long {
         val wanted = when (kind) {
             TYPE -> lines.sumOf { it.length } * PER_CHAR
-            FLIP -> FLIP_MS
+            FLIP, WIPE, SLIDE -> FLIP_MS
             else -> 0L
         }
         return if (shown > 0) minOf(wanted, shown * 8 / 10) else wanted
@@ -36,7 +38,7 @@ object TextAnim {
     }
 
     /** Gambar pada langkah [step], seukuran [full] supaya posisinya tidak bergeser. */
-    fun frame(context: Context, kind: Int, lines: List<String>, step: Int, full: Bitmap, width: Int, height: Int): Bitmap {
+    fun frame(context: Context, kind: Int, lines: List<String>, step: Int, full: Bitmap, width: Int, height: Int, preset: Int = 0): Bitmap {
         if (step < 0) return full
         val result = Bitmap.createBitmap(full.width, full.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
@@ -48,9 +50,20 @@ object TextAnim {
                 part.takeIf { it.isNotEmpty() }
             }
             if (typed.isNotEmpty()) {
-                val part = HeaderOverlay.render(context, typed, width, height)
-                canvas.drawBitmap(part, (full.width - part.width) / 2f, 0f, null)
+                val part = HeaderOverlay.render(context, typed, width, height, preset)
+                // Headline rata kiri; teks biasa rata tengah.
+                canvas.drawBitmap(part, if (preset > 0) 0f else (full.width - part.width) / 2f, 0f, null)
                 part.recycle()
+            }
+        } else if (kind == WIPE || kind == SLIDE) {
+            val p = step / 20f
+            val eased = 1f - (1f - p) * (1f - p)
+            if (kind == WIPE) {
+                // Garis tegak tampil dulu, lalu sorotan tersapu dari kiri.
+                canvas.clipRect(0f, 0f, full.width * (0.04f + 0.96f * eased), full.height.toFloat())
+                canvas.drawBitmap(full, 0f, 0f, null)
+            } else {
+                canvas.drawBitmap(full, -full.width * (1f - eased), 0f, null)
             }
         } else {
             val part = step / 20f

@@ -411,7 +411,7 @@ class ExportService : Service() {
                     if (header.isNotEmpty() && window.touches(length)) {
                         result += HeaderOverlay(
                             this, header, window, HeaderText.anim(this, id),
-                            span.endIn(total) - span.startIn(total), id, fx[Fx.textKey(id)],
+                            span.endIn(total) - span.startIn(total), id, fx[Fx.textKey(id)], HeaderText.preset(this, id),
                         )
                     }
                 }
