@@ -2029,7 +2029,7 @@ class EditorActivity : Activity() {
         FlowPlan.decode(ProjectFiles.prefs(this).getString("lyr_flow", "").orEmpty())
 
     private fun saveFlow(marks: List<FlowPlan.Mark>) {
-        ProjectFiles.prefs(this).edit().putString("lyr_flow", FlowPlan.encode(marks)).apply()
+        ProjectFiles.prefs(this).edit().putString("lyr_flow", FlowPlan.encode(marks.sortedBy { it.start })).apply()
         refreshResults()
     }
 
@@ -2046,57 +2046,135 @@ class EditorActivity : Activity() {
         refreshResults()
     }
 
-    private fun flowPanel() {
+    /** Satuan alur: 0 = detik, 1 = menit, 2 = jam. */
+    private fun flowUnit() = ProjectFiles.prefs(this).getInt("flow_unit", 1)
+
+    private fun flowTarget(): Long {
         val prefs = ProjectFiles.prefs(this)
-        add(label("Alur video (hanya panduan, tidak ikut dirender)"))
-        fun number(title: String, key: String, fallback: Int): EditText {
-            add(label(title))
+        // Simpanan versi sebelumnya hanya menit bulat.
+        return prefs.getLong("flow_target", prefs.getInt("flow_minutes", 0) * 60_000L)
+    }
+
+    private fun flowTime(ms: Long) = dev.cukurmantep.plan.CutList.time(ms)
+
+    /**
+     * Isian waktu sesuai satuan: detik; menit + detik; atau jam + menit + detik.
+     * Kolom paling besar menampung kelebihannya. Mengembalikan pembaca nilainya (milidetik).
+     */
+    private fun timeFields(parent: LinearLayout, ms: Long): () -> Long {
+        val unit = flowUnit()
+        val line = LinearLayout(this)
+        var rest = ms / 1000
+        val fields = listOf("Jam" to 3600L, "Menit" to 60L, "Detik" to 1L).takeLast(unit + 1).map { (name, size) ->
+            val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            column.addView(label(name))
             val field = EditText(this).apply {
                 inputType = InputType.TYPE_CLASS_NUMBER
                 isSingleLine = true
-                setText(prefs.getInt(key, fallback).toString())
+                filters = arrayOf(android.text.InputFilter.LengthFilter(5))
+                setText((rest / size).toString())
             }
-            add(field)
-            return field
+            rest %= size
+            column.addView(field)
+            line.addView(column, LinearLayout.LayoutParams(0, -2, 1f))
+            field to size
         }
-        val minutes = number("Target (menit)", "flow_minutes", 3)
-        val intro = number("Opening (detik)", "flow_intro", 5)
-        val briefing = number("Briefing (detik)", "flow_briefing", 15)
-        val closing = number("Penutup (detik)", "flow_closing", 10)
-        add(button("Buat alur") {
-            fun read(field: EditText) = field.text.toString().toIntOrNull()?.coerceIn(0, 36_000) ?: 0
-            if (read(minutes) == 0) return@button toast("Isi target menitnya dulu.")
-            prefs.edit().putInt("flow_minutes", read(minutes)).putInt("flow_intro", read(intro))
-                .putInt("flow_briefing", read(briefing)).putInt("flow_closing", read(closing)).apply()
-            saveFlow(FlowPlan.make(read(minutes) * 60_000L, read(intro) * 1000L, read(briefing) * 1000L, read(closing) * 1000L))
+        parent.addView(line, LinearLayout.LayoutParams(-1, -2))
+        return { fields.sumOf { (field, size) -> (field.text.toString().toLongOrNull() ?: 0L) * size } * 1000 }
+    }
+
+    private fun flowPanel() {
+        val prefs = ProjectFiles.prefs(this)
+        add(label("Alur video (hanya panduan, tidak ikut dirender)"))
+        add(label("Target video dalam:"))
+        val units = LinearLayout(this)
+        listOf("Detik", "Menit", "Jam").forEachIndexed { i, name ->
+            val b = button(name) {
+                prefs.edit().putInt("flow_unit", i).apply()
+                refreshResults()
+            }
+            dark(b, i == flowUnit())
+            b.textSize = 11f
+            units.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        add(units)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val target = flowTarget()
+        val readTarget = timeFields(box, target)
+        add(box)
+        add(button("Simpan target") {
+            val next = readTarget()
+            if (next <= 0) return@button toast("Isi target videonya dulu.")
+            prefs.edit().putLong("flow_target", next).apply()
+            refreshResults()
         })
+
         val marks = flowMarks()
-        fun time(ms: Long) = dev.cukurmantep.plan.CutList.time(ms)
-        add(label("Video sekarang ${time(EditParts.total(history.parts))}. Penanda di luar panjang video belum terlihat di garis waktu."))
-        if (marks.isNotEmpty()) add(label("Geser kepala penanda di garis waktu, atau tarik ujungnya. Ketuk di bawah untuk ganti nama atau hapus."))
+        add(label("Video sekarang ${flowTime(EditParts.total(history.parts))}" +
+            if (target > 0) ", target ${flowTime(target)}." else "."))
+        add(label("Bagian alur (ketuk untuk ubah atau hapus):"))
         marks.forEachIndexed { i, m ->
-            add(button("${m.name}: ${time(m.start)} - ${time(m.end)}") { markDialog(i) })
+            val over = if (target > 0 && m.end > target) " (lewat target)" else ""
+            add(button("${m.name}\n${flowTime(m.start)} - ${flowTime(m.end)}$over") { markDialog(i) })
         }
-        add(button("+ Penanda di posisi putar") {
-            val at = position()
-            saveFlow(flowMarks() + FlowPlan.Mark("Bagian ${marks.size + 1}", at, at + 10_000))
+        add(button("+ Bagian baru") { markDialog(-1) })
+        if (marks.isEmpty()) add(button("Isi contoh alur") {
+            val total = readTarget()
+            if (total < 10_000) return@button toast("Isi target minimal 10 detik.")
+            prefs.edit().putLong("flow_target", total).apply()
+            // Panjang bagian mengikuti target, supaya video pendek tetap kebagian isi.
+            saveFlow(FlowPlan.make(total, minOf(5000, total / 10), minOf(15_000, total * 15 / 100), minOf(10_000, total / 10)))
+        }) else add(button("Kosongkan alur") {
+            AlertDialog.Builder(this)
+                .setMessage("Hapus semua bagian alur?")
+                .setPositiveButton("Hapus") { _, _ -> saveFlow(emptyList()) }
+                .setNegativeButton("Batal", null)
+                .show()
         })
+        add(label("Posisi bisa juga digeser lewat kepala penanda di garis waktu."))
         add(button("Matikan mode review") { toggleFlow() })
     }
 
+    /** Ubah satu bagian alur; [index] -1 = bagian baru. */
     private fun markDialog(index: Int) {
-        val current = flowMarks().getOrNull(index) ?: return
-        val name = EditText(this).apply { setText(current.name) }
-        AlertDialog.Builder(this)
-            .setTitle("Penanda alur")
-            .setView(name)
-            .setPositiveButton("Simpan") { _, _ ->
-                val text = name.text.toString().ifBlank { current.name }
-                saveFlow(flowMarks().mapIndexed { i, m -> if (i == index) m.copy(name = text) else m })
-            }
-            .setNeutralButton("Hapus") { _, _ -> saveFlow(flowMarks().filterIndexed { i, _ -> i != index }) }
+        val current = flowMarks().getOrNull(index)
+        // Bagian baru diisi mulai dari posisi putar.
+        val at = position() / 1000 * 1000
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = Ui.dp(context, 16)
+            setPadding(pad, pad, pad, 0)
+        }
+        val name = EditText(this).apply {
+            hint = "Nama bagian, misal Pembukaan atau Hook"
+            isSingleLine = true
+            setText(current?.name.orEmpty())
+        }
+        box.addView(name)
+        box.addView(label("Dari"))
+        val from = timeFields(box, current?.start ?: at)
+        box.addView(label("Sampai"))
+        val to = timeFields(box, current?.end ?: (at + 10_000))
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (current == null) "Bagian baru" else "Ubah bagian")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Simpan", null)
             .setNegativeButton("Batal", null)
-            .show()
+        if (current != null) dialog.setNeutralButton("Hapus") { _, _ ->
+            saveFlow(flowMarks().filterIndexed { i, _ -> i != index })
+        }
+        val shown = dialog.show()
+        // Dipasang sesudah tampil supaya isian yang salah tidak menutup kotaknya.
+        shown.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val start = from()
+            val end = to()
+            if (end - start < FlowPlan.MIN_MS) return@setOnClickListener toast("\"Sampai\" harus sesudah \"Dari\".")
+            val title = name.text.toString().trim().ifEmpty { "Bagian" }
+            val next = FlowPlan.Mark(title, start, end)
+            val all = flowMarks()
+            saveFlow(if (index in all.indices) all.mapIndexed { i, m -> if (i == index) next else m } else all + next)
+            shown.dismiss()
+        }
     }
 
     /** Warnai tombol yang pengaturannya terbuka, dan tampilkan bingkai sentuh saat Reposisi. */
