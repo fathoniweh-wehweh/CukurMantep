@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import dev.cukurmantep.plan.ClipFlow
+import dev.cukurmantep.plan.FlowPlan
 import kotlin.math.abs
 
 /**
@@ -39,6 +40,17 @@ class FlowTimelineView(context: Context) : View(context) {
             field = value
             invalidate()
         }
+    /** Penanda alur; null = mode review mati. */
+    var marks: List<FlowPlan.Mark>? = null
+        set(value) {
+            field = value
+            if (selectedMark >= (value?.size ?: 0)) selectedMark = -1
+            invalidate()
+        }
+    var selectedMark = -1
+    /** Target lama klip, supaya garis waktunya muat; 0 = belum diisi. */
+    var target = 0L
+    var onMarks: (List<FlowPlan.Mark>) -> Unit = {}
     var onSelect: (kind: Int) -> Unit = {}
     var onChange: (ClipFlow) -> Unit = {}
 
@@ -46,7 +58,14 @@ class FlowTimelineView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
     private val label = 76 * density
     private val ruler = 18 * density
-    private val row = 22 * density
+    private var row = 22 * density
+    private val head = 20 * density
+    private val top get() = ruler + if (marks != null) head else 0f
+    private var mark = -1
+    private var markMode = 0
+    private var draft: FlowPlan.Mark? = null
+    /** Skala dibekukan selama menyeret penanda. */
+    private var frozen = 0L
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
     private class Lane(val name: String, val kind: Int, val color: String)
@@ -54,7 +73,7 @@ class FlowTimelineView(context: Context) : View(context) {
     private val lanes = listOf(
         Lane("Gambar", ClipFlow.THUMB, "#2B5C8A"),
         Lane("Hook", ClipFlow.HOOK, "#C2185B"),
-        Lane("Teks wajib", -1, "#7A5E1C"),
+        Lane("Teks wajib", TEXT, "#7A5E1C"),
         Lane("Subtitle", -1, "#8A7A20"),
         Lane("Video", ClipFlow.VIDEO, "#0F6E66"),
         Lane("Penutup", ClipFlow.CLOSING, "#6A3D7A"),
@@ -66,11 +85,25 @@ class FlowTimelineView(context: Context) : View(context) {
     private var dragged = false
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), (ruler + row * lanes.size).toInt())
+        val natural = (ruler + 22 * density * lanes.size).toInt()
+        val height = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) {
+            MeasureSpec.getSize(heightMeasureSpec)
+        } else natural
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), height)
+    }
+
+    /** Tinggi lajur mengikuti ruang yang ada. */
+    private fun fitRows() {
+        row = ((height - top) / lanes.size).coerceAtLeast(1f)
     }
 
     private fun total() = flow.total(length, hasImage)
-    private fun window() = if (zoomed) minOf(5000L, total()) else total()
+    private fun window() = when {
+        frozen > 0 -> frozen
+        zoomed -> minOf(5000L, total())
+        marks != null -> maxOf(total(), target, marks?.maxOfOrNull { it.end } ?: 0L)
+        else -> total()
+    }
     private fun xOf(ms: Long) = label + ms.toFloat() / window().coerceAtLeast(1) * (width - label - 12 * density)
 
     private fun time(ms: Long) = String.format(java.util.Locale("id"), "%.2f dtk", ms / 1000f)
@@ -82,10 +115,11 @@ class FlowTimelineView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        fitRows()
         canvas.drawColor(Color.parseColor("#16202A"))
         paint.textSize = 10 * density
         paint.color = Color.parseColor("#8A9AAB")
-        val step = if (zoomed) 1000L else maxOf(1000L, total() / 6 / 1000 * 1000)
+        val step = if (zoomed) 1000L else maxOf(1000L, window() / 6 / 1000 * 1000)
         var ms = 0L
         while (ms <= window()) {
             val x = xOf(ms)
@@ -97,20 +131,20 @@ class FlowTimelineView(context: Context) : View(context) {
         canvas.save()
         canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
         lanes.forEachIndexed { i, lane ->
-            val top = ruler + i * row
+            val top = this.top + i * row
             paint.color = Color.parseColor("#2A3947")
             canvas.drawRect(0f, top + row - density, width.toFloat(), top + row, paint)
             paint.color = Color.parseColor("#DCE7F2")
             paint.textSize = 11 * density
             canvas.drawText(lane.name, 6 * density, top + row / 2 + 4 * density, paint)
             // Teks wajib dan subtitle mengikuti video (dan cuplikan), tanpa gambar awal.
-            val block = if (lane.kind < 0) ClipFlow.Block(-1, flow.insertMs(hasImage), total())
+            val block = if (lane.kind < 0) ClipFlow.Block(lane.kind, flow.insertMs(hasImage), total())
             else blocks.firstOrNull { it.kind == lane.kind } ?: return@forEachIndexed
             if (block.start > window()) return@forEachIndexed
             val (left, right) = edges(block)
             paint.color = Color.parseColor(lane.color)
             canvas.drawRect(left, top + 3 * density, right, top + row - 4 * density, paint)
-            if (lane.kind >= 0 && lane.kind == selected) {
+            if (lane.kind != -1 && lane.kind == selected && selectedMark < 0) {
                 paint.color = Color.WHITE
                 canvas.drawRect(left, top + 3 * density, right, top + 5 * density, paint)
                 canvas.drawRect(left, top + row - 6 * density, right, top + row - 4 * density, paint)
@@ -129,21 +163,97 @@ class FlowTimelineView(context: Context) : View(context) {
                 canvas.drawRect(x - 3 * density, top + 2 * density, x + 3 * density, top + row - 3 * density, paint)
             }
         }
+        drawMarks(canvas)
         canvas.restore()
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
+    private fun drawMarks(canvas: Canvas) {
+        val list = marks ?: return
+        list.forEachIndexed { i, saved ->
+            val m = if (i == mark) draft ?: saved else saved
+            val left = xOf(m.start)
+            val right = maxOf(left + 10 * density, xOf(m.end))
+            paint.color = Color.parseColor(TONES[i % TONES.size])
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = (if (i == selectedMark) 3 else 1) * density
+            canvas.drawRect(left + density, ruler, right - density, height - density, paint)
+            paint.style = Paint.Style.FILL
+            // Kepala penanda: tempat memegang untuk menggeser atau menarik tepinya.
+            canvas.drawRect(left + density, ruler, right - density, ruler + head, paint)
+            paint.color = Color.parseColor("#0B1218")
+            paint.textSize = 10 * density
+            val title = "${m.name} ${(m.end - m.start) / 1000} dtk"
+            val fits = paint.breakText(title, true, maxOf(0f, right - left - 8 * density), null)
+            canvas.drawText(title, 0, fits, left + 4 * density, ruler + head - 6 * density, paint)
+        }
+    }
+
+    /** Sentuhan pada kepala penanda. false = bukan di sana. */
+    private fun touchMark(event: MotionEvent): Boolean {
+        val list = marks ?: return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                parent.requestDisallowInterceptTouchEvent(true)
-                val lane = lanes.getOrNull(((event.y - ruler) / row).toInt())
+                if (event.y >= ruler + head) return false
+                val reach = 14 * density
+                val i = list.indexOfLast { event.x >= xOf(it.start) - reach / 2 && event.x <= xOf(it.end) + reach / 2 }
+                if (i < 0) return false
+                mark = i
+                selectedMark = i
+                val left = xOf(list[i].start)
+                val right = xOf(list[i].end)
+                markMode = when {
+                    right - left < reach * 3 -> 0
+                    event.x < left + reach -> 1
+                    event.x > right - reach -> 2
+                    else -> 0
+                }
+                frozen = window()
+                downX = event.x
+                dragged = false
+                draft = null
+                invalidate()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (mark < 0) return false
+                val dx = event.x - downX
+                if (!dragged && abs(dx) <= slop) return true
+                dragged = true
+                val delta = (dx / (width - label - 12 * density) * frozen).toLong() / 100 * 100
+                draft = FlowPlan.drag(list[mark], markMode, delta)
+                invalidate()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (mark < 0) return false
+                val changed = draft.takeIf { event.actionMasked == MotionEvent.ACTION_UP }
+                val at = mark
+                mark = -1
+                draft = null
+                frozen = 0L
+                if (changed != null) {
+                    selectedMark = -1
+                    onMarks(list.mapIndexed { i, m -> if (i == at) changed else m })
+                } else invalidate()
+            }
+        }
+        return true
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        fitRows()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) parent.requestDisallowInterceptTouchEvent(true)
+        if (!locked && touchMark(event)) return true
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val lane = if (event.y < top) null else lanes.getOrNull(((event.y - top) / row).toInt())
                 held = lane?.kind ?: -1
                 downX = event.x
                 start = flow
                 dragged = false
-                if (held >= 0 && flow.blocks(length, hasImage).any { it.kind == held }) {
+                if (held == TEXT || held >= 0 && flow.blocks(length, hasImage).any { it.kind == held }) {
+                    selectedMark = -1
                     selected = held
                     onSelect(held)
+                    if (held == TEXT) held = -1
                 } else held = -1
             }
             MotionEvent.ACTION_MOVE -> {
@@ -165,5 +275,11 @@ class FlowTimelineView(context: Context) : View(context) {
             MotionEvent.ACTION_CANCEL -> flow = start
         }
         return true
+    }
+
+    companion object {
+        /** Lajur teks wajib: bisa dipilih untuk dibuang. */
+        const val TEXT = -2
+        private val TONES = listOf("#FFD6A5", "#BDE0FE", "#F9B9DD", "#CDEAC0")
     }
 }

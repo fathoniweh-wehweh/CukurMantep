@@ -12,6 +12,8 @@ import android.text.InputFilter
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageButton
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Spinner
@@ -47,7 +49,17 @@ class LayoutActivity : Activity() {
     private lateinit var headerInput: EditText
     private lateinit var body: LinearLayout
     private lateinit var videoPane: LinearLayout
-    private lateinit var sidePane: LinearLayout
+    private lateinit var transport: LinearLayout
+    private lateinit var leftPane: ScrollView
+    private lateinit var rightPane: ScrollView
+    private lateinit var leftHandle: Button
+    private lateinit var rightHandle: Button
+    private var flowButton: Button? = null
+    private var undoButton: View? = null
+    private var redoButton: View? = null
+    private var narrow = false
+    /** Bagian yang tampil di bilah kiri, atau terakhir ditampilkan. */
+    private var leftSection = "Teks & aset"
     private var opened: String? = null
     private var clipTitle = ""
     /** null di proyek editor video. */
@@ -78,24 +90,7 @@ class LayoutActivity : Activity() {
         player.setMediaItem(MediaItem.fromUri(uri))
         player.prepare()
 
-        // Untuk memeriksa bingkai di beberapa bagian video.
-        fun tile(name: String, icon: Int, action: () -> Unit) = button(name, action).apply {
-            background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = Ui.dp(this@LayoutActivity, 12).toFloat()
-                setColor(0xFF1F2C3C.toInt())
-                setStroke(Ui.dp(this@LayoutActivity, 1), 0xFF344457.toInt())
-            }
-            setTextColor(0xFFEAF1F8.toInt())
-            textSize = 11f
-            isAllCaps = false
-            stateListAnimator = null
-            minHeight = 0
-            minimumHeight = 0
-            minWidth = 0
-            minimumWidth = 0
-            setPadding(2, Ui.dp(this@LayoutActivity, 4), 2, Ui.dp(this@LayoutActivity, 4))
-            setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0)
-        }
+        // Untuk memeriksa bingkai di beberapa bagian video. Kontrolnya menempel di video.
         val speeds = floatArrayOf(0.25f, 0.5f, 1f, 2f, 4f)
         var speed = 2
         fun change(step: Int) {
@@ -103,20 +98,219 @@ class LayoutActivity : Activity() {
             player.setPlaybackSpeed(speeds[speed])
             Toast.makeText(this, "Kecepatan pratinjau ${speeds[speed]}x", Toast.LENGTH_SHORT).show()
         }
-        playButton = tile("Putar", R.drawable.ik_play) { if (player.playWhenReady) player.pause() else player.play() }
-        time = label("00:00 / 00:00").apply { gravity = Gravity.CENTER }
-        val transport = row(
-            tile("Lambat", R.drawable.ik_slow_down) { change(-1) },
-            tile("-5 dtk", R.drawable.ik_previous_frame) { player.seekTo(maxOf(0L, player.currentPosition - 5000)) },
-            playButton,
-            tile("Stop", R.drawable.ik_stop) {
-                player.pause()
-                player.seekTo(0)
-            },
-            tile("+5 dtk", R.drawable.ik_next_frame) { player.seekTo(player.currentPosition + 5000) },
-            tile("Cepat", R.drawable.ik_speed_up) { change(1) },
-        ).also { it.addView(time, LinearLayout.LayoutParams(0, -2, 1.5f)) }
+        fun control(name: String, icon: Int, action: () -> Unit) = tile(name, icon, action).apply {
+            textSize = 9f
+            maxLines = 1
+            setIcon(this, icon, 18)
+        }
+        playButton = control("Putar", R.drawable.ik_play) { if (player.playWhenReady) player.pause() else player.play() }
+        time = label("00:00 / 00:00").apply {
+            gravity = Gravity.CENTER
+            textSize = 11f
+            setTextColor(0xFFDCE7F2.toInt())
+        }
+        transport = LinearLayout(this).apply {
+            setBackgroundColor(PANEL_DARK)
+            val items = listOf(
+                control("Lambat", R.drawable.ik_slow_down) { change(-1) },
+                control("-5 dtk", R.drawable.ik_previous_frame) { player.seekTo(maxOf(0L, player.currentPosition - 5000)) },
+                playButton,
+                control("Stop", R.drawable.ik_stop) {
+                    player.pause()
+                    player.seekTo(0)
+                },
+                control("+5 dtk", R.drawable.ik_next_frame) { player.seekTo(player.currentPosition + 5000) },
+                control("Cepat", R.drawable.ik_speed_up) { change(1) },
+            )
+            val tall = Ui.dp(this@LayoutActivity, 46)
+            for (b in items) addView(b, LinearLayout.LayoutParams(0, tall, 1f).apply { setMargins(2, 2, 2, 2) })
+            addView(time, LinearLayout.LayoutParams(0, tall, 1.6f))
+        }
 
+        if (!ProjectType.editor(this)) {
+            val clip = CutList.parse(intent.getStringExtra(CutActivity.EXTRA_RANGES).orEmpty())?.firstOrNull()
+            flowSection = FlowSection(
+                this, preview, clip?.let { maxOf(1000L, it.endMs - it.startMs) },
+                pickImage = { pick(REQUEST_FLOW_IMAGE) },
+                closeReview = { toggleFlow() },
+            )
+        }
+        preview.onMoved = {
+            refreshPlaces.forEach { it() }
+            showAssets()
+        }
+
+        leftPane = ScrollView(this).apply { visibility = View.GONE }
+        rightPane = ScrollView(this).apply { visibility = View.GONE }
+        flowSection?.let { rightPane.addView(it.settings) }
+        buildSections()
+
+        leftHandle = handle { if (leftPane.visibility == View.VISIBLE) closeLeft() else openLeft(leftSection) }
+        rightHandle = handle { showRight(rightPane.visibility != View.VISIBLE) }
+        videoPane = column(preview).apply { setBackgroundColor(PANEL_DARK) }
+        preview.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        val top = LinearLayout(this).apply {
+            val wide = Ui.dp(this@LayoutActivity, 28)
+            addView(leftPane, LinearLayout.LayoutParams(0, -1, 1f))
+            addView(leftHandle, LinearLayout.LayoutParams(wide, -1))
+            addView(videoPane, LinearLayout.LayoutParams(0, -1, 1.6f))
+            if (flowSection != null) {
+                addView(rightHandle, LinearLayout.LayoutParams(wide, -1))
+                addView(rightPane, LinearLayout.LayoutParams(0, -1, 1f))
+            }
+        }
+
+        fun soon(name: String, icon: Int) = tile(name, icon) {
+            Toast.makeText(this, "$name belum aktif di Tata letak.", Toast.LENGTH_SHORT).show()
+        }.apply { alpha = 0.45f }
+        /** Satu kolom tombol: tombol lebar di atas, lalu kotak dua kolom. */
+        fun grid(first: Button?, vararg items: Button) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            fun line(buttons: List<Button>) {
+                val line = LinearLayout(this@LayoutActivity).apply { isBaselineAligned = false }
+                for (b in buttons) {
+                    line.addView(b, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(3, 3, 3, 3) })
+                }
+                addView(line, LinearLayout.LayoutParams(-1, 0, 1f))
+            }
+            if (first != null) line(listOf(first))
+            items.toList().chunked(2).forEach { line(it) }
+        }
+        flowButton = flowSection?.let { tile("Alur Clip", R.drawable.ik_flow_clip) { toggleFlow() } }
+        // Bukan fitur, jadi warnanya beda sendiri.
+        val next = tile("Lanjut", R.drawable.ik_next_step) {
+            flowSection?.keep()
+            StepLock.set(this, Nav.LAYOUT, true)
+            Nav.open(this, Nav.CUT)
+        }.apply {
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xFFFF2BB6.toInt(), 0xFFE9169C.toInt()),
+            ).apply { cornerRadius = Ui.dp(this@LayoutActivity, 12).toFloat() }
+            setTextColor(0xFF0D1B2B.toInt())
+            typeface = Typeface.DEFAULT_BOLD
+            textSize = 13f
+        }
+        val leftGrid = grid(
+            flowButton,
+            tile("Gambar", R.drawable.ik_image) { openLeft("Teks & aset") }, soon("Audio", R.drawable.ik_music),
+            tile("Teks wajib", R.drawable.ik_text_add) { openLeft("Teks & aset") },
+            tile("Subtitle", R.drawable.ik_subtitle) { openLeft("Subtitle") },
+            tile("Bingkai", R.drawable.ik_bingkai) { openLeft("Bingkai") }, soon("Animasi", R.drawable.ik_animate),
+        )
+        val rightGrid = grid(
+            next,
+            tile("Potong", R.drawable.ik_cut) { Nav.open(this, Nav.CUT) }, soon("Split", R.drawable.ik_split),
+            soon("Nuansa", R.drawable.ik_color_adjust), soon("Reposisi", R.drawable.ik_position),
+            soon("Per bagian", R.drawable.ik_storyboard), tile("Pengaturan", R.drawable.ik_project_settings) { trackSettings() },
+        )
+
+        // Trek, dengan tong sampah, urungkan, dan ulangi di bawahnya seperti editor video.
+        tracks = KlipTracks(this) { player.seekTo((it * player.duration.coerceAtLeast(0)).toLong()) }
+        fun strip(name: String, icon: Int, action: () -> Unit) = ImageButton(this).apply {
+            setImageResource(icon)
+            contentDescription = name
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            background = null
+            val pad = Ui.dp(this@LayoutActivity, 7)
+            setPadding(pad, pad, pad, pad)
+            setOnClickListener { action() }
+        }
+        val undo = strip("Urungkan", R.drawable.ik_undo) { travel(true) }
+        val redo = strip("Ulangi", R.drawable.ik_redo) { travel(false) }
+        undoButton = undo
+        redoButton = redo
+        val tools = LinearLayout(this).apply {
+            setBackgroundColor(PANEL_DARK)
+            val size = Ui.dp(this@LayoutActivity, 60)
+            for (b in listOf(strip("Buang", R.drawable.ik_trash) { discard() }, undo, redo)) {
+                addView(b, LinearLayout.LayoutParams(size, -1))
+            }
+        }
+        // Satu garis waktu saja: trek alur klip. Proyek tanpa alur memakai trek tampilan.
+        val middle = column().apply {
+            addView(flowSection?.timeline ?: tracks, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(tools, LinearLayout.LayoutParams(-1, Ui.dp(this@LayoutActivity, 40)))
+        }
+        val bottom = LinearLayout(this).apply {
+            addView(leftGrid, LinearLayout.LayoutParams(0, -1, 1f))
+            addView(middle, LinearLayout.LayoutParams(0, -1, 2.6f).apply { setMargins(3, 3, 3, 3) })
+            addView(rightGrid, LinearLayout.LayoutParams(0, -1, 1f))
+        }
+        // Ukuran tombol dari Pengaturan; garis waktu mengisi sisa ruang.
+        val deck = EditSettings.deck(this)
+        if (deck.free) {
+            for (grid in listOf(leftGrid, rightGrid)) {
+                grid.layoutParams = LinearLayout.LayoutParams(Ui.dp(this, deck.width * 2 + 12), -1)
+            }
+        }
+        val screenHeight = resources.configuration.screenHeightDp
+        val bottomHeight = if (deck.free) maxOf(260, deck.height * 4 + 30)
+        else minOf(260, maxOf(210, screenHeight / 2))
+        body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            fitsSystemWindows = true
+            setBackgroundColor(0xFFFDF0F7.toInt())
+            val pad = Ui.dp(this@LayoutActivity, 6)
+            setPadding(pad, pad, pad, pad)
+            addView(top, LinearLayout.LayoutParams(-1, 0, 1f))
+            // Tinggi tetap supaya trek dan tulisan tombol tidak terpotong.
+            addView(bottom, LinearLayout.LayoutParams(-1, Ui.dp(this@LayoutActivity, bottomHeight)))
+        }
+        arrange(resources.configuration)
+        setContentView(body)
+        history.record(snapshot())
+        showHistory()
+        ProjectFiles.prefs(this).registerOnSharedPreferenceChangeListener(watcher)
+        tick.run()
+    }
+
+    private fun tile(name: String, icon: Int, action: () -> Unit) = button(name, action).apply {
+        background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = Ui.dp(this@LayoutActivity, 12).toFloat()
+            setColor(0xFF1F2C3C.toInt())
+            setStroke(Ui.dp(this@LayoutActivity, 1), 0xFF344457.toInt())
+        }
+        setTextColor(0xFFEAF1F8.toInt())
+        textSize = 11f
+        isAllCaps = false
+        stateListAnimator = null
+        minHeight = 0
+        minimumHeight = 0
+        minWidth = 0
+        minimumWidth = 0
+        setPadding(2, Ui.dp(this@LayoutActivity, 4), 2, Ui.dp(this@LayoutActivity, 4))
+        setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0)
+    }
+
+    private fun setIcon(button: Button, res: Int, dp: Int) {
+        val picture = getDrawable(res)!!.mutate()
+        picture.setBounds(0, 0, Ui.dp(this, dp), Ui.dp(this, dp))
+        button.setCompoundDrawables(null, picture, null, null)
+    }
+
+    /** Gagang buka-tutup bilah sisi, seperti di editor video. */
+    private fun handle(action: () -> Unit) = button("", action).apply {
+        background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = Ui.dp(this@LayoutActivity, 10).toFloat()
+            setColor(0xFF1C2733.toInt())
+        }
+        setTextColor(0xFFDCE7F2.toInt())
+        setPadding(0, 0, 0, 0)
+        minHeight = 0
+        minimumHeight = 0
+    }
+
+    private fun showHandles() {
+        leftHandle.text = if (leftPane.visibility == View.VISIBLE) "⇐" else "⇒"
+        rightHandle.text = if (rightPane.visibility == View.VISIBLE) "⇒" else "⇐"
+    }
+
+    private val sections = HashMap<String, View>()
+
+    /** Isi bilah kiri. Dibuat ulang sesudah urungkan supaya pilihannya ikut kembali. */
+    private fun buildSections() {
+        refreshPlaces.clear()
         val position = SeekBar(this).apply {
             max = 100
             progress = FrameSettings.position(this@LayoutActivity)
@@ -131,7 +325,6 @@ class LayoutActivity : Activity() {
             })
         }
         val positionBox = column(label("Geser area potong (kiri - kanan)"), position)
-
         val modes = ArrayList<Button>()
         fun showMode() {
             val mode = FrameSettings.mode(this)
@@ -146,137 +339,127 @@ class LayoutActivity : Activity() {
             })
         }
         showMode()
+        sections["Bingkai"] = column(
+            heading("Bingkai"), column(*modes.toTypedArray()), positionBox,
+            label("Geser teks atau gambar di video dengan jari untuk mengatur letaknya."),
+        )
+        sections["Subtitle"] = styleSection("Subtitle", SubtitleStyle.SUBTITLE)
+        sections["Teks & aset"] = buildAssetPanel()
+        if (leftPane.visibility == View.VISIBLE) fillLeft()
+    }
 
-        if (!ProjectType.editor(this)) flowSection = FlowSection(this, preview) { pick(REQUEST_FLOW_IMAGE) }
-        val sections = ArrayList<Pair<String, View>>()
-        flowSection?.let { sections.add("Alur" to it.settings) }
-        sections.add(
-            "Bingkai" to column(
-                heading("Bingkai"), row(*modes.toTypedArray()), positionBox,
-                label("Geser teks atau gambar di video dengan jari untuk mengatur letaknya."),
-            ),
-        )
-        sections.add("Subtitle" to styleSection("Subtitle", SubtitleStyle.SUBTITLE))
-        sections.add("Teks & aset" to buildAssetPanel())
-        val scroll = ScrollView(this)
-        var opened = -1
-        fun openSection(index: Int) {
-            opened = if (opened == index) -1 else index
-            sidePane.visibility = if (opened < 0) View.GONE else View.VISIBLE
-            scroll.removeAllViews()
-            if (opened < 0) return
-            scroll.addView(sections[index].second)
-            // Daftar aset dihitung ulang setelah bagiannya benar-benar tampil.
-            if (sections[index].first == "Teks & aset") scroll.post { showAssets() }
-        }
-        fun section(name: String) {
-            val index = sections.indexOfFirst { it.first == name }
-            if (index >= 0) openSection(index)
-        }
-        fun soon(name: String, icon: Int) = tile(name, icon) {
-            Toast.makeText(this, "$name belum aktif di Tata letak.", Toast.LENGTH_SHORT).show()
-        }.apply { alpha = 0.45f }
-        fun grid(vararg items: Button) = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            items.toList().chunked(2).forEach { pair ->
-                val line = LinearLayout(this@LayoutActivity)
-                pair.forEach {
-                    line.addView(it, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(3, 3, 3, 3) })
-                }
-                addView(line, LinearLayout.LayoutParams(-1, 0, 1f))
-            }
-        }
-        val leftGrid = grid(
-            tile("Gambar", R.drawable.ik_image) { section("Teks & aset") }, soon("Audio", R.drawable.ik_music),
-            tile("Teks wajib", R.drawable.ik_text_add) { section("Teks & aset") },
-            tile("Subtitle", R.drawable.ik_subtitle) { section("Subtitle") },
-            tile("Bingkai", R.drawable.ik_bingkai) { section("Bingkai") }, soon("Animasi", R.drawable.ik_animate),
-        )
-        val rightGrid = grid(
-            tile("Potong", R.drawable.ik_cut) { Nav.open(this, Nav.CUT) }, soon("Split", R.drawable.ik_split),
-            soon("Nuansa", R.drawable.ik_color_adjust), soon("Reposisi", R.drawable.ik_position),
-            soon("Per bagian", R.drawable.ik_storyboard), tile("Pengaturan", R.drawable.ik_project_settings) { trackSettings() },
-        )
-        tracks = KlipTracks(this) { player.seekTo((it * player.duration.coerceAtLeast(0)).toLong()) }
-        preview.onMoved = {
-            refreshPlaces.forEach { it() }
-            showAssets()
-        }
+    private fun fillLeft() {
+        leftPane.removeAllViews()
+        sections[leftSection]?.let { leftPane.addView(it) }
+        // Daftar aset dihitung ulang setelah bagiannya benar-benar tampil.
+        if (leftSection == "Teks & aset") leftPane.post { showAssets() }
+    }
 
-        sidePane = column(scroll)
-        sidePane.visibility = View.GONE
-        scroll.layoutParams = LinearLayout.LayoutParams(-1, -1)
-        videoPane = column(preview)
-        val top = LinearLayout(this).apply {
-            addView(videoPane, LinearLayout.LayoutParams(0, -1, 1.4f))
-            addView(sidePane, LinearLayout.LayoutParams(0, -1, 1f))
+    /** Ketuk tombol yang sama sekali lagi untuk menutup. */
+    private fun openLeft(name: String) {
+        if (leftPane.visibility == View.VISIBLE && leftSection == name && leftPane.childCount > 0) return closeLeft()
+        leftSection = name
+        leftPane.visibility = View.VISIBLE
+        if (narrow) rightPane.visibility = View.GONE
+        fillLeft()
+        showHandles()
+    }
+
+    private fun closeLeft() {
+        leftPane.visibility = View.GONE
+        leftPane.removeAllViews()
+        showHandles()
+    }
+
+    private fun showRight(open: Boolean) {
+        val flow = flowSection ?: return
+        rightPane.visibility = if (open) View.VISIBLE else View.GONE
+        if (open) {
+            if (narrow) closeLeft()
+            if (!flow.review) flow.review = true
+            paintFlowButton()
         }
-        val bottom = LinearLayout(this).apply {
-            addView(leftGrid, LinearLayout.LayoutParams(0, -1, 1f))
-            // Satu garis waktu saja: trek alur klip. Proyek tanpa alur memakai trek tampilan.
-            addView(flowSection?.track ?: tracks, LinearLayout.LayoutParams(0, -1, 2.6f))
-            addView(rightGrid, LinearLayout.LayoutParams(0, -1, 1f))
+        showHandles()
+    }
+
+    private fun toggleFlow() {
+        val flow = flowSection ?: return
+        // Sudah aktif dan panelnya terbuka: ketukan berikutnya mematikan.
+        val off = flow.review && rightPane.visibility == View.VISIBLE
+        flow.review = !off
+        showRight(!off)
+        paintFlowButton()
+    }
+
+    private fun paintFlowButton() {
+        val on = flowSection?.review == true
+        (flowButton?.background as? android.graphics.drawable.GradientDrawable)?.apply {
+            setColor(if (on) 0xFF0F4F4A.toInt() else 0xFF1F2C3C.toInt())
+            setStroke(Ui.dp(this@LayoutActivity, 1), if (on) 0xFF10CBB8.toInt() else 0xFF344457.toInt())
         }
-        // Di luar bagian yang digulir, supaya selalu terlihat.
-        val lockLabel = if (ProjectType.editor(this) || StepLock.locked(this, Nav.LAYOUT)) "Lanjut ke Potong"
-        else "Kunci tata letak dan lanjut"
-        val lock = button(lockLabel) {
-            flowSection?.keep()
-            StepLock.set(this, Nav.LAYOUT, true)
-            Nav.open(this, Nav.CUT)
-        }.also { Ui.style(it, main = true) }
-        // Bilah alur klip di atas garis waktu; tombol lanjut kecil di ujungnya supaya tidak tak sengaja tertekan.
-        fun paint(b: Button, color: Int) = b.apply {
-            background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = Ui.dp(this@LayoutActivity, 10).toFloat()
-                setColor(color)
+    }
+
+    /** Tong sampah: buang yang sedang dipilih di trek. */
+    private fun discard() {
+        val flow = flowSection ?: return toast("Belum ada yang bisa dibuang di trek ini.")
+        if (flow.timeline.selected == FlowTimelineView.TEXT && flow.timeline.selectedMark < 0) {
+            if (HeaderText.load(this).isBlank()) return toast("Teks wajib masih kosong.")
+            headerInput.setText("")
+        } else if (!flow.discard()) {
+            toast("Ketuk dulu di trek: penanda alur, gambar, hook, teks wajib, atau penutup.")
+        }
+    }
+
+    // Urungkan dan ulangi untuk semua pengaturan Tata letak.
+    private val history = dev.cukurmantep.plan.SnapshotHistory<Map<String, Any?>>()
+    private val commit = Runnable { record() }
+    private val watcher = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        time.removeCallbacks(commit)
+        time.postDelayed(commit, 500)
+    }
+
+    private fun undoable(key: String) = ClipFlowStore.undoable(key) || key == "ornaments" ||
+        key.startsWith("frame_") || key.startsWith("persistent_text") ||
+        key.startsWith(SubtitleStyle.SUBTITLE + "_") || key.startsWith(SubtitleStyle.HEADER + "_")
+
+    private fun snapshot(): Map<String, Any?> = ProjectFiles.prefs(this).all.filterKeys { undoable(it) }.toMap()
+
+    private fun record() {
+        time.removeCallbacks(commit)
+        history.record(snapshot())
+        showHistory()
+    }
+
+    private fun showHistory() {
+        for ((b, on) in listOf(undoButton to history.canUndo, redoButton to history.canRedo)) {
+            b?.isEnabled = on
+            b?.alpha = if (on) 1f else 0.35f
+        }
+    }
+
+    private fun travel(back: Boolean) {
+        record()
+        val state = (if (back) history.undo() else history.redo()) ?: return
+        val prefs = ProjectFiles.prefs(this)
+        val edit = prefs.edit()
+        prefs.all.keys.filter { undoable(it) && it !in state }.forEach { edit.remove(it) }
+        for ((key, value) in state) {
+            when (value) {
+                is String -> edit.putString(key, value)
+                is Int -> edit.putInt(key, value)
+                is Boolean -> edit.putBoolean(key, value)
+                is Float -> edit.putFloat(key, value)
+                is Long -> edit.putLong(key, value)
             }
-            setTextColor(0xFF1F2C3C.toInt())
-            isAllCaps = false
-            textSize = 12f
-            stateListAnimator = null
         }
-        val bar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        fun part(b: Button, weight: Float) =
-            bar.addView(b, LinearLayout.LayoutParams(0, Ui.dp(this, 44), weight).apply { setMargins(3, 3, 3, 3) })
-        flowSection?.let { flow ->
-            listOf(
-                "Thumbnail" to 0xFFBDE0FE.toInt(), "Hook" to 0xFFFFD6A5.toInt(),
-                "Isi video" to 0xFFF9B9DD.toInt(), "Penutup" to 0xFFCDEAC0.toInt(),
-            ).forEachIndexed { kind, (name, color) ->
-                part(paint(button(name) {
-                    val index = sections.indexOfFirst { it.first == "Alur" }
-                    if (opened != index) openSection(index)
-                    flow.open(kind)
-                }, color), if (name == "Isi video") 2.5f else 1f)
-            }
-        }
-        lock.text = "Lanjut ➜"
-        part(paint(lock, 0xFFFF8A3D.toInt()), 0.9f)
-        // Ukuran tombol dari Pengaturan; garis waktu mengisi sisa ruang.
-        val deck = EditSettings.deck(this)
-        if (deck.free) {
-            for (grid in listOf(leftGrid, rightGrid)) {
-                grid.layoutParams = LinearLayout.LayoutParams(Ui.dp(this, deck.width * 2 + 12), -1)
-            }
-        }
-        val bottomHeight = if (deck.free) maxOf(210, deck.height * 3 + 24) else 230
-        body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            fitsSystemWindows = true
-            setBackgroundColor(0xFFFDF0F7.toInt())
-            val pad = Ui.dp(this@LayoutActivity, 6)
-            setPadding(pad, pad, pad, pad)
-            addView(top, LinearLayout.LayoutParams(-1, 0, 1.3f))
-            addView(transport)
-            // Tinggi tetap supaya trek dan tulisan tombol tidak terpotong.
-            addView(bar)
-            addView(bottom, LinearLayout.LayoutParams(-1, Ui.dp(this@LayoutActivity, bottomHeight)))
-        }
-        arrange(resources.configuration)
-        setContentView(body)
-        showAssets()
-        tick.run()
+        edit.apply()
+        buildSections()
+        flowSection?.reload()
+        preview.cover = null
+        preview.reload()
+        redraw()
+        history.settle(snapshot())
+        showHistory()
     }
 
     private lateinit var playButton: Button
@@ -291,7 +474,9 @@ class LayoutActivity : Activity() {
             val playing = player.playWhenReady
             if (playing != shownPlaying) {
                 shownPlaying = playing
-                playButton.setCompoundDrawablesWithIntrinsicBounds(0, if (playing) R.drawable.ik_pause else R.drawable.ik_play, 0, 0)
+                setIcon(playButton, if (playing) R.drawable.ik_pause else R.drawable.ik_play, 18)
+                // Gambar awal atau tulisan contoh tidak menutupi video yang diputar.
+                if (playing) preview.cover = null
             }
             time.text = CutList.time(player.currentPosition) + " / " + CutList.time(player.duration.coerceAtLeast(0))
             tracks.fraction = if (player.duration > 0) player.currentPosition.toFloat() / player.duration else 0f
@@ -338,8 +523,13 @@ class LayoutActivity : Activity() {
             .show()
     }
 
+    /** Layar lebar: kontrol putar menempel di bawah video. Layar sempit: selebar layar di bawahnya. */
     private fun arrange(config: Configuration) {
-        preview.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        narrow = config.screenWidthDp < 600
+        (transport.parent as? ViewGroup)?.removeView(transport)
+        if (narrow) body.addView(transport, 1) else videoPane.addView(transport)
+        if (narrow && leftPane.visibility == View.VISIBLE) rightPane.visibility = View.GONE
+        showHandles()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -347,7 +537,7 @@ class LayoutActivity : Activity() {
         if (!::body.isInitialized) return
         Nav.attach(this, Nav.LAYOUT)
         arrange(newConfig)
-        body.post { showAssets() }
+        body.post { if (::assetList.isInitialized) showAssets() }
     }
 
     private val refreshPlaces = ArrayList<() -> Unit>()
@@ -380,7 +570,9 @@ class LayoutActivity : Activity() {
                 minimumHeight = Ui.dp(this@LayoutActivity, 40)
                 onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                     override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                        keep(current().change(position))
+                        // Pilihan yang sama tidak disimpan, supaya tidak tercatat sebagai perubahan.
+                        val next = current().change(position)
+                        if (next != current()) keep(next)
                     }
                     override fun onNothingSelected(parent: AdapterView<*>?) = Unit
                 }
@@ -698,7 +890,11 @@ class LayoutActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (::time.isInitialized) time.removeCallbacks(tick)
+        if (::time.isInitialized) {
+            time.removeCallbacks(tick)
+            time.removeCallbacks(commit)
+            ProjectFiles.prefs(this).unregisterOnSharedPreferenceChangeListener(watcher)
+        }
         if (::player.isInitialized) player.release()
         super.onDestroy()
     }
@@ -708,5 +904,6 @@ class LayoutActivity : Activity() {
         const val REQUEST_FLOW_IMAGE = 2003
         const val MAX_CHARS = 60_000
         const val LOST = "(file tidak bisa dibuka)"
+        val PANEL_DARK = 0xFF16202A.toInt()
     }
 }

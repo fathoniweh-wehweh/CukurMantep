@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Rect
 import android.net.Uri
 import dev.cukurmantep.plan.ClipFlow
+import dev.cukurmantep.plan.FlowPlan
 import java.io.File
 
 /** Alur klip milik proyek aktif, gambar awalnya, dan pilihan khusus tiap klip. */
@@ -16,7 +17,34 @@ object ClipFlowStore {
     private const val KEY_PICKS = "flow_pick"
     private const val KEY_TEASERS = "flow_teaser"
     private const val DIR = "alur"
+    private const val KEY_MARKS = "klip_marks"
+    private const val KEY_TARGET = "klip_target"
+    private const val KEY_UNIT = "klip_unit"
     private const val MAX_SIDE = 1920
+
+    /** Penanda alur klip: hanya panduan di Tata letak, sama seperti Alur video di editor. */
+    fun marks(c: Context): List<FlowPlan.Mark> =
+        FlowPlan.decode(ProjectFiles.prefs(c).getString(KEY_MARKS, "").orEmpty())
+
+    fun saveMarks(c: Context, marks: List<FlowPlan.Mark>) {
+        ProjectFiles.prefs(c).edit().putString(KEY_MARKS, FlowPlan.encode(marks.sortedBy { it.start })).apply()
+    }
+
+    fun target(c: Context) = ProjectFiles.prefs(c).getLong(KEY_TARGET, 0L)
+
+    fun saveTarget(c: Context, ms: Long) {
+        ProjectFiles.prefs(c).edit().putLong(KEY_TARGET, ms).apply()
+    }
+
+    /** 0 = detik, 1 = menit, 2 = jam. */
+    fun unit(c: Context) = ProjectFiles.prefs(c).getInt(KEY_UNIT, 0)
+
+    fun saveUnit(c: Context, unit: Int) {
+        ProjectFiles.prefs(c).edit().putInt(KEY_UNIT, unit).apply()
+    }
+
+    /** Kunci simpanan alur yang boleh diurungkan. */
+    fun undoable(key: String) = key == KEY || key == KEY_IMAGES || key == KEY_MARKS || key == KEY_TARGET
 
     fun saved(c: Context) = ProjectFiles.prefs(c).contains(KEY)
 
