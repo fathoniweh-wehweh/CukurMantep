@@ -111,6 +111,12 @@ class CutActivity : Activity() {
         cuts.addAll(CutList.parse(raw) ?: emptyList())
 
         screen = VideoPreview(this)
+        // Alur klip diatur di Tata letak; di sini hanya terlihat.
+        val flowTrack = if (!ProjectType.editor(this) && ClipFlowStore.saved(this)) FlowTimelineView(this).also {
+            it.locked = true
+            it.flow = ClipFlowStore.load(this)
+            it.hasImage = ClipFlowStore.images(this).isNotEmpty()
+        } else null
         player = ExoPlayer.Builder(this).build()
         player.setVideoTextureView(screen.texture)
         player.addListener(object : Player.Listener {
@@ -249,6 +255,12 @@ class CutActivity : Activity() {
         this.timelines = timelines
         topPane = column(screen, timelines)
         sidePane = column(speeds, manage, renderButton, status, count, jumpRow, list, manualHelp, manualRow)
+        flowTrack?.let { track ->
+            // Contoh panjang klip: klip pertama.
+            cuts.firstOrNull()?.let { track.length = maxOf(1000L, it.endMs - it.startMs) }
+            sidePane.addView(TextView(this).apply { text = "Alur klip (dari Tata letak, hanya dilihat)" })
+            sidePane.addView(track, LinearLayout.LayoutParams(-1, -2))
+        }
         list.layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(this, 48) * LIST_ROWS + list.dividerHeight * (LIST_ROWS - 1))
         sideScroll = ScrollView(this).apply { addView(sidePane) }
         body = LinearLayout(this).apply {

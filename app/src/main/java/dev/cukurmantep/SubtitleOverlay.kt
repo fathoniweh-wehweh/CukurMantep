@@ -18,6 +18,8 @@ class SubtitleOverlay(
     private val context: Context,
     private val clip: Clip,
     private val style: SubtitleStyle,
+    /** Waktu di dalam klip saat potongan ini mulai (untuk cuplikan). */
+    private val from: Long = 0,
 ) : BitmapOverlay() {
 
     private val empty = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
@@ -39,7 +41,7 @@ class SubtitleOverlay(
     override fun getBitmap(presentationTimeUs: Long): Bitmap {
         // Frame pertama dianggap awal klip, apa pun offset waktu dari pipeline.
         if (firstUs < 0) firstUs = presentationTimeUs
-        val text = SubtitleCues.textAt(clip, (presentationTimeUs - firstUs) / 1000)
+        val text = SubtitleCues.textAt(clip, from + (presentationTimeUs - firstUs) / 1000)
         if (text != shown) {
             shown = text
             bitmap = if (text.isEmpty()) empty else style.draw(context, text, width, textSize)

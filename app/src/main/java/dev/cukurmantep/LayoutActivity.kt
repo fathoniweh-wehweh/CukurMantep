@@ -49,6 +49,8 @@ class LayoutActivity : Activity() {
     private lateinit var sidePane: LinearLayout
     private var opened: String? = null
     private var clipTitle = ""
+    /** null di proyek editor video. */
+    private var flowSection: FlowSection? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -112,24 +114,30 @@ class LayoutActivity : Activity() {
         }
         showMode()
 
+        if (!ProjectType.editor(this)) flowSection = FlowSection(this, preview) { pick(REQUEST_FLOW_IMAGE) }
         val settings = column(
             heading("Bingkai"), row(*modes.toTypedArray()), positionBox,
             label("Geser teks atau gambar di video dengan jari untuk mengatur letaknya."),
             styleSection("Subtitle", SubtitleStyle.SUBTITLE),
             buildAssetPanel(),
         )
+        flowSection?.let {
+            settings.addView(heading("Alur klip"))
+            settings.addView(it.settings)
+        }
         preview.onMoved = {
             refreshPlaces.forEach { it() }
             showAssets()
         }
 
-        videoPane = column(preview, transport)
+        videoPane = flowSection?.let { column(preview, transport, it.track) } ?: column(preview, transport)
         sidePane = column(ScrollView(this).apply { addView(settings) })
         sidePane.getChildAt(0).layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         // Di luar bagian yang digulir, supaya selalu terlihat.
         val lockLabel = if (ProjectType.editor(this) || StepLock.locked(this, Nav.LAYOUT)) "Lanjut ke Potong"
         else "Kunci tata letak dan lanjut"
         sidePane.addView(button(lockLabel) {
+            flowSection?.keep()
             StepLock.set(this, Nav.LAYOUT, true)
             Nav.open(this, Nav.CUT)
         }.also { Ui.style(it, main = true) })
@@ -266,6 +274,12 @@ class LayoutActivity : Activity() {
         val many = data.clipData
         val picked = if (many != null) (0 until many.itemCount).map { many.getItemAt(it).uri }
         else listOfNotNull(data.data)
+        if (requestCode == REQUEST_FLOW_IMAGE) {
+            val failed = picked.count { ClipFlowStore.addImage(this, it) == null }
+            if (failed > 0) toast("$failed file bukan gambar yang bisa dibaca.")
+            flowSection?.imagePicked()
+            return
+        }
         for (uri in picked) {
             runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             ProjectFiles.move(this, uri, false)
@@ -280,7 +294,7 @@ class LayoutActivity : Activity() {
         runOnUiThread { toast("$n bahan gagal disimpan ke folder proyek.") }
     }
 
-    private fun nameOf(uri: Uri) = ProjectFiles.displayName(this, uri) ?: "(file tidak bisa dibuka)"
+    private fun nameOf(uri: Uri) = ProjectFiles.displayName(this, uri) ?: LOST
 
     private fun kindOf(uri: Uri) =
         AssetKind.kind(nameOf(uri), runCatching { contentResolver.getType(uri) }.getOrNull())
@@ -309,10 +323,13 @@ class LayoutActivity : Activity() {
         val tiles = ArrayList<Pair<Item?, View>>()
         tiles.add(null to AssetViews.tile(this, "Tambah aset", "+", null, null, null, false) { pick(REQUEST_ASSET) })
         for (item in items.sortedBy { it.kind }) {
-            val bitmap = if (item.uri == null) Ornaments.load(this).firstOrNull()?.bitmap else null
+            val lost = item.uri != null && item.name == LOST && item.id in used
+            val bitmap = if (item.uri == null) Ornaments.load(this).firstOrNull()?.bitmap
+            else if (lost) Ornaments.load(this) { Ornaments.source(it.uri) == item.id }.firstOrNull()?.bitmap else null
             val badge = if (item.id in used) "Dipakai" else null
             tiles.add(item to AssetViews.tile(
-                this, item.name, mark(item.kind), item.uri, bitmap, badge, item.id == opened,
+                this, if (lost) "File asli hilang" else item.name, mark(item.kind), item.uri.takeUnless { lost },
+                bitmap, badge, item.id == opened,
             ) {
                 opened = if (opened == item.id) null else item.id
                 showAssets()
@@ -511,6 +528,8 @@ class LayoutActivity : Activity() {
 
     private companion object {
         const val REQUEST_ASSET = 2002
+        const val REQUEST_FLOW_IMAGE = 2003
         const val MAX_CHARS = 60_000
+        const val LOST = "(file tidak bisa dibuka)"
     }
 }

@@ -27,6 +27,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import dev.cukurmantep.plan.CaptionText
 import dev.cukurmantep.plan.Cut
+import dev.cukurmantep.plan.ClipFlow
 import dev.cukurmantep.plan.CutList
 import dev.cukurmantep.plan.Subtitle
 import dev.cukurmantep.plan.SubtitleCues
@@ -131,6 +132,14 @@ class RenderActivity : Activity() {
         )
 
         renderButton = button("Render clip ini") { toggleRender() }
+        // Pilihan alur yang berbeda tiap klip.
+        val flow = ClipFlowStore.load(this)
+        val imageButton = button("Gambar awal klip ini") { withPlan { pickImage() } }
+        imageButton.visibility =
+            if (!ProjectType.editor(this) && ClipFlowStore.images(this).isNotEmpty()) View.VISIBLE else View.GONE
+        val teaserButton = button("Momen cuplikan klip ini") { withPlan { pickTeaser {} } }
+        teaserButton.visibility =
+            if (!ProjectType.editor(this) && flow.hook == ClipFlow.HOOK_TEASER) View.VISIBLE else View.GONE
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
         status = TextView(this).apply { setTextIsSelectable(true) }
         clipList = ClipList(this) { pick(it) }
@@ -149,7 +158,7 @@ class RenderActivity : Activity() {
             addView(column(
                 Ui.card(
                     this@RenderActivity, "Siap render",
-                    clipList, emptyInfo, renderButton, progress, status, backButton, captionButton,
+                    clipList, emptyInfo, imageButton, teaserButton, renderButton, progress, status, backButton, captionButton,
                 ),
             ))
         }
@@ -258,7 +267,77 @@ class RenderActivity : Activity() {
             .show()
     }
 
-    private fun prepare(file: String) = RenderPlan.ensure(this, videoMs, language()) {
+    /** Klip di rencana untuk klip yang dipilih. */
+    private fun planned(): dev.cukurmantep.plan.Clip? {
+        val file = clips.getOrNull(selected) ?: return null
+        return RenderPlan.load(this, videoMs)?.clips
+            ?.firstOrNull { it.startMs >= file.startMs && it.endMs <= file.endMs }
+    }
+
+    private fun withPlan(then: () -> Unit) {
+        if (ExportState.running) return toast("Tunggu render selesai dulu.")
+        if (clips.getOrNull(selected) == null) return toast("Pilih klip dulu.")
+        RenderPlan.ensure(this, videoMs, language(), then)
+    }
+
+    private fun pickImage() {
+        val clip = planned() ?: return
+        val images = ClipFlowStore.images(this)
+        val names = images.indices.map { "Gambar ${it + 1}" } + "Tanpa gambar"
+        val now = images.indexOf(ClipFlowStore.imageFor(this, clip.startMs)).let { if (it < 0) images.size else it }
+        AlertDialog.Builder(this)
+            .setTitle("Gambar awal klip ini")
+            .setSingleChoiceItems(names.toTypedArray(), now) { dialog, i ->
+                dialog.dismiss()
+                ClipFlowStore.pickImage(this, clip.startMs, images.getOrNull(i).orEmpty())
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    /** Cuplikan mulai dari salah satu baris ucapan di klip ini. */
+    private fun pickTeaser(then: () -> Unit) {
+        val clip = planned() ?: return
+        val flow = ClipFlowStore.load(this)
+        val length = clip.endMs - clip.startMs
+        val lines = clip.subtitles.sortedBy { it.startMs }
+        // Tanpa subtitle: pilih titik tiap 5 detik.
+        val choices: List<Pair<Long, String>> =
+            if (lines.isNotEmpty()) lines.map { (it.startMs - clip.startMs) to it.text }
+            else (0L until length step 5000).map { it to "" }
+        AlertDialog.Builder(this)
+            .setTitle("Cuplikan mulai dari mana?")
+            .setItems(choices.map { "${CutList.time(maxOf(0L, it.first))}  ${it.second}" }.toTypedArray()) { _, i ->
+                ClipFlowStore.pickTeaser(this, clip.startMs, flow.teaserStart(choices[i].first, length))
+                toast("Cuplikan klip ini tersimpan.")
+                then()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    /** Pastikan cuplikan sudah dipilih dan durasi hasil tidak melewati batas kampanye. */
+    private fun checkFlow(go: () -> Unit) {
+        val clip = planned()
+        if (clip == null || ProjectType.editor(this)) return go()
+        val flow = ClipFlowStore.load(this)
+        if (flow.hook == ClipFlow.HOOK_TEASER && ClipFlowStore.teaser(this, clip.startMs) == null) {
+            return pickTeaser { checkFlow(go) }
+        }
+        val total = flow.total(clip.endMs - clip.startMs, ClipFlowStore.imageFor(this, clip.startMs) != null)
+        val max = (RenderPlan.load(this, videoMs)?.campaign?.maxSeconds ?: 0) * 1000L
+        if (max <= 0 || total <= max) return go()
+        AlertDialog.Builder(this)
+            .setTitle("Melewati batas durasi")
+            .setMessage("Dengan alur klip, hasilnya ${total / 1000.0} detik; batas kampanye ${max / 1000} detik.")
+            .setPositiveButton("Tetap render") { _, _ -> go() }
+            .setNegativeButton("Jangan dulu", null)
+            .show()
+    }
+
+    private fun prepare(file: String) = RenderPlan.ensure(this, videoMs, language()) { checkFlow { confirmAndRender(file) } }
+
+    private fun confirmAndRender(file: String) {
         val ban = RenderPlan.load(this, videoMs)?.campaign?.aiBan.orEmpty()
         if (ban.isBlank()) {
             startRender(file)

@@ -41,6 +41,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import dev.cukurmantep.plan.CaptionText
+import dev.cukurmantep.plan.ClipFlow
 import dev.cukurmantep.plan.CutList
 import dev.cukurmantep.plan.CameraMotion
 import dev.cukurmantep.plan.EditCanvas
@@ -312,7 +313,9 @@ class ExportService : Service() {
             transformer = t
             val parts = job.parts
             if (parts == null) {
-                t.start(editedItem(builder.build(), job), temp.absolutePath)
+                val flowed = flowComposition(builder.build(), job)
+                if (flowed != null) t.start(flowed, temp.absolutePath)
+                else t.start(editedItem(builder.build(), job), temp.absolutePath)
             } else {
                 val output = outputSize(parts)
                 // Lama seluruh garis waktu, juga saat hanya satu klip yang dirender.
@@ -393,6 +396,56 @@ class ExportService : Service() {
             transformer = null
             finish("Gagal merender: ${e.message ?: e.javaClass.simpleName}")
         }
+    }
+
+    /**
+     * Tahap final dengan alur klip: [gambar awal] [cuplikan] [isi klip], beserta tulisan hook dan penutup.
+     * null = klip ini tidak memakai alur.
+     */
+    private fun flowComposition(media: MediaItem, job: Job): Composition? {
+        val clip = job.clip ?: return null
+        if (ProjectType.editor(this)) return null
+        val flow = ClipFlowStore.load(this)
+        val image = ClipFlowStore.imageFor(this, clip.startMs)
+        val length = clip.endMs - clip.startMs
+        val hook = if (flow.hook == ClipFlow.HOOK_TEXT) flow.hookText.ifBlank { clip.contextText } else ""
+        val closing = if (flow.closing) flow.closingText else ""
+        val teaser = flow.teaserMs(length)
+        if (image == null && hook.isBlank() && closing.isBlank() && teaser == 0L) return null
+
+        val items = ArrayList<EditedMediaItem>()
+        var inserted = false
+        if (image != null && flow.thumbInsert) {
+            val (w, h) = sourceSize(job.input).let { if (it.first > 0 && it.second > 0) it else 720 to 1280 }
+            val file = ClipFlowStore.coverFile(this, image, w, h) ?: error("gambar awal tidak terbaca")
+            val still = MediaItem.Builder().setUri(Uri.fromFile(file)).setImageDurationMs(flow.thumbMs).build()
+            items += EditedMediaItem.Builder(still).setDurationUs(flow.thumbMs * 1000).setFrameRate(30).build()
+            inserted = true
+        }
+        // Gambar yang menimpa dipasang di potongan video paling depan, di atas tulisan lain.
+        val cover = if (image != null && !flow.thumbInsert) {
+            FlowOverlay(this, 0, flow.thumbMs, ClipFlow.THUMB, image = image)
+        } else null
+        if (teaser > 0) {
+            val at = flow.teaserStart(ClipFlowStore.teaser(this, clip.startMs) ?: 0L, length)
+            val begin = (job.trim?.first ?: 0L) + at
+            val part = MediaItem.Builder().setUri(job.input).setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder().setStartPositionMs(begin).setEndPositionMs(begin + teaser).build(),
+            ).build()
+            items += editedItem(part, job, extra = listOfNotNull(cover), subtitleFrom = at)
+        }
+        val extra = ArrayList<TextureOverlay>()
+        if (hook.isNotBlank()) extra += FlowOverlay(this, 0, minOf(flow.hookMs, length), ClipFlow.HOOK, hook)
+        if (closing.isNotBlank()) {
+            extra += FlowOverlay(this, length - minOf(flow.closingMs, length), Long.MAX_VALUE, ClipFlow.CLOSING, closing)
+        }
+        if (teaser == 0L && cover != null) extra += cover
+        items += editedItem(media, job, extra = extra)
+
+        val composition = Composition.Builder(listOf(EditedMediaItemSequence(items)))
+        // Gambar tidak bersuara, jadi trek suara dipaksa ada sejak awal.
+        if (inserted) composition.experimentalSetForceAudioTrack(true)
+        return composition.build()
     }
 
     /** Gambar, animasi, dan teks pada waktunya masing-masing; trek paling atas digambar terakhir. */
@@ -490,6 +543,8 @@ class ExportService : Service() {
         transition: List<Effect> = emptyList(),
         part: EditParts.Part? = null,
         total: Long = 0,
+        extra: List<TextureOverlay> = emptyList(),
+        subtitleFrom: Long = 0,
     ): EditedMediaItem {
         val edited = EditedMediaItem.Builder(media)
         val effects = ArrayList<Effect>()
@@ -534,9 +589,10 @@ class ExportService : Service() {
                     style.position,
                     header.isNotEmpty() && SubtitleStyle.load(this, SubtitleStyle.HEADER).position == Placement.TOP,
                 )
-                overlays += SubtitleOverlay(this, clip, style.copy(position = position))
+                overlays += SubtitleOverlay(this, clip, style.copy(position = position), subtitleFrom)
             }
             if (header.isNotEmpty()) overlays += HeaderOverlay(this, header)
+            overlays.addAll(extra)
         }
         // Satu OverlayEffect punya batas jumlah tempelan, jadi dipecah per 8.
         overlays.chunked(8).forEach { effects += OverlayEffect(it) }

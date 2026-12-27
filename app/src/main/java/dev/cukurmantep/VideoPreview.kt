@@ -269,6 +269,13 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         fit()
     }
 
+    /** Digambar paling atas; dipakai untuk melihat bagian alur klip. */
+    var cover: ((Canvas, Int, Int) -> Unit)? = null
+        set(value) {
+            field = value
+            render()
+        }
+
     /** [title] teks konteks klip; [sample] contoh subtitle (kosong = tidak ditampilkan). */
     fun show(title: String, sample: String = "") {
         this.title = title
@@ -440,6 +447,7 @@ class VideoPreview(context: Context) : FrameLayout(context) {
             }
             drawText()
         }
+        cover?.invoke(canvas, w, h)
         layer.setImageBitmap(result)
     }
 }
