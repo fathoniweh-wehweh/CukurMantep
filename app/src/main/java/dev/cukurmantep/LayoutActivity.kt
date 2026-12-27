@@ -212,7 +212,8 @@ class LayoutActivity : Activity() {
         }
         val bottom = LinearLayout(this).apply {
             addView(leftGrid, LinearLayout.LayoutParams(0, -1, 1f))
-            addView(tracks, LinearLayout.LayoutParams(0, -1, 2.4f))
+            // Satu garis waktu saja: trek alur klip. Proyek tanpa alur memakai trek tampilan.
+            addView(flowSection?.track ?: tracks, LinearLayout.LayoutParams(0, -1, 2.6f))
             addView(rightGrid, LinearLayout.LayoutParams(0, -1, 1f))
         }
         // Di luar bagian yang digulir, supaya selalu terlihat.
@@ -233,8 +234,8 @@ class LayoutActivity : Activity() {
             setPadding(pad, pad, pad, pad)
             addView(top, LinearLayout.LayoutParams(-1, 0, 1.3f))
             addView(transport)
-            flowSection?.let { addView(it.track) }
-            addView(bottom, LinearLayout.LayoutParams(-1, 0, 1f))
+            // Tinggi tetap supaya trek dan tulisan tombol tidak terpotong.
+            addView(bottom, LinearLayout.LayoutParams(-1, Ui.dp(this@LayoutActivity, 230)))
             addView(footer)
         }
         arrange(resources.configuration)
