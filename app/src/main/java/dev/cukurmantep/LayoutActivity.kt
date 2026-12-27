@@ -78,11 +78,24 @@ class LayoutActivity : Activity() {
         player.prepare()
 
         // Untuk memeriksa bingkai di beberapa bagian video.
+        fun transportButton(icon: Int, hint: String, action: () -> Unit) = button("", action).apply {
+            contentDescription = hint
+            setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0)
+            compoundDrawables[1]?.setTint(currentTextColor)
+        }
+        playButton = transportButton(R.drawable.ed_play, "Putar atau jeda") {
+            if (player.playWhenReady) player.pause() else player.play()
+        }
+        time = label("00:00 / 00:00").apply { gravity = Gravity.CENTER }
         val transport = row(
-            button("-30 dtk") { player.seekTo(maxOf(0L, player.currentPosition - 30_000)) },
-            button("Putar / jeda") { if (player.playWhenReady) player.pause() else player.play() },
-            button("+30 dtk") { player.seekTo(player.currentPosition + 30_000) },
-        )
+            transportButton(R.drawable.ed_previous, "Mundur 5 detik") { player.seekTo(maxOf(0L, player.currentPosition - 5000)) },
+            playButton,
+            transportButton(R.drawable.ed_stop, "Stop") {
+                player.pause()
+                player.seekTo(0)
+            },
+            transportButton(R.drawable.ed_next, "Maju 5 detik") { player.seekTo(player.currentPosition + 5000) },
+        ).also { it.addView(time, LinearLayout.LayoutParams(0, -2, 1.5f)) }
 
         val position = SeekBar(this).apply {
             max = 100
@@ -115,24 +128,48 @@ class LayoutActivity : Activity() {
         showMode()
 
         if (!ProjectType.editor(this)) flowSection = FlowSection(this, preview) { pick(REQUEST_FLOW_IMAGE) }
-        val settings = column(
-            heading("Bingkai"), row(*modes.toTypedArray()), positionBox,
-            label("Geser teks atau gambar di video dengan jari untuk mengatur letaknya."),
-            styleSection("Subtitle", SubtitleStyle.SUBTITLE),
-            buildAssetPanel(),
+        val sections = ArrayList<Pair<String, View>>()
+        flowSection?.let { sections.add("Alur" to it.settings) }
+        sections.add(
+            "Bingkai" to column(
+                heading("Bingkai"), row(*modes.toTypedArray()), positionBox,
+                label("Geser teks atau gambar di video dengan jari untuk mengatur letaknya."),
+            ),
         )
-        flowSection?.let {
-            settings.addView(heading("Alur klip"))
-            settings.addView(it.settings)
+        sections.add("Subtitle" to styleSection("Subtitle", SubtitleStyle.SUBTITLE))
+        sections.add("Teks & aset" to buildAssetPanel())
+        val tabs = ArrayList<Button>()
+        val scroll = ScrollView(this)
+        fun openSection(index: Int) {
+            tabs.forEachIndexed { i, b -> Ui.style(b, main = i == index); b.textSize = 13f }
+            scroll.removeAllViews()
+            scroll.addView(sections[index].second)
+            // Daftar aset dihitung ulang setelah bagiannya benar-benar tampil.
+            if (sections[index].first == "Teks & aset") scroll.post { showAssets() }
         }
+        sections.forEachIndexed { i, (name, _) -> tabs.add(button(name) { openSection(i) }) }
+        openSection(0)
         preview.onMoved = {
             refreshPlaces.forEach { it() }
             showAssets()
         }
 
-        videoPane = flowSection?.let { column(preview, transport, it.track) } ?: column(preview, transport)
-        sidePane = column(ScrollView(this).apply { addView(settings) })
-        sidePane.getChildAt(0).layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        val alur = flowSection?.let { flow ->
+            val names = listOf("Thumbnail", "Hook", "Isi video", "Penutup")
+            row(*names.mapIndexed { kind, name ->
+                button(name) {
+                    openSection(0)
+                    flow.open(kind)
+                }
+            }.toTypedArray())
+        }
+        videoPane = column(preview, transport)
+        flowSection?.let {
+            videoPane.addView(alur)
+            videoPane.addView(it.track)
+        }
+        sidePane = column(row(*tabs.toTypedArray()), scroll)
+        scroll.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         // Di luar bagian yang digulir, supaya selalu terlihat.
         val lockLabel = if (ProjectType.editor(this) || StepLock.locked(this, Nav.LAYOUT)) "Lanjut ke Potong"
         else "Kunci tata letak dan lanjut"
@@ -151,6 +188,25 @@ class LayoutActivity : Activity() {
         arrange(resources.configuration)
         setContentView(body)
         showAssets()
+        tick.run()
+    }
+
+    private lateinit var playButton: Button
+    private lateinit var time: TextView
+    private var shownPlaying = false
+
+    /** Menyamakan ikon putar/jeda dan penunjuk waktu dengan pemutar. */
+    private val tick = object : Runnable {
+        override fun run() {
+            val playing = player.playWhenReady
+            if (playing != shownPlaying) {
+                shownPlaying = playing
+                playButton.setCompoundDrawablesWithIntrinsicBounds(0, if (playing) R.drawable.ed_pause else R.drawable.ed_play, 0, 0)
+                playButton.compoundDrawables[1]?.setTint(playButton.currentTextColor)
+            }
+            time.text = CutList.time(player.currentPosition) + " / " + CutList.time(player.duration.coerceAtLeast(0))
+            time.postDelayed(this, 250)
+        }
     }
 
     private fun arrange(config: Configuration) {
@@ -522,6 +578,7 @@ class LayoutActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (::time.isInitialized) time.removeCallbacks(tick)
         if (::player.isInitialized) player.release()
         super.onDestroy()
     }

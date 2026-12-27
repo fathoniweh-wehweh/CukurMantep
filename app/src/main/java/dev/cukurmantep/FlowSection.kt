@@ -53,6 +53,13 @@ class FlowSection(
         show(ClipFlow.THUMB)
     }
 
+    /** Pilih satu bagian alur dari luar: tandai di garis waktu dan tampilkan di pratinjau. */
+    fun open(kind: Int) {
+        timeline.selected = kind
+        timeline.invalidate()
+        show(kind)
+    }
+
     private fun apply(next: ClipFlow) {
         flow = next
         keep()
