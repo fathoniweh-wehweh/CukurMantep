@@ -13,6 +13,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import dev.cukurmantep.plan.CutList
 import dev.cukurmantep.plan.EditParts
+import dev.cukurmantep.plan.FlowPlan
 import dev.cukurmantep.plan.Ruler
 import dev.cukurmantep.plan.Span
 import kotlin.math.abs
@@ -29,6 +30,17 @@ class EditTimelineView(context: Context) : View(context) {
     /** Rentang waktu yang akan dirender (render per klip); null = tidak ditandai. */
     var renderRange: LongRange? = null
     var playhead = 0L
+    /** Trek yang potongannya diberi nomor besar (fitur Per bagian). */
+    var numberRow: Int? = null
+    /** Penanda alur; tidak null = mode review: hanya penanda yang bisa digeser. */
+    var flow: List<FlowPlan.Mark>? = null
+    var onFlow: (index: Int, mark: FlowPlan.Mark) -> Unit = { _, _ -> }
+    private var mark = -1
+    private var markMode = 0
+    private var markDraft: FlowPlan.Mark? = null
+    private var reviewX = 0f
+    private var reviewY = 0f
+    private var reviewMoved = false
     /** Trek teks ditampilkan walau belum ada teksnya (fitur Teks sedang dibuka). */
     var hasText = false
     /** Gambar, animasi, dan teks beserta waktu tampilnya. */
@@ -450,6 +462,8 @@ class EditTimelineView(context: Context) : View(context) {
             canvas.drawRect(0f, y, end, y + lane, paint)
         }
         canvas.restore()
+        drawNumbers(canvas, rows, total, end)
+        flow?.let { drawFlow(canvas, it, end) }
         renderRange?.let { range ->
             val left = maxOf(label, xOf(range.first))
             val right = minOf(end, xOf(range.last))
@@ -627,6 +641,112 @@ class EditTimelineView(context: Context) : View(context) {
         invalidate()
     }
 
+    private fun drawNumbers(canvas: Canvas, rows: List<Row>, total: Long, end: Float) {
+        val row = numberRow ?: return
+        val i = rows.indexOfFirst { it.id == row }
+        if (i < 0 || total <= 0) return
+        val y = header + rowTop(rows, i) - scroll + rowHeight(row) / 2
+        // (tengah klip, sedang dipilih)
+        val spots = if (row == Layers.VIDEO) {
+            parts.indices.map { n -> xOf(EditParts.offset(parts, n) + parts[n].length / 2) to (n == selected) }
+        } else {
+            clips.filter { it.row == row }.sortedBy { it.span.startIn(total) }
+                .map { xOf((it.span.startIn(total) + it.span.endIn(total)) / 2) to (it.key == clipKey) }
+        }
+        canvas.save()
+        canvas.clipRect(label, header, end, height - bin)
+        spots.forEachIndexed { n, (x, on) ->
+            paint.color = color(if (on) "#FFFBC02D" else "#E60B1218")
+            canvas.drawCircle(x, y, 11 * density, paint)
+            paint.color = color(if (on) "#FF0B1218" else "#FFFFFFFF")
+            paint.textSize = 11 * density
+            val text = "${n + 1}"
+            canvas.drawText(text, x - paint.measureText(text) / 2, y + 4 * density, paint)
+        }
+        canvas.restore()
+    }
+
+    private fun drawFlow(canvas: Canvas, marks: List<FlowPlan.Mark>, end: Float) {
+        canvas.save()
+        canvas.clipRect(label, 0f, end, height - bin)
+        marks.forEachIndexed { i, saved ->
+            val m = if (i == mark) markDraft ?: saved else saved
+            val left = xOf(m.start)
+            val right = xOf(m.end)
+            val tone = PICK_COLORS[i % PICK_COLORS.size]
+            paint.color = color(tone)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2 * density
+            canvas.drawRect(left + density, header, right - density, height - bin - density, paint)
+            paint.style = Paint.Style.FILL
+            // Kepala penanda: tempat memegang untuk menggeser atau menarik tepinya.
+            canvas.drawRect(left + density, header, right - density, header + 22 * density, paint)
+            paint.color = color("#FF0B1218")
+            paint.textSize = 11 * density
+            val title = "${m.name} ${(m.end - m.start) / 1000} dtk"
+            canvas.drawText(fit(title, right - maxOf(left, label) - 8 * density), maxOf(left, label) + 5 * density, header + 15 * density, paint)
+        }
+        canvas.restore()
+    }
+
+    /** Sentuhan saat mode review: geser penanda, ketuk atau gulir garis waktu; klip tidak bisa diubah. */
+    private fun review(event: MotionEvent): Boolean {
+        val marks = flow ?: return false
+        val span = timeAt(label + 100 * density) - timeAt(label)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent.requestDisallowInterceptTouchEvent(true)
+                reviewX = event.x
+                reviewY = event.y
+                reviewMoved = false
+                markDraft = null
+                mark = if (event.y in header..(header + 30 * density) && event.x >= label) {
+                    marks.indexOfLast { event.x >= xOf(it.start) - 8 * density && event.x <= xOf(it.end) + 8 * density }
+                } else -1
+                marks.getOrNull(mark)?.let {
+                    val edge = minOf(20 * density, (xOf(it.end) - xOf(it.start)) / 3)
+                    markMode = if (event.x < xOf(it.start) + edge) 1 else if (event.x > xOf(it.end) - edge) 2 else 0
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = event.x - reviewX
+                if (abs(dx) > 6 * density || abs(event.y - reviewY) > 6 * density) reviewMoved = true
+                val held = marks.getOrNull(mark)
+                if (held != null) {
+                    markDraft = FlowPlan.drag(held, markMode, (dx / (100 * density) * span).toLong())
+                } else if (reviewMoved) {
+                    if (abs(dx) > abs(event.y - reviewY) && event.x >= label) onSeek(timeAt(event.x))
+                    else {
+                        scroll -= event.y - reviewY
+                        reviewY = event.y
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                val changed = markDraft
+                if (changed != null) onFlow(mark, changed)
+                else if (!reviewMoved && event.x >= label) {
+                    // Per bagian tetap bisa memilih potongan suara saat review.
+                    val row = rowAt(event.y)
+                    if (row != null && row.id == numberRow && row.id != Layers.VIDEO) {
+                        val all = rows()
+                        val top = header + rowTop(all, all.indexOfFirst { it.id == row.id }) - scroll
+                        clipKey = clipAt(row.id, event.x, event.y - top)?.first?.key
+                    }
+                    onSeek(timeAt(event.x))
+                }
+                mark = -1
+                markDraft = null
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                mark = -1
+                markDraft = null
+            }
+        }
+        invalidate()
+        return true
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         touchX = event.x
         touchY = event.y
@@ -639,6 +759,12 @@ class EditTimelineView(context: Context) : View(context) {
             release()
         }
         if (pinched) return true
+        // Mode review: baris bawah hanya melayani urungkan dan ulangi.
+        val reviewing = if (event.actionMasked == MotionEvent.ACTION_DOWN) event.y < height - bin else !onStrip
+        if (flow != null && reviewing) {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) onStrip = false
+            return review(event)
+        }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             onStrip = event.y >= height - bin
             if (onStrip) {
@@ -661,7 +787,7 @@ class EditTimelineView(context: Context) : View(context) {
                     (event.x / slot).toInt() == button && !ExportState.running && !picking
                 ) {
                     when (button) {
-                        0 -> {
+                        0 -> if (flow == null) {
                             val clip = clips.firstOrNull { it.key == clipKey }
                             if (clip != null) onDeleteClip(clip.key)
                             else onDelete(if (rows().any { it.id == chosen }) chosen else Layers.VIDEO, selected)
@@ -670,7 +796,7 @@ class EditTimelineView(context: Context) : View(context) {
                         2 -> if (canRedo) onRedo()
                     }
                 }
-            } else if (!picking) touchStrip(event)
+            } else if (!picking && flow == null) touchStrip(event)
             return true
         }
         when (event.actionMasked) {

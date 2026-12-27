@@ -330,7 +330,7 @@ class ExportService : Service() {
                 val length = EditParts.total(parts)
                 // Tiap klip audio satu trek: hening sampai waktunya, lalu potongan file yang dipakai.
                 for (layer in Layers.audio(this)) {
-                    val volume = Layers.volume(this, layer.row)
+                    val volume = Layers.loudness(this, layer)
                     if (!Layers.on(this, layer.row) || volume == 0) continue
                     val (lead, pieces) = AudioCut.segments(
                         layer.piece, job.startMs, job.startMs + length, timelineLength,

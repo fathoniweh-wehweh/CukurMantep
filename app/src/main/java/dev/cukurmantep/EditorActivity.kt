@@ -40,6 +40,7 @@ import dev.cukurmantep.plan.CameraMotion
 import dev.cukurmantep.plan.EditCanvas
 import dev.cukurmantep.plan.EditDeck
 import dev.cukurmantep.plan.EditParts
+import dev.cukurmantep.plan.FlowPlan
 import dev.cukurmantep.plan.SplitLayout
 import dev.cukurmantep.plan.Span
 import dev.cukurmantep.plan.HeaderLayout
@@ -156,6 +157,12 @@ class EditorActivity : Activity() {
     private val shortcutButtons = HashMap<String, Button>()
     private lateinit var exportButton: Button
     private lateinit var clipsButton: Button
+    private lateinit var partButton: Button
+    private lateinit var flowButton: Button
+    /** Trek yang sedang dipakai fitur Per bagian. */
+    private var partRow = Layers.VIDEO
+    private var flowOn = false
+    private var shownPiece: String? = null
     private lateinit var frame: FrameEditor
     private var history = EditParts.History(emptyList())
     private var video: Uri? = null
@@ -252,6 +259,8 @@ class EditorActivity : Activity() {
             screen.animate(position())
             screen.extras.sync(player.isPlaying && speeds[speed] == 1f, position())
             screen.refreshStyle()
+            // Per bagian: potongan suara lain diketuk, panelnya ikut.
+            if (!resultsHidden && rightTool == PART && partRow != Layers.VIDEO && timeline.selectedClip != shownPiece) refreshResults()
             syncCells()
             // Posisi putar pindah ke layar bagi gambar lain: bingkai sentuhnya ikut.
             if (!resultsHidden && rightTool == SPLIT && imageGroup().map { it.uri } != shownImages) refreshResults()
@@ -487,6 +496,15 @@ class EditorActivity : Activity() {
             }
             side.addView(line, LinearLayout.LayoutParams(-1, 0, 1f))
         }
+        flowButton = button("Alur video") { toggleFlow() }
+        flowButton.textSize = 9f
+        flowButton.minHeight = 0
+        flowButton.minimumHeight = 0
+        dark(flowButton, false)
+        side.addView(flowButton, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(2, 2, 2, 2) })
+        timeline.onFlow = { index, mark ->
+            saveFlow(flowMarks().mapIndexed { i, m -> if (i == index) mark else m })
+        }
         // Di kanan garis waktu; pengaturannya tampil di bilah kanan.
         acts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun act(name: String, res: Int, action: () -> Unit) = button(name, action).also {
@@ -511,7 +529,8 @@ class EditorActivity : Activity() {
         exportButton = act("Full render", R.drawable.ed_render) {
             if (ExportState.running) export() else openRight(FULL_RENDER)
         }
-        for (pair in listOf(cutButton, splitButton, colorButton, clipsButton, adjustButton, exportButton).chunked(2)) {
+        partButton = act("Per bagian", R.drawable.ed_scissors) { togglePartPanel() }
+        for (pair in listOf(cutButton, splitButton, colorButton, clipsButton, adjustButton, exportButton, partButton).chunked(2)) {
             val line = LinearLayout(this).apply { isBaselineAligned = false }
             for (b in pair) line.addView(b, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(2, 2, 2, 2) })
             acts.addView(line, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -980,6 +999,11 @@ class EditorActivity : Activity() {
         tool = index
         updateLanes()
         panel.removeAllViews()
+        // Mode review: semua pintasan aset berhenti.
+        for (b in shortcutButtons.values) {
+            b.isEnabled = !flowOn
+            b.alpha = if (flowOn) 0.35f else 1f
+        }
         for ((name, b) in shortcutButtons) {
             dark(
                 b,
@@ -992,6 +1016,10 @@ class EditorActivity : Activity() {
         }
         if (ExportState.running) {
             add(label("Pengaturan dikunci selama video diproses."))
+            return
+        }
+        if (flowOn) {
+            add(label("Mode review alur video. Fitur aset berhenti sampai Alur video dimatikan."))
             return
         }
         when (index) {
@@ -1938,12 +1966,149 @@ class EditorActivity : Activity() {
         refreshResults()
     }
 
+    private fun togglePartPanel() {
+        if (ExportState.running) return
+        if (!resultsHidden && rightTool == PART) return openRight(PART)
+        val rows = listOf(Layers.VIDEO) + Layers.rows(this)
+        val names = rows.map { if (it == Layers.VIDEO) "Video 1" else Layers.name(this, it) }
+        AlertDialog.Builder(this)
+            .setTitle("Per bagian: pilih trek")
+            .setItems(names.toTypedArray()) { _, i ->
+                partRow = rows[i]
+                timeline.selectClip(null)
+                timeline.reveal(partRow)
+                if (!resultsHidden && rightTool == PART) refreshResults() else openRight(PART)
+            }
+            .show()
+    }
+
+    /** Potongan suara satu trek, urut waktu; urutannya sama dengan nomor di garis waktu. */
+    private fun pieces(row: Int): List<Layers.Audio> {
+        val total = EditParts.total(history.parts)
+        return Layers.audio(this).filter { it.row == row }.sortedBy { it.piece.span.startIn(total) }
+    }
+
+    private fun partPanel() {
+        if (partRow == Layers.VIDEO) {
+            shownPiece = null
+            val index = selected
+            val part = history.parts.getOrNull(index) ?: return add(label("Belum ada video di Video 1."))
+            add(label("Bagian potong: Video 1 no ${index + 1}"))
+            add(slider("Volume bagian (%)", 0, 100, part.look.volume) { v ->
+                change(history.parts.mapIndexed { i, p -> if (i == index) p.copy(look = p.look.copy(volume = v)) else p })
+            })
+            add(label("Kecepatan: ${part.look.speed / 100f}x"))
+            EditParts.SPEEDS.toList().chunked(3).forEach { group ->
+                val line = LinearLayout(this)
+                for (speed in group) {
+                    val b = button("${speed / 100f}x") {
+                        change(history.parts.mapIndexed { i, p -> if (i == index) p.copy(look = p.look.copy(speed = speed)) else p })
+                        refreshResults()
+                    }
+                    dark(b, speed == part.look.speed)
+                    b.textSize = 11f
+                    line.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
+                }
+                add(line)
+            }
+            add(label("Ketuk nomor lain di garis waktu untuk ganti bagian."))
+            return
+        }
+        val list = pieces(partRow)
+        shownPiece = timeline.selectedClip
+        val number = list.indexOfFirst { "$AUDIO_KEY${it.id}" == shownPiece }
+        val name = Layers.name(this, partRow)
+        if (number < 0) return add(label("$name: ketuk salah satu nomor di garis waktu."))
+        val piece = list[number]
+        add(label("Bagian potong: $name no ${number + 1}"))
+        add(slider("Volume bagian (%)", 0, 100, piece.volume) { v -> Layers.setPieceVolume(this, piece.id, v) })
+        add(label("Kecepatan hanya tersedia untuk bagian video."))
+    }
+
+    private fun flowMarks(): List<FlowPlan.Mark> =
+        FlowPlan.decode(ProjectFiles.prefs(this).getString("lyr_flow", "").orEmpty())
+
+    private fun saveFlow(marks: List<FlowPlan.Mark>) {
+        ProjectFiles.prefs(this).edit().putString("lyr_flow", FlowPlan.encode(marks)).apply()
+        refreshResults()
+    }
+
+    private fun toggleFlow() {
+        if (ExportState.running) return
+        // Sudah aktif dan panelnya terbuka: ketukan berikutnya mematikan.
+        val off = flowOn && !resultsHidden && rightTool == FLOW
+        flowOn = !off
+        if (flowOn && timeline.picking) setPicking(false)
+        resultsHidden = off
+        rightTool = FLOW
+        filter = null
+        showLeft(ASSETS)
+        refreshResults()
+    }
+
+    private fun flowPanel() {
+        val prefs = ProjectFiles.prefs(this)
+        add(label("Alur video (hanya panduan, tidak ikut dirender)"))
+        fun number(title: String, key: String, fallback: Int): EditText {
+            add(label(title))
+            val field = EditText(this).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                isSingleLine = true
+                setText(prefs.getInt(key, fallback).toString())
+            }
+            add(field)
+            return field
+        }
+        val minutes = number("Target (menit)", "flow_minutes", 3)
+        val intro = number("Opening (detik)", "flow_intro", 5)
+        val briefing = number("Briefing (detik)", "flow_briefing", 15)
+        val closing = number("Penutup (detik)", "flow_closing", 10)
+        add(button("Buat alur") {
+            fun read(field: EditText) = field.text.toString().toIntOrNull()?.coerceIn(0, 36_000) ?: 0
+            if (read(minutes) == 0) return@button toast("Isi target menitnya dulu.")
+            prefs.edit().putInt("flow_minutes", read(minutes)).putInt("flow_intro", read(intro))
+                .putInt("flow_briefing", read(briefing)).putInt("flow_closing", read(closing)).apply()
+            saveFlow(FlowPlan.make(read(minutes) * 60_000L, read(intro) * 1000L, read(briefing) * 1000L, read(closing) * 1000L))
+        })
+        val marks = flowMarks()
+        fun time(ms: Long) = dev.cukurmantep.plan.CutList.time(ms)
+        add(label("Video sekarang ${time(EditParts.total(history.parts))}. Penanda di luar panjang video belum terlihat di garis waktu."))
+        if (marks.isNotEmpty()) add(label("Geser kepala penanda di garis waktu, atau tarik ujungnya. Ketuk di bawah untuk ganti nama atau hapus."))
+        marks.forEachIndexed { i, m ->
+            add(button("${m.name}: ${time(m.start)} - ${time(m.end)}") { markDialog(i) })
+        }
+        add(button("+ Penanda di posisi putar") {
+            val at = position()
+            saveFlow(flowMarks() + FlowPlan.Mark("Bagian ${marks.size + 1}", at, at + 10_000))
+        })
+        add(button("Matikan mode review") { toggleFlow() })
+    }
+
+    private fun markDialog(index: Int) {
+        val current = flowMarks().getOrNull(index) ?: return
+        val name = EditText(this).apply { setText(current.name) }
+        AlertDialog.Builder(this)
+            .setTitle("Penanda alur")
+            .setView(name)
+            .setPositiveButton("Simpan") { _, _ ->
+                val text = name.text.toString().ifBlank { current.name }
+                saveFlow(flowMarks().mapIndexed { i, m -> if (i == index) m.copy(name = text) else m })
+            }
+            .setNeutralButton("Hapus") { _, _ -> saveFlow(flowMarks().filterIndexed { i, _ -> i != index }) }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
     /** Warnai tombol yang pengaturannya terbuka, dan tampilkan bingkai sentuh saat Reposisi. */
     private fun updateRight() {
+        timeline.numberRow = if (!resultsHidden && rightTool == PART) partRow else null
+        timeline.flow = if (flowOn) flowMarks() else null
+        dark(flowButton, flowOn)
         timeline.renderRange = if (!resultsHidden && rightTool == CLIP_RENDER) blockRange() else null
         timeline.invalidate()
         for ((b, which) in listOf(
             colorButton to COLOR, adjustButton to ADJUST, clipsButton to CLIP_RENDER, exportButton to FULL_RENDER,
+            partButton to PART,
         )) {
             dark(b, !resultsHidden && rightTool == which)
             b.textSize = if (deckState.free) thumbDp(resources.configuration) / 6f else 9f
@@ -1986,6 +2151,8 @@ class EditorActivity : Activity() {
             rendering -> renderSettings(box, rightTool == CLIP_RENDER)
             ExportState.running -> add(label("Pengaturan dikunci selama video diproses."))
             rightTool == ADJUST -> clipPanel()
+            rightTool == PART -> partPanel()
+            rightTool == FLOW -> flowPanel()
             rightTool == COLOR -> colorPanel()
             else -> splitSettings(box)
         }
@@ -2493,6 +2660,8 @@ class EditorActivity : Activity() {
         const val SPLIT = 10
         const val FULL_RENDER = 11
         const val CLIP_RENDER = 12
+        const val PART = 13
+        const val FLOW = 14
         const val KEY_PARTS = "edit_parts"
         const val KEY_EDIT_VIDEO = "edit_video"
         const val REQUEST_VIDEO = 2001

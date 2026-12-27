@@ -60,6 +60,8 @@ object Layers {
     data class Audio(
         val id: Int, val music: Boolean, val uri: Uri,
         val row: Int = id, val piece: AudioPiece = AudioPiece(Span()),
+        /** Volume potongan ini saja, persen dari volume treknya. */
+        val volume: Int = 100,
     )
 
     fun audio(c: Context): List<Audio> = prefs(c).getString("lyr_audio", "")!!.lines().mapNotNull {
@@ -67,9 +69,10 @@ object Layers {
         when (f.size) {
             // Simpanan lama: mulai dari awal video, tanpa potongan.
             3 -> Audio(f[0].toInt(), f[1] == "m", Uri.parse(f[2]))
-            7 -> Audio(
+            7, 8 -> Audio(
                 f[0].toInt(), f[1] == "m", Uri.parse(f[2]), f[3].toInt(),
                 AudioPiece(Span(f[4].toLong(), f[5].toLong()), f[6].toLong()),
+                f.getOrNull(7)?.toIntOrNull() ?: 100,
             )
             else -> null
         }
@@ -77,7 +80,7 @@ object Layers {
 
     private fun store(c: Context, list: List<Audio>) = prefs(c).edit()
         .putString("lyr_audio", list.joinToString("\n") {
-            "${it.id}\t${if (it.music) "m" else "s"}\t${it.uri}\t${it.row}\t${it.piece.span.start}\t${it.piece.span.end}\t${it.piece.offset}"
+            "${it.id}\t${if (it.music) "m" else "s"}\t${it.uri}\t${it.row}\t${it.piece.span.start}\t${it.piece.span.end}\t${it.piece.offset}\t${it.volume}"
         })
         .apply()
 
@@ -95,6 +98,12 @@ object Layers {
     /** Ubah waktu satu klip (geser atau tarik tepi). */
     fun edit(c: Context, id: Int, piece: AudioPiece) =
         store(c, audio(c).map { if (it.id == id) it.copy(piece = piece) else it })
+
+    fun setPieceVolume(c: Context, id: Int, percent: Int) =
+        store(c, audio(c).map { if (it.id == id) it.copy(volume = percent) else it })
+
+    /** Volume yang terdengar: volume trek dikali volume potongan. */
+    fun loudness(c: Context, a: Audio) = volume(c, a.row) * a.volume / 100
 
     /** Belah klip di posisi [at]; false bila posisinya di luar klip atau terlalu dekat tepi. */
     fun split(c: Context, id: Int, at: Long, total: Long): Boolean {
@@ -190,7 +199,7 @@ class TrackPreview(private val context: Context) {
             val span = AudioCut.shown(a.piece, total, length, a.music)
             if (playing && Layers.on(context, a.row) && position >= span.start) {
                 val wanted = AudioCut.source(a.piece, position, total, length, a.music)
-                val v = Layers.volume(context, a.row) / 100f
+                val v = Layers.loudness(context, a) / 100f
                 p.setVolume(v, v)
                 if (!p.isPlaying) {
                     p.seekTo(wanted.toInt())
