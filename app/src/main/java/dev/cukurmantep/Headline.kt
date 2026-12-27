@@ -21,12 +21,14 @@ object Headline {
     /** Animasi masuk bawaan gaya ini. */
     fun anim(preset: Int) = LOOKS.getOrNull(preset - 1)?.anim ?: TextAnim.NONE
 
-    fun render(preset: Int, lines: List<String>, videoWidth: Int, videoHeight: Int): Bitmap {
+    fun render(
+        preset: Int, lines: List<String>, videoWidth: Int, videoHeight: Int, font: Typeface? = null, scale: Float = 1f,
+    ): Bitmap {
         val look = LOOKS[(preset - 1).coerceIn(0, LOOKS.lastIndex)]
-        val size = minOf(videoWidth, videoHeight) * 0.05f
+        val size = minOf(videoWidth, videoHeight) * 0.05f * scale
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = size
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = font ?: Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         // Dibungkus per kata supaya tiap baris punya kotak sorotnya sendiri.
         val room = videoWidth * 0.8f

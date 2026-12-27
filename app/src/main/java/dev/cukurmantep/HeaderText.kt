@@ -33,7 +33,7 @@ object HeaderText {
         if (id == 0) return save(context, "")
         prefs(context).edit()
             .putString(KEY_IDS, (ids(context).drop(1) - id).joinToString(","))
-            .remove(key("persistent_text_row", id)).remove(key("persistent_text_preset", id)).remove(key(KEY, id)).remove(key(KEY_TIME, id)).remove(key(KEY_ANIM, id)).remove(key(KEY_POS, id))
+            .remove(key("persistent_text_look", id)).remove(key("persistent_text_row", id)).remove(key("persistent_text_preset", id)).remove(key(KEY, id)).remove(key(KEY_TIME, id)).remove(key(KEY_ANIM, id)).remove(key(KEY_POS, id))
             .apply()
     }
 
@@ -42,6 +42,13 @@ object HeaderText {
 
     fun setPreset(context: Context, id: Int, preset: Int) {
         prefs(context).edit().putInt(key("persistent_text_preset", id), preset).apply()
+    }
+
+    /** Pilihan font, warna, gaya, dan ukuran teks ini ([SubtitleStyle.code]); kosong = gaya bersama. */
+    fun look(context: Context, id: Int): String = prefs(context).getString(key("persistent_text_look", id), "").orEmpty()
+
+    fun setLook(context: Context, id: Int, look: String) {
+        prefs(context).edit().putString(key("persistent_text_look", id), look).apply()
     }
 
     /** Trek tempat teks ini. */
@@ -71,7 +78,7 @@ object HeaderText {
 
     /** Gaya teks bersama, dengan posisi sendiri bila teks itu punya. */
     fun style(context: Context, id: Int = 0): SubtitleStyle {
-        val base = SubtitleStyle.load(context, SubtitleStyle.HEADER)
+        val base = SubtitleStyle.load(context, SubtitleStyle.HEADER).with(look(context, id))
         val f = prefs(context).getString(key(KEY_POS, id), "").orEmpty().split(',')
         val x = f[0].toFloatOrNull() ?: return base
         val y = f.getOrNull(1)?.toFloatOrNull() ?: return base

@@ -398,10 +398,12 @@ class VideoPreview(context: Context) : FrameLayout(context) {
                 if (!showsText(id) || words.isEmpty()) continue
                 val preset = if (total > 0) HeaderText.preset(context, id) else 0
                 val own = id != 0 || preset > 0
+                // Pilihan gaya per teks hanya untuk editor.
+                val look = if (total > 0) HeaderText.look(context, id) else ""
                 val style = if (!own && header.position == Placement.FREE) header else HeaderText.style(context, id)
-                val text = HeaderOverlay.render(context, words, w, h, preset)
+                val text = HeaderOverlay.render(context, words, w, h, preset, look)
                 val (left, top) = HeaderOverlay.place(style, text, w, h)
-                val now = TextAnim.frame(context, HeaderText.anim(context, id), words, animStep(id), text, w, h, preset)
+                val now = TextAnim.frame(context, HeaderText.anim(context, id), words, animStep(id), text, w, h, preset, look)
                 val motion = fxState(Fx.textKey(id), HeaderText.span(context, id))
                 canvas.save()
                 canvas.translate(0f, motion.down * h)

@@ -6,6 +6,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SpanTest {
+    @Test fun teksBaruDiTrekKosong() {
+        assertEquals(Span(5000, 6000) to null, Span.fit(5000, 1000, emptyList(), 60_000))
+        assertEquals(Span(5000, Span.OPEN) to null, Span.fit(5000, Span.OPEN, emptyList(), 60_000))
+    }
+
+    @Test fun teksBaruTidakMenumpuk() {
+        // Jatuh di atas klip lain: menyambung sesudahnya.
+        assertEquals(Span(3000, 4000) to null, Span.fit(1000, 1000, listOf(Span(0, 3000)), 60_000))
+        // Berhenti di awal klip berikutnya.
+        assertEquals(Span(1000, 1500) to null, Span.fit(1000, 1000, listOf(Span(1500, 3000)), 60_000))
+        // Klip yang sampai akhir video dipendekkan.
+        assertEquals(Span(9000, 10_000) to 0, Span.fit(9000, 1000, listOf(Span(0, Span.OPEN)), 60_000))
+        // Dijatuhkan tepat di awalnya: klip lama disisakan 1 detik.
+        assertEquals(Span(1000, 2000) to 0, Span.fit(0, 1000, listOf(Span(0, Span.OPEN)), 60_000))
+    }
+
     @Test fun baruSatuDetikDiPosisiPutar() {
         assertEquals(Span(5000, 6000), Span.at(5000, 60_000))
         assertEquals(Span(59_000, 60_000), Span.at(60_000, 60_000))

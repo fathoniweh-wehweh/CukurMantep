@@ -38,7 +38,7 @@ object TextAnim {
     }
 
     /** Gambar pada langkah [step], seukuran [full] supaya posisinya tidak bergeser. */
-    fun frame(context: Context, kind: Int, lines: List<String>, step: Int, full: Bitmap, width: Int, height: Int, preset: Int = 0): Bitmap {
+    fun frame(context: Context, kind: Int, lines: List<String>, step: Int, full: Bitmap, width: Int, height: Int, preset: Int = 0, look: String = ""): Bitmap {
         if (step < 0) return full
         val result = Bitmap.createBitmap(full.width, full.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
@@ -50,7 +50,7 @@ object TextAnim {
                 part.takeIf { it.isNotEmpty() }
             }
             if (typed.isNotEmpty()) {
-                val part = HeaderOverlay.render(context, typed, width, height, preset)
+                val part = HeaderOverlay.render(context, typed, width, height, preset, look)
                 // Headline rata kiri; teks biasa rata tengah.
                 canvas.drawBitmap(part, if (preset > 0) 0f else (full.width - part.width) / 2f, 0f, null)
                 part.recycle()

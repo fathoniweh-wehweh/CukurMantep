@@ -1239,6 +1239,8 @@ class EditorActivity : Activity() {
     /** Tulisan yang sedang dibuat, belum disimpan. */
     private var textDraft = ""
     private var textPreset = 0
+    /** Gaya pilihan teks yang sedang dibuat; kosong = gaya bersama. */
+    private var textLook = ""
     /** Nomor teks tersimpan yang sedang diubah; -1 = teks baru. */
     private var editing = -1
 
@@ -1304,10 +1306,20 @@ class EditorActivity : Activity() {
         val id = if (HeaderText.load(this, 0).isBlank()) 0 else HeaderText.add(this)
         HeaderText.save(this, item.text, id)
         HeaderText.setPreset(this, id, item.preset)
-        // Headline tampil sampai akhir video; teks biasa 3 detik.
-        HeaderText.setSpan(this, Span(ms, if (item.preset > 0) Span.OPEN else ms + 3000L), id)
+        HeaderText.setLook(this, id, item.look)
+        // Satu trek teks tidak ditumpuk: teks baru menyambung, bukan membuat baris baru.
+        // Headline tampil sampai teks berikutnya atau akhir video; teks biasa 1 detik.
+        val target = row?.takeIf { Layers.kind(it) == Layers.TEXT } ?: Layers.TEXT
+        val total = EditParts.total(history.parts)
+        val others = HeaderText.ids(this).filter {
+            it != id && HeaderText.row(this, it) == target && HeaderText.load(this, it).isNotBlank()
+        }
+        val spans = others.map { HeaderText.span(this, it) }
+        val (span, trim) = Span.fit(ms, if (item.preset > 0) Span.OPEN else Span.DEFAULT_MS, spans, total)
+        if (trim != null) HeaderText.setSpan(this, Span(spans[trim].startIn(total), span.start), others[trim])
+        HeaderText.setSpan(this, span, id)
         HeaderText.setPosition(this, id, 0.5f, if (item.preset > 0) 0.28f else 0.5f)
-        HeaderText.setRow(this, id, row?.takeIf { Layers.kind(it) == Layers.TEXT } ?: Layers.TEXT)
+        HeaderText.setRow(this, id, target)
         setTextFx(id, item.fx, item.anim)
         activeText = id
         updateLanes()
@@ -1325,6 +1337,7 @@ class EditorActivity : Activity() {
                     editing = index
                     textDraft = item.text
                     textPreset = item.preset
+                    textLook = item.look
                 } else {
                     TextLibrary.store(this, list.filterIndexed { i, _ -> i != index })
                     editing = -1
@@ -1345,6 +1358,36 @@ class EditorActivity : Activity() {
             }
             add(line)
         }
+    }
+
+    /** Font, warna, gaya, dan ukuran, sama dengan pengaturan subtitle klip; disertai contoh. */
+    private fun lookPicker(current: String, preset: Int, words: () -> String, pick: (String) -> Unit) {
+        val style = SubtitleStyle.load(this, SubtitleStyle.HEADER).with(current)
+        fun choose(title: String, names: List<String>, selected: Int, change: (Int) -> SubtitleStyle) {
+            add(button("$title: ${names[selected]}") {
+                if (ExportState.running) return@button
+                AlertDialog.Builder(this)
+                    .setTitle(title)
+                    .setSingleChoiceItems(names.toTypedArray(), selected) { dialog, i ->
+                        dialog.dismiss()
+                        pick(change(i).code())
+                    }
+                    .show()
+            })
+        }
+        choose("Font", SubtitleStyle.FONTS.map { it.label }, style.font) { style.copy(font = it) }
+        // Headline punya warna dan efek bawaan.
+        if (preset == 0) {
+            choose("Warna", SubtitleStyle.COLORS.map { it.first }, style.color) { style.copy(color = it) }
+            choose("Efek", SubtitleStyle.EFFECTS, style.effect) { style.copy(effect = it) }
+        }
+        choose("Ukuran", SubtitleStyle.SIZES.map { it.first }, style.size) { style.copy(size = it) }
+        val sample = words().ifBlank { "Contoh teks" }.lineSequence().first().take(18)
+        add(ImageView(this).apply {
+            adjustViewBounds = true
+            setBackgroundColor(0xFF3A4B5C.toInt())
+            setImageBitmap(HeaderOverlay.render(context, listOf(sample), 720, 1280, preset, current))
+        })
     }
 
     /** Ketuk nama trek untuk menggantinya. */
@@ -1385,6 +1428,10 @@ class EditorActivity : Activity() {
             textPreset = it
             showPanel(TEXT)
         }
+        lookPicker(textLook, textPreset, { textDraft }) {
+            textLook = it
+            showPanel(TEXT)
+        }
         add(button(if (editing >= 0) "Simpan perubahan" else "Simpan teks") {
             if (textDraft.isBlank()) return@button toast("Tulis teksnya dulu.")
             val list = TextLibrary.list(this)
@@ -1393,11 +1440,11 @@ class EditorActivity : Activity() {
                 if (editing in list.indices) list.mapIndexed { i, it ->
                     if (i != editing) it
                     else it.copy(
-                        text = textDraft, preset = textPreset,
+                        text = textDraft, preset = textPreset, look = textLook,
                         anim = if (it.preset != textPreset) Headline.anim(textPreset) else it.anim,
                     )
                 }
-                else list + TextLibrary.Item(textDraft, anim = Headline.anim(textPreset), preset = textPreset),
+                else list + TextLibrary.Item(textDraft, anim = Headline.anim(textPreset), preset = textPreset, look = textLook),
             )
             textDraft = ""
             editing = -1
@@ -1474,6 +1521,12 @@ class EditorActivity : Activity() {
                 HeaderText.setPosition(this, textNo, 0.5f, 0.28f)
             }
             updateLanes()
+            screen.reload()
+            screen.show("")
+            showPanel(TEXT)
+        }
+        lookPicker(HeaderText.look(this, textNo), HeaderText.preset(this, textNo), { HeaderText.load(this, textNo) }) {
+            HeaderText.setLook(this, textNo, it)
             screen.reload()
             screen.show("")
             showPanel(TEXT)

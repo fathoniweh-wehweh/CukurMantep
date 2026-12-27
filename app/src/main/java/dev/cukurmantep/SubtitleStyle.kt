@@ -29,6 +29,19 @@ data class SubtitleStyle(
             .putFloat("${prefix}_x", x).putFloat("${prefix}_y", y).apply()
     }
 
+    /** Font, warna, gaya, dan ukuran sebagai satu tulisan, untuk teks yang punya pilihan sendiri. */
+    fun code() = "$font,$color,$effect,$size"
+
+    /** Gaya ini dengan pilihan dari [code]; tulisan kosong = tetap. */
+    fun with(code: String): SubtitleStyle {
+        val n = code.split(',').mapNotNull { it.toIntOrNull() }
+        if (n.size != 4) return this
+        return copy(
+            font = n[0].coerceIn(FONTS.indices), color = n[1].coerceIn(COLORS.indices),
+            effect = n[2].coerceIn(EFFECTS.indices), size = n[3].coerceIn(SIZES.indices),
+        )
+    }
+
     /** Dipakai untuk video dan contoh di layar, supaya hasilnya sama. */
     fun draw(context: Context, text: String, width: Int, baseSize: Float): Bitmap {
         val textSize = baseSize * SIZES[size].second
@@ -96,7 +109,7 @@ data class SubtitleStyle(
         }
     }
 
-    private fun typeface(context: Context): Typeface = loaded.getOrPut(font) {
+    fun typeface(context: Context): Typeface = loaded.getOrPut(font) {
         val choice = FONTS[font]
         if (choice.asset) {
             Typeface.createFromAsset(context.assets, "fonts/${choice.source}.ttf")

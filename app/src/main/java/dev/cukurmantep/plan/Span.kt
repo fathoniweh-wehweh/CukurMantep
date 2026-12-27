@@ -50,6 +50,38 @@ data class Span(val start: Long = 0, val end: Long = OPEN) {
             return Span(from, from + DEFAULT_MS)
         }
 
+        /**
+         * Tempat klip baru di trek yang hanya boleh berisi satu klip pada satu waktu.
+         * [length] = [OPEN] berarti sampai klip berikutnya atau akhir video. Hasil kedua: nomor klip di
+         * [others] yang harus dipendekkan sampai awal klip baru, atau null.
+         */
+        fun fit(at: Long, length: Long, others: List<Span>, total: Long): Pair<Span, Int?> {
+            var from = if (total <= 0) maxOf(0L, at) else at.coerceIn(0L, maxOf(0L, total - MIN_MS))
+            var trim: Int? = null
+            if (total > 0) {
+                // Paling banyak sekali per klip: tiap lompatan melewati satu klip.
+                for (step in others.indices) {
+                    val i = others.indexOfFirst { from >= it.startIn(total) && from < it.endIn(total) }
+                    if (i < 0) break
+                    val start = others[i].startIn(total)
+                    val end = others[i].endIn(total)
+                    if (end + MIN_MS <= total) from = end
+                    else {
+                        // Klip itu sampai akhir video: dipendekkan, klip baru menyambung.
+                        if (from - start < MIN_MS) from = minOf(start + DEFAULT_MS, total - MIN_MS)
+                        if (from - start >= MIN_MS) trim = i
+                        break
+                    }
+                }
+            }
+            val next = others.map { if (total > 0) it.startIn(total) else it.start }.filter { it > from }.minOrNull()
+            var end = if (length < 0) next ?: OPEN else from + length
+            if (next != null) end = minOf(end, next)
+            if (total > 0 && end >= 0) end = minOf(end, total)
+            if (end >= 0 && end - from < MIN_MS) end = from + MIN_MS
+            return Span(from, end) to trim
+        }
+
         /** Baris bertumpuk untuk rentang yang waktunya bertabrakan: nomor baris tiap rentang. */
         fun lanes(spans: List<Span>, total: Long): List<Int> {
             val result = IntArray(spans.size)
