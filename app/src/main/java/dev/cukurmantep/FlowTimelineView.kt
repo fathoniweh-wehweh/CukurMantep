@@ -37,6 +37,22 @@ class FlowTimelineView(context: Context) : View(context) {
             field = value
             invalidate()
         }
+    /** Satu gambar tempelan; [from] dan [to] dihitung dari awal isi klip contoh. null = tidak muat. */
+    class Asset(val key: String, val name: String, val range: LongRange?)
+    var assets: List<Asset> = emptyList()
+        set(value) {
+            field = value
+            if (value.none { it.key == selectedAsset }) selectedAsset = null
+            invalidate()
+        }
+    /** true = garis waktu ini menerima aset (Bingkai). */
+    var takesAssets = false
+    var selectedAsset: String? = null
+    var onAsset: (key: String, from: Long, to: Long) -> Unit = { _, _, _ -> }
+    private var heldAsset: Asset? = null
+    private var assetMode = 0
+    private var assetDraft: LongRange? = null
+    private var hovering = false
     var selected = ClipFlow.VIDEO
         set(value) {
             field = value
@@ -90,16 +106,86 @@ class FlowTimelineView(context: Context) : View(context) {
     private var frozen = 0L
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
-    private class Lane(val name: String, val kind: Int, val color: String)
+    private class Lane(val name: String, val kind: Int, val color: String, val asset: Asset? = null)
 
     // Tiga lajur teratas adalah yang bisa diatur; sisanya digulir, seperti editor video. Video tidak punya lajur.
-    private val lanes = listOf(
-        Lane("Gambar", ClipFlow.THUMB, "#2B5C8A"),
+    private val flowLanes = listOf(
+        Lane("Gambar awal", ClipFlow.THUMB, "#2B5C8A"),
         Lane("Hook", ClipFlow.HOOK, "#C2185B"),
         Lane("Penutup", ClipFlow.CLOSING, "#6A3D7A"),
         Lane("Teks wajib", TEXT, "#7A5E1C"),
         Lane("Subtitle", -1, "#8A7A20"),
     )
+
+    /** Lajur aset paling atas: satu per gambar, atau satu lajur kosong sebagai tempat jatuh. */
+    private val lanes: List<Lane>
+        get() = if (!takesAssets) flowLanes else {
+            if (assets.isEmpty()) listOf(Lane("Aset", ASSET, "#2E7D68")) + flowLanes
+            else assets.map { Lane(it.name, ASSET, "#2E7D68", it) } + flowLanes
+        }
+
+    /** Waktu hasil saat isi klip mulai (sesudah gambar sisipan dan cuplikan). */
+    private fun contentStart() = flow.insertMs(hasImage) + flow.teaserMs(length)
+
+    private fun inside(rawX: Float, rawY: Float): Boolean {
+        val at = IntArray(2)
+        getLocationOnScreen(at)
+        return rawX >= at[0] && rawX < at[0] + width && rawY >= at[1] && rawY < at[1] + height
+    }
+
+    /** Aset sedang melayang di atas garis waktu. */
+    fun dragOver(rawX: Float, rawY: Float) {
+        val now = inside(rawX, rawY)
+        if (now && !hovering) scroll = 0f
+        hovering = now
+        invalidate()
+    }
+
+    fun dragCancel() {
+        hovering = false
+        invalidate()
+    }
+
+    /** true = dilepas di garis waktu. */
+    fun dropAt(rawX: Float, rawY: Float): Boolean {
+        dragCancel()
+        return inside(rawX, rawY)
+    }
+
+    private fun assetEdges(range: LongRange): Pair<Float, Float> {
+        val left = xOf(contentStart() + range.first)
+        return left to maxOf(left + 10 * density, xOf(contentStart() + range.last))
+    }
+
+    private fun drawAsset(canvas: Canvas, lane: Lane, top: Float, middle: Float) {
+        val asset = lane.asset
+        paint.textSize = 11 * density
+        if (asset == null) {
+            paint.color = Color.parseColor("#8A9AAB")
+            canvas.drawText("Tarik gambar ke sini", label + pad, middle, paint)
+            return
+        }
+        val range = (if (asset.key == heldAsset?.key) assetDraft else null) ?: asset.range
+        if (range == null) {
+            paint.color = Color.parseColor("#8A9AAB")
+            canvas.drawText("Tidak muat di klip contoh", label + pad, middle, paint)
+            return
+        }
+        val (left, right) = assetEdges(range)
+        paint.color = Color.parseColor(lane.color)
+        canvas.drawRect(left, top + 4 * density, right, top + row - 5 * density, paint)
+        paint.color = Color.WHITE
+        if (asset.key == selectedAsset) {
+            canvas.drawRect(left, top + 4 * density, right, top + 6 * density, paint)
+            canvas.drawRect(left, top + row - 7 * density, right, top + row - 5 * density, paint)
+        }
+        val words = time(range.last - range.first)
+        if (right - left > paint.measureText(words) + 16 * density) canvas.drawText(words, left + 8 * density, middle, paint)
+        if (!locked) {
+            canvas.drawRect(left, top + 3 * density, left + 4 * density, top + row - 4 * density, paint)
+            canvas.drawRect(right - 4 * density, top + 3 * density, right, top + row - 4 * density, paint)
+        }
+    }
 
     /** true = tinggi lajur sama dengan editor video (tiga terlihat, sisanya digulir). */
     var deck = false
@@ -188,7 +274,15 @@ class FlowTimelineView(context: Context) : View(context) {
             canvas.drawRect(0f, top + row - density, width.toFloat(), top + row, paint)
             paint.color = Color.parseColor("#DCE7F2")
             paint.textSize = 11 * density
-            canvas.drawText(lane.name, 6 * density, middle, paint)
+            canvas.drawText(lane.name, 0, paint.breakText(lane.name, true, label - 8 * density, null), 6 * density, middle, paint)
+            if (lane.kind == ASSET) {
+                if (hovering || lane.asset?.key == selectedAsset && lane.asset != null) {
+                    paint.color = Color.argb(60, 90, 220, 180)
+                    canvas.drawRect(label, top, width.toFloat(), top + row, paint)
+                }
+                drawAsset(canvas, lane, top, middle)
+                return@forEachIndexed
+            }
             if (hasDot(lane.kind)) {
                 val on = when (lane.kind) {
                     ClipFlow.THUMB -> hasImage
@@ -309,6 +403,66 @@ class FlowTimelineView(context: Context) : View(context) {
         return true
     }
 
+    /** Geser blok aset atau tarik tepinya. false = sentuhan bukan di blok aset. */
+    private fun touchAsset(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                heldAsset = null
+                if (event.y < lanesTop) return false
+                val asset = lanes.getOrNull(((event.y - lanesTop + scroll) / row).toInt())?.asset ?: return false
+                val range = asset.range
+                val reach = 14 * density
+                val onBlock = range != null && assetEdges(range).let { event.x >= it.first - reach && event.x <= it.second + reach }
+                if (event.x >= label && !onBlock) return false
+                selectedAsset = asset.key
+                selectedMark = -1
+                selected = ClipFlow.VIDEO
+                downX = event.x
+                dragged = false
+                assetDraft = null
+                if (event.x >= label && range != null) {
+                    val (left, right) = assetEdges(range)
+                    heldAsset = asset
+                    assetMode = when {
+                        right - left < reach * 3 -> if (event.x > right) 2 else 0
+                        event.x < left + reach -> 1
+                        event.x > right - reach -> 2
+                        else -> 0
+                    }
+                }
+                invalidate()
+                // Nama lajur: cukup dipilih; geser tegak tetap menggulir.
+                return heldAsset != null
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val asset = heldAsset ?: return false
+                val range = asset.range ?: return false
+                val dx = event.x - downX
+                if (!dragged && abs(dx) <= slop) return true
+                dragged = true
+                val delta = (dx / span.coerceAtLeast(1f) * window()).toLong() / 100 * 100
+                val size = range.last - range.first
+                val min = minOf(500L, length)
+                assetDraft = when (assetMode) {
+                    1 -> (range.first + delta).coerceIn(0L, maxOf(0L, range.last - min))..range.last
+                    2 -> range.first..(range.last + delta).coerceIn(minOf(length, range.first + min), length)
+                    else -> (range.first + delta).coerceIn(0L, maxOf(0L, length - size)).let { it..it + size }
+                }
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val asset = heldAsset ?: return false
+                val draft = assetDraft.takeIf { event.actionMasked == MotionEvent.ACTION_UP }
+                heldAsset = null
+                assetDraft = null
+                if (draft != null) onAsset(asset.key, draft.first, draft.last) else invalidate()
+                return true
+            }
+        }
+        return heldAsset != null
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         fitRows()
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -319,6 +473,7 @@ class FlowTimelineView(context: Context) : View(context) {
             seeking = false
         }
         if (!locked && touchMark(event)) return true
+        if (!locked && touchAsset(event)) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val lane = if (event.y < lanesTop) null else lanes.getOrNull(((event.y - lanesTop + scroll) / row).toInt())
@@ -345,6 +500,7 @@ class FlowTimelineView(context: Context) : View(context) {
                 }
                 if (held == TEXT || held >= 0 && flow.blocks(length, hasImage).any { it.kind == held }) {
                     selectedMark = -1
+                    selectedAsset = null
                     selected = held
                     onSelect(held)
                     if (held == TEXT) held = -1
@@ -388,6 +544,7 @@ class FlowTimelineView(context: Context) : View(context) {
     companion object {
         /** Lajur teks wajib: bisa dipilih untuk dibuang. */
         const val TEXT = -2
+        private const val ASSET = -3
         private val TONES = listOf("#FFD6A5", "#BDE0FE", "#F9B9DD", "#CDEAC0")
     }
 }

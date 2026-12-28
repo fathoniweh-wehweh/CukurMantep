@@ -42,6 +42,8 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import dev.cukurmantep.plan.CaptionText
 import dev.cukurmantep.plan.ClipFlow
+import dev.cukurmantep.plan.Span
+import dev.cukurmantep.plan.TemplateSpan
 import dev.cukurmantep.plan.CutList
 import dev.cukurmantep.plan.CameraMotion
 import dev.cukurmantep.plan.EditCanvas
@@ -575,7 +577,15 @@ class ExportService : Service() {
                 }
             }
             if (!editor) {
-                Ornaments.load(this).forEach { overlays += OrnamentOverlay(it) }
+                // Waktu gambar mengikuti panjang klip yang sedang dipotong.
+                val clipLength = job.trim?.let { it.last - it.first } ?: 0L
+                Ornaments.load(this).forEach { item ->
+                    if (clipLength <= 0) overlays += OrnamentOverlay(item)
+                    else TemplateSpan.resolve(item.span, clipLength)?.let {
+                        val window = TimeWindow(Span(it.first, it.last), 0, 100, clipLength)
+                        overlays += OrnamentOverlay(item, window)
+                    }
+                }
             } else {
                 VideoLayers.stack(this).forEach { overlays += LayerOverlay(this, it, offset, look.speed) }
                 overlays += timedOverlays(offset, look.speed, part?.length ?: 0L, total)

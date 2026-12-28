@@ -29,6 +29,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import dev.cukurmantep.plan.EditDeck
+import dev.cukurmantep.plan.TemplateSpan
 import dev.cukurmantep.plan.AssetKind
 import dev.cukurmantep.plan.AssetLayout
 import dev.cukurmantep.plan.CutList
@@ -214,7 +215,14 @@ class LayoutActivity : Activity() {
         // Trek, dengan tong sampah, urungkan, dan ulangi di bawahnya seperti editor video.
         tracks = KlipTracks(this) { player.seekTo((it * player.duration.coerceAtLeast(0)).toLong()) }
         strip = DeckStrip(this).apply {
-            onTrash = { discard() }
+            onTrash = {
+                val chosen = flowSection?.timeline?.selectedAsset
+                if (chosen != null) {
+                    Ornaments.remove(this@LayoutActivity, chosen)
+                    redrawImages()
+                    showAssets()
+                } else discard()
+            }
             onUndo = { travel(true) }
             onRedo = { travel(false) }
             onSeek = {
@@ -226,6 +234,16 @@ class LayoutActivity : Activity() {
             flow.timeline.onSeek = {
                 preview.cover = null
                 player.seekTo((sample?.first ?: 0L) + flow.insideAt(it))
+            }
+        }
+
+        flowSection?.timeline?.let { timeline ->
+            timeline.takesAssets = true
+            timeline.onAsset = { key, from, to ->
+                Ornaments.setSpan(this, key, TemplateSpan.of(from, to, timeline.length))
+                syncAssets()
+                preview.reload()
+                redraw()
             }
         }
 
@@ -250,6 +268,7 @@ class LayoutActivity : Activity() {
         setContentView(body)
         history.record(snapshot())
         showHistory()
+        syncAssets()
         ProjectFiles.prefs(this).registerOnSharedPreferenceChangeListener(watcher)
         tick.run()
     }
@@ -527,6 +546,7 @@ class LayoutActivity : Activity() {
         edit.apply()
         buildSections()
         flowSection?.reload()
+        syncAssets()
         preview.cover = null
         preview.reload()
         redraw()
@@ -551,6 +571,11 @@ class LayoutActivity : Activity() {
                 if (playing) preview.cover = null
             }
             showPosition()
+            if (flowSection != null) {
+                preview.clip = sample?.let { it.first..it.second } ?: (0L..(flowSection?.sampleLength() ?: 0L))
+                preview.animate(player.currentPosition)
+                if (ticks % 4 == 0) syncAssets()
+            }
             tracks.fraction = if (player.duration > 0) player.currentPosition.toFloat() / player.duration else 0f
             if (ticks++ % 8 == 0) {
                 tracks.hasText = HeaderText.load(this@LayoutActivity).isNotBlank()
@@ -779,7 +804,7 @@ class LayoutActivity : Activity() {
             ) {
                 opened = if (opened == item.id) null else item.id
                 showAssets()
-            })
+            }.also { if (!lost) drag(item, it) })
         }
         val gap = Ui.dp(this, 3)
         for (line in tiles.chunked(columns)) {
@@ -873,6 +898,58 @@ class LayoutActivity : Activity() {
     private fun redrawImages() {
         preview.reload()
         redraw()
+        syncAssets()
+    }
+
+    /** Lajur aset di garis waktu mengikuti gambar yang terpasang. */
+    private fun syncAssets() {
+        val timeline = flowSection?.timeline ?: return
+        timeline.assets = Ornaments.list(this).map { entry ->
+            val source = Ornaments.source(entry.uri)
+            val name = if (entry.uri == Ornaments.LEGACY) "Logo lama"
+            else assetNames.getOrPut(source) { nameOf(Uri.parse(source)) }
+            FlowTimelineView.Asset(entry.uri, name, TemplateSpan.resolve(entry.span, timeline.length))
+        }
+    }
+
+    private val assetNames = HashMap<String, String>()
+
+    /** Aset dari galeri dilepas di garis waktu: gambar tampil sepanjang klip, teks jadi teks wajib. */
+    private fun dropAsset(item: Item) {
+        val uri = item.uri
+        val timeline = flowSection?.timeline ?: return
+        when {
+            uri == null -> Unit
+            item.kind == AssetKind.Kind.TEXT -> useAsHeader(uri)
+            item.kind != AssetKind.Kind.IMAGE -> toast("Jenis aset ini belum ikut dirender di proyek kliping.")
+            else -> {
+                val placed = Ornaments.list(this).firstOrNull { Ornaments.source(it.uri) == item.id }
+                if (placed == null) place(uri)
+                timeline.selectedAsset = placed?.uri ?: Ornaments.list(this).lastOrNull { Ornaments.source(it.uri) == item.id }?.uri
+                timeline.invalidate()
+            }
+        }
+    }
+
+    private fun drag(item: Item, tile: View) {
+        val timeline = flowSection?.timeline ?: return
+        // Hanya gambarnya yang ditarik; nama di bawahnya tetap bisa dipakai menggulir panel.
+        val picture = (tile as ViewGroup).getChildAt(0)
+        AssetDrag.attach(
+            this, picture,
+            makeGhost = {
+                TextView(this).apply {
+                    text = mark(item.kind) + "\n" + item.name
+                    maxLines = 3
+                    textSize = 11f
+                    setTextColor(0xFFFFFFFF.toInt())
+                }
+            },
+            onTap = { tile.performClick() },
+            onOver = { x, y -> timeline.dragOver(x, y) },
+            onDrop = { x, y -> if (timeline.dropAt(x, y)) dropAsset(item) },
+            onCancel = { timeline.dragCancel() },
+        )
     }
 
     private fun useAsHeader(uri: Uri) {

@@ -1832,57 +1832,9 @@ class EditorActivity : Activity() {
     private fun dragByTouch(
         source: View, makeGhost: () -> View,
         onTap: () -> Unit, onOver: (Float, Float) -> Unit, onDrop: (Float, Float) -> Unit,
-    ) {
-        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
-        val size = Ui.dp(this, 72)
-        var startX = 0f
-        var startY = 0f
-        var ghost: View? = null
-        fun clear() {
-            ghost?.let { (it.parent as? ViewGroup)?.removeView(it) }
-            ghost = null
-        }
-        source.setOnTouchListener { view, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    startX = event.rawX
-                    startY = event.rawY
-                    view.parent.requestDisallowInterceptTouchEvent(true)
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val root = window.decorView as ViewGroup
-                    val far = kotlin.math.hypot(event.rawX - startX, event.rawY - startY) > slop
-                    if (ghost == null && far && !ExportState.running) {
-                        ghost = makeGhost().apply {
-                            setBackgroundColor(0xFF0F4F4A.toInt())
-                            alpha = 0.85f
-                        }
-                        root.addView(ghost, ViewGroup.LayoutParams(size, size))
-                    }
-                    ghost?.let {
-                        val at = IntArray(2)
-                        root.getLocationOnScreen(at)
-                        // Bayangan di atas jari supaya titik lepasnya kelihatan.
-                        it.x = event.rawX - at[0] - size / 2
-                        it.y = event.rawY - at[1] - size
-                        onOver(event.rawX, event.rawY)
-                    }
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (ghost == null) onTap()
-                    else {
-                        clear()
-                        onDrop(event.rawX, event.rawY)
-                    }
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    clear()
-                    timeline.dragCancel()
-                }
-            }
-            true
-        }
-    }
+    ) = AssetDrag.attach(
+        this, source, makeGhost, { !ExportState.running }, onTap, onOver, onDrop, { timeline.dragCancel() },
+    )
 
     /** Aset baru masuk ke trek setelah dipilih di sini. */
     private fun assetDialog(item: MediaLibrary.Item) {

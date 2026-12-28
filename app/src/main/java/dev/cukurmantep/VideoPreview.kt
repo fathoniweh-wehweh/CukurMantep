@@ -220,9 +220,19 @@ class VideoPreview(context: Context) : FrameLayout(context) {
 
     private var fx = emptyMap<String, Fx.Pair2>()
 
+    /** Bingkai: rentang klip contoh di video sumber; gambar tampil sesuai waktunya di dalamnya. */
+    var clip: LongRange? = null
+
+    private fun inClip(item: Ornaments.Placed): Boolean {
+        val clip = clip ?: return true
+        val range = dev.cukurmantep.plan.TemplateSpan.resolve(item.span, clip.last - clip.first) ?: return false
+        // Di luar klip contoh semua tetap tampil supaya bisa digeser.
+        return time !in clip || time - clip.first in range.first..range.last
+    }
+
     private fun shows(item: Ornaments.Placed) =
         (if (item.track == Layers.ANIM) showAnim else if (item.track == Layers.IMAGE) showImages else Layers.on(context, item.track)) &&
-            (total <= 0 || item.span.visible(time, total))
+            (total <= 0 || item.span.visible(time, total)) && inClip(item)
 
     private fun fxState(key: String, span: dev.cukurmantep.plan.Span): Fx.State =
         if (total <= 0) Fx.State()
