@@ -47,6 +47,20 @@ class DeckStrip(context: Context) : View(context) {
     private val undo = picture(R.drawable.ed_undo)
     private val redo = picture(R.drawable.ed_redo)
 
+    private var hot = false
+
+    /** Sorot tong sampah saat sesuatu diseret ke atasnya. */
+    fun overTrash(rawX: Float, rawY: Float): Boolean {
+        val at = IntArray(2)
+        getLocationOnScreen(at)
+        val now = rawX >= at[0] && rawX < at[0] + slot * 1.5f && rawY >= at[1] - 8 * density && rawY < at[1] + height + 8 * density
+        if (now != hot) {
+            hot = now
+            invalidate()
+        }
+        return now
+    }
+
     fun show(start: Long, end: Long, at: Long) {
         from = start
         to = end
@@ -71,7 +85,11 @@ class DeckStrip(context: Context) : View(context) {
         canvas.drawColor(Color.parseColor("#16202A"))
         paint.color = Color.parseColor("#3A4B5C")
         canvas.drawRect(0f, 0f, width.toFloat(), density, paint)
-        icon(canvas, 0, trash, "#FF6B8A")
+        if (hot) {
+            paint.color = Color.parseColor("#C0392B")
+            canvas.drawRect(0f, 0f, slot, height.toFloat(), paint)
+        }
+        icon(canvas, 0, trash, if (hot) "#FFFFFF" else "#FF6B8A")
         icon(canvas, 1, undo, if (canUndo) "#DCE7F2" else "#4A5866")
         icon(canvas, 2, redo, if (canRedo) "#DCE7F2" else "#4A5866")
         if (to <= from) return

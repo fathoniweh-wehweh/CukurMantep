@@ -11,6 +11,7 @@ import dev.cukurmantep.plan.ClipFlow
 import dev.cukurmantep.plan.CutList
 import dev.cukurmantep.plan.FlowPlan
 import dev.cukurmantep.plan.Ruler
+import dev.cukurmantep.plan.Span
 import kotlin.math.abs
 
 /**
@@ -49,6 +50,10 @@ class FlowTimelineView(context: Context) : View(context) {
     var takesAssets = false
     var selectedAsset: String? = null
     var onAsset: (key: String, from: Long, to: Long) -> Unit = { _, _, _ -> }
+    /** Jari di atas tong sampah (di luar garis waktu)? Sekaligus menyalakan sorotannya. */
+    var overTrash: (rawX: Float, rawY: Float) -> Boolean = { _, _ -> false }
+    var onAssetTrash: (key: String) -> Unit = {}
+    private var trashing = false
     private var heldAsset: Asset? = null
     private var assetMode = 0
     private var assetDraft: LongRange? = null
@@ -87,7 +92,7 @@ class FlowTimelineView(context: Context) : View(context) {
     private val pad get() = 8 * density
     private val span get() = width - label - pad - 12 * density
     private var seeking = false
-    private fun timeAt(x: Float) = ((x - label - pad) / span.coerceAtLeast(1f) * window()).toLong().coerceIn(0L, window())
+    private fun timeAt(x: Float) = ((x - label - pad + pan) / (span.coerceAtLeast(1f) * zoom) * window()).toLong().coerceIn(0L, window())
     private val dotX get() = label - 13 * density
     private fun hasDot(kind: Int) = deck && (kind == ClipFlow.THUMB || kind == ClipFlow.HOOK || kind == ClipFlow.CLOSING)
     var onChange: (ClipFlow) -> Unit = {}
@@ -119,9 +124,14 @@ class FlowTimelineView(context: Context) : View(context) {
 
     /** Lajur aset paling atas: satu per gambar, atau satu lajur kosong sebagai tempat jatuh. */
     private val lanes: List<Lane>
-        get() = if (!takesAssets) flowLanes else {
-            if (assets.isEmpty()) listOf(Lane("Aset", ASSET, "#2E7D68")) + flowLanes
-            else assets.map { Lane(it.name, ASSET, "#2E7D68", it) } + flowLanes
+        get() {
+            if (!takesAssets) return flowLanes
+            val video = listOf(Lane("Video", VIDEO_REF, "#3D4F63"))
+            val own = if (assets.isEmpty()) listOf(Lane("Aset", ASSET, "#2E7D68"))
+            else assets.map { Lane(it.name, ASSET, "#2E7D68", it) }
+            // Gambar awal, hook, dan penutup hanya tampil saat Alur clip dibuka.
+            val rest = if (marks != null) flowLanes else flowLanes.filter { it.kind < 0 }
+            return video + own + rest
         }
 
     /** Waktu hasil saat isi klip mulai (sesudah gambar sisipan dan cuplikan). */
@@ -146,10 +156,14 @@ class FlowTimelineView(context: Context) : View(context) {
         invalidate()
     }
 
-    /** true = dilepas di garis waktu. */
-    fun dropAt(rawX: Float, rawY: Float): Boolean {
+    /** Waktu di dalam klip tempat aset dilepas; null bila dilepas di luar garis waktu. */
+    fun dropAt(rawX: Float, rawY: Float): Long? {
         dragCancel()
-        return inside(rawX, rawY)
+        if (!inside(rawX, rawY)) return null
+        val at = IntArray(2)
+        getLocationOnScreen(at)
+        val x = maxOf(rawX - at[0], label + pad)
+        return (timeAt(x) - contentStart()).coerceIn(0L, maxOf(0L, length - Span.DEFAULT_MS))
     }
 
     private fun assetEdges(range: LongRange): Pair<Float, Float> {
@@ -172,7 +186,7 @@ class FlowTimelineView(context: Context) : View(context) {
             return
         }
         val (left, right) = assetEdges(range)
-        paint.color = Color.parseColor(lane.color)
+        paint.color = Color.parseColor(if (trashing && asset.key == heldAsset?.key) "#C0392B" else lane.color)
         canvas.drawRect(left, top + 4 * density, right, top + row - 5 * density, paint)
         paint.color = Color.WHITE
         if (asset.key == selectedAsset) {
@@ -228,7 +242,29 @@ class FlowTimelineView(context: Context) : View(context) {
         marks != null -> maxOf(total(), target, marks?.maxOfOrNull { it.end } ?: 0L)
         else -> total()
     }
-    private fun xOf(ms: Long) = label + pad + ms.toFloat() / window().coerceAtLeast(1) * span
+    private fun xOf(ms: Long) = label + pad - pan + ms.toFloat() / window().coerceAtLeast(1) * span * zoom
+
+    // Cubit dua jari untuk memperbesar, seperti editor video.
+    private var zoom = 1f
+    private var pan = 0f
+    private var pinched = false
+    private var lastFocus = 0f
+    private val pinch = android.view.ScaleGestureDetector(context, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScaleBegin(d: android.view.ScaleGestureDetector): Boolean {
+            lastFocus = d.focusX
+            return true
+        }
+
+        override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
+            val origin = label + pad
+            val at = (lastFocus - origin + pan) / zoom
+            zoom = (zoom * d.scaleFactor).coerceIn(1f, maxOf(12f, window() / 5000f))
+            pan = (at * zoom - (d.focusX - origin)).coerceIn(0f, maxOf(0f, span * (zoom - 1f)))
+            lastFocus = d.focusX
+            invalidate()
+            return true
+        }
+    })
 
     private fun time(ms: Long) = String.format(java.util.Locale("id"), "%.2f dtk", ms / 1000f)
 
@@ -242,7 +278,7 @@ class FlowTimelineView(context: Context) : View(context) {
         fitRows()
         canvas.drawColor(Color.parseColor("#16202A"))
         // Mistar waktu sama dengan editor video.
-        val step = Ruler.step(window().coerceAtLeast(1), span, 64 * density)
+        val step = Ruler.step(window().coerceAtLeast(1), span * zoom, 64 * density)
         val small = (step / 5).coerceAtLeast(1)
         paint.textSize = 10 * density
         paint.color = Color.parseColor("#8A9AAB")
@@ -250,8 +286,10 @@ class FlowTimelineView(context: Context) : View(context) {
         while (ms <= window()) {
             val x = xOf(ms)
             val major = ms % step == 0L
-            canvas.drawRect(x, 0f, x + density, (if (major) 5 else 3) * density, paint)
-            if (major) {
+            // Saat diperbesar, garis di luar layar tidak digambar.
+            val seen = x >= label && x <= width
+            if (seen) canvas.drawRect(x, 0f, x + density, (if (major) 5 else 3) * density, paint)
+            if (major && seen) {
                 val text = CutList.time(ms)
                 val half = paint.measureText(text) / 2
                 canvas.drawText(text, x.coerceIn(label + half, maxOf(label + half, width - half)), ruler - 3 * density, paint)
@@ -280,7 +318,10 @@ class FlowTimelineView(context: Context) : View(context) {
                     paint.color = Color.argb(60, 90, 220, 180)
                     canvas.drawRect(label, top, width.toFloat(), top + row, paint)
                 }
+                canvas.save()
+                canvas.clipRect(label, top, width.toFloat(), top + row)
                 drawAsset(canvas, lane, top, middle)
+                canvas.restore()
                 return@forEachIndexed
             }
             if (hasDot(lane.kind)) {
@@ -295,10 +336,13 @@ class FlowTimelineView(context: Context) : View(context) {
                 dot.draw(canvas)
             }
             // Teks wajib dan subtitle mengikuti video (dan cuplikan), tanpa gambar awal.
-            val block = if (lane.kind < 0) ClipFlow.Block(lane.kind, flow.insertMs(hasImage), total())
+            val block = if (lane.kind == VIDEO_REF) ClipFlow.Block(lane.kind, contentStart(), contentStart() + length)
+            else if (lane.kind < 0) ClipFlow.Block(lane.kind, flow.insertMs(hasImage), total())
             else blocks.firstOrNull { it.kind == lane.kind } ?: return@forEachIndexed
             if (block.start > window()) return@forEachIndexed
             val (left, right) = edges(block)
+            canvas.save()
+            canvas.clipRect(label, top, width.toFloat(), top + row)
             paint.color = Color.parseColor(lane.color)
             canvas.drawRect(left, top + 4 * density, right, top + row - 5 * density, paint)
             if (chosen) {
@@ -308,6 +352,9 @@ class FlowTimelineView(context: Context) : View(context) {
             }
             paint.color = Color.WHITE
             paint.textSize = 11 * density
+            if (lane.kind == VIDEO_REF) {
+                canvas.drawText("Klip contoh " + CutList.time(length), left + 8 * density, middle, paint)
+            }
             if (lane.kind >= 0) {
                 val name = time(block.end - block.start)
                 val room = right - left
@@ -319,6 +366,7 @@ class FlowTimelineView(context: Context) : View(context) {
                 val x = if (lane.kind == ClipFlow.CLOSING) left else right
                 canvas.drawRect(x - 3 * density, top + 3 * density, x + 3 * density, top + row - 4 * density, paint)
             }
+            canvas.restore()
         }
         canvas.restore()
         canvas.save()
@@ -383,7 +431,7 @@ class FlowTimelineView(context: Context) : View(context) {
                 val dx = event.x - downX
                 if (!dragged && abs(dx) <= slop) return true
                 dragged = true
-                val delta = (dx / span * frozen).toLong() / 100 * 100
+                val delta = (dx / (span * zoom) * frozen).toLong() / 100 * 100
                 draft = FlowPlan.drag(list[mark], markMode, delta)
                 invalidate()
             }
@@ -438,9 +486,15 @@ class FlowTimelineView(context: Context) : View(context) {
                 val asset = heldAsset ?: return false
                 val range = asset.range ?: return false
                 val dx = event.x - downX
-                if (!dragged && abs(dx) <= slop) return true
+                if (!dragged && abs(dx) <= slop && abs(event.y - downY) <= slop) return true
                 dragged = true
-                val delta = (dx / span.coerceAtLeast(1f) * window()).toLong() / 100 * 100
+                trashing = overTrash(event.rawX, event.rawY)
+                if (trashing) {
+                    assetDraft = null
+                    invalidate()
+                    return true
+                }
+                val delta = (dx / (span.coerceAtLeast(1f) * zoom) * window()).toLong() / 100 * 100
                 val size = range.last - range.first
                 val min = minOf(500L, length)
                 assetDraft = when (assetMode) {
@@ -456,7 +510,12 @@ class FlowTimelineView(context: Context) : View(context) {
                 val draft = assetDraft.takeIf { event.actionMasked == MotionEvent.ACTION_UP }
                 heldAsset = null
                 assetDraft = null
-                if (draft != null) onAsset(asset.key, draft.first, draft.last) else invalidate()
+                val drop = trashing && event.actionMasked == MotionEvent.ACTION_UP
+                trashing = false
+                overTrash(-1f, -1f)
+                if (drop) onAssetTrash(asset.key)
+                else if (draft != null) onAsset(asset.key, draft.first, draft.last)
+                else invalidate()
                 return true
             }
         }
@@ -465,6 +524,24 @@ class FlowTimelineView(context: Context) : View(context) {
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         fitRows()
+        pinch.onTouchEvent(event)
+        if (event.pointerCount > 1) {
+            // Cubitan membatalkan geseran yang sedang berjalan.
+            pinched = true
+            heldAsset = null
+            assetDraft = null
+            held = -1
+            mark = -1
+            draft = null
+            frozen = 0L
+            seeking = false
+            parent.requestDisallowInterceptTouchEvent(true)
+            return true
+        }
+        if (pinched) {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) pinched = false
+            return true
+        }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             parent.requestDisallowInterceptTouchEvent(true)
             downY = event.y
@@ -524,7 +601,7 @@ class FlowTimelineView(context: Context) : View(context) {
                 if (locked || held < 0) return true
                 if (!dragged && abs(dx) <= slop) return true
                 dragged = true
-                val delta = (dx / span * window()).toLong()
+                val delta = (dx / (span * zoom) * window()).toLong()
                 fun part(value: Long) = ((value + 50) / 100 * 100).coerceIn(ClipFlow.MIN_PART, ClipFlow.MAX_PART)
                 flow = when (held) {
                     ClipFlow.THUMB -> start.copy(
@@ -545,6 +622,7 @@ class FlowTimelineView(context: Context) : View(context) {
         /** Lajur teks wajib: bisa dipilih untuk dibuang. */
         const val TEXT = -2
         private const val ASSET = -3
+        private const val VIDEO_REF = -4
         private val TONES = listOf("#FFD6A5", "#BDE0FE", "#F9B9DD", "#CDEAC0")
     }
 }

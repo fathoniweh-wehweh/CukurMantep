@@ -2008,6 +2008,15 @@ class EditorActivity : Activity() {
             .show()
     }
 
+    private fun pickBackdrop() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, REQUEST_BACKDROP)
+    }
+
     private fun setCanvas(choice: EditCanvas.Choice) {
         EditSettings.save(this, choice)
         screen.canvasChoice = choice
@@ -2047,6 +2056,16 @@ class EditorActivity : Activity() {
             })
             if (now.crop) {
                 add(slider("Posisi potong", 0, 100, now.position) { setCanvas(now.copy(position = it)) })
+            } else {
+                add(label("Latar di ruang kosong"))
+                Backdrop.NAMES.forEachIndexed { i, name ->
+                    add(button(if (i == Backdrop.kind(this)) "\u2713 $name" else name) {
+                        Backdrop.setKind(this, i)
+                        if (i == Backdrop.PHOTO && Backdrop.photo(this) == null) pickBackdrop()
+                        showPanel(tool)
+                    })
+                }
+                if (Backdrop.kind(this) == Backdrop.PHOTO) add(button("Ganti foto latar") { pickBackdrop() })
             }
         }
     }
@@ -2735,6 +2754,10 @@ class EditorActivity : Activity() {
             return importPicked(picked)
         }
         val uri = data?.data ?: return
+        if (requestCode == REQUEST_BACKDROP) {
+            toast(if (Backdrop.savePhoto(this, uri)) "Foto latar tersimpan." else "Foto tidak bisa dibaca.")
+            return showPanel(tool)
+        }
         if (requestCode == REQUEST_TEXT) {
             val words = runCatching {
                 contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
@@ -2920,6 +2943,7 @@ class EditorActivity : Activity() {
         /** Kunci klip teks di garis waktu; kunci gambar adalah alamat filenya. */
         const val TEXT_KEY = "teks"
         const val REQUEST_TEXT = 2010
+        const val REQUEST_BACKDROP = 2011
         const val ASSETS = 0
         const val CUT = 1
         const val CANVAS = 5

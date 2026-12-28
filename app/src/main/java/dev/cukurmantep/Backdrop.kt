@@ -52,10 +52,12 @@ object Backdrop {
     }.isSuccess
 
     /** Foto latar dengan lubang di tengah seukuran video, ditempel sesudah video dipaskan ke 9:16. */
-    class Photo(photo: Bitmap, ratio: Float) : BitmapOverlay() {
-        private val frame = photo.copy(Bitmap.Config.ARGB_8888, true).also {
+    class Photo(
+        photo: Bitmap, ratio: Float, width: Int = Framing.WIDTH, height: Int = Framing.HEIGHT,
+    ) : BitmapOverlay() {
+        private val frame = cover(photo, width, height).also {
             val canvas = Canvas(it)
-            val target = Framing.TARGET
+            val target = width.toFloat() / height
             val w = if (ratio > target) it.width else (it.height * ratio).toInt()
             val h = if (ratio > target) (it.width / ratio).toInt() else it.height
             val left = (it.width - w) / 2
@@ -70,12 +72,23 @@ object Backdrop {
         override fun getBitmap(presentationTimeUs: Long) = frame
     }
 
-    /** Satu video digambar dua kali dalam sekali jalan: besar dan buram, lalu jelas di tengah. */
-    class BlurredVideo : GlEffect {
-        override fun toGlShaderProgram(context: Context, useHdr: Boolean) = Program(useHdr)
+    /** Foto dipotong di tengah supaya memenuhi kanvas; hasilnya selalu bisa digambari. */
+    private fun cover(photo: Bitmap, width: Int, height: Int): Bitmap {
+        val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val scale = maxOf(width.toFloat() / photo.width, height.toFloat() / photo.height)
+        val w = photo.width * scale
+        val h = photo.height * scale
+        val at = android.graphics.RectF((width - w) / 2, (height - h) / 2, (width + w) / 2, (height + h) / 2)
+        Canvas(out).drawBitmap(photo, null, at, Paint(Paint.FILTER_BITMAP_FLAG))
+        return out
     }
 
-    class Program(useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
+    /** Satu video digambar dua kali dalam sekali jalan: besar dan buram, lalu jelas di tengah. */
+    class BlurredVideo(private val width: Int = Framing.WIDTH, private val height: Int = Framing.HEIGHT) : GlEffect {
+        override fun toGlShaderProgram(context: Context, useHdr: Boolean) = Program(useHdr, width, height)
+    }
+
+    class Program(useHdr: Boolean, private val width: Int, private val height: Int) : BaseGlShaderProgram(useHdr, 1) {
         private val program = GlProgram(VERTEX, FRAGMENT).apply {
             setBufferAttribute(
                 "aPosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE,
@@ -85,19 +98,20 @@ object Backdrop {
 
         override fun configure(inputWidth: Int, inputHeight: Int): Size {
             ratio = inputWidth.toFloat() / inputHeight
-            return Size(Framing.WIDTH, Framing.HEIGHT)
+            return Size(width, height)
         }
 
         override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
-            val wide = ratio > Framing.TARGET
+            val target = width.toFloat() / height
+            val wide = ratio > target
             program.use()
             program.setSamplerTexIdUniform("uTex", inputTexId, 0)
             // Bagian kanvas yang ditempati video jelas (utuh), dan bagian video yang dipakai latar (penuh).
             program.setFloatsUniform(
-                "uFit", floatArrayOf(if (wide) 1f else ratio / Framing.TARGET, if (wide) Framing.TARGET / ratio else 1f),
+                "uFit", floatArrayOf(if (wide) 1f else ratio / target, if (wide) target / ratio else 1f),
             )
             program.setFloatsUniform(
-                "uCover", floatArrayOf(if (wide) Framing.TARGET / ratio else 1f, if (wide) 1f else ratio / Framing.TARGET),
+                "uCover", floatArrayOf(if (wide) target / ratio else 1f, if (wide) 1f else ratio / target),
             )
             program.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)

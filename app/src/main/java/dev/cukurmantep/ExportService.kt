@@ -558,7 +558,10 @@ class ExportService : Service() {
             val split = part?.takeIf { it.cells.isNotEmpty() && output != null }
             // Di layar bagi, ukuran dan geser berlaku di dalam kotak, bukan untuk seluruh bingkai.
             val picture = if (split == null) look else look.copy(scaleX = 100, scaleY = 100, angle = 0, style = 0, moveX = 0, moveY = 0, cropLeft = 0, cropTop = 0, cropRight = 0, cropBottom = 0)
-            effects.addAll(if (editor) pictureEffects(picture, output, from, part?.let { it.endMs - it.startMs } ?: 0L) else frameEffects())
+            effects.addAll(
+                if (editor) pictureEffects(picture, output, from, part?.let { it.endMs - it.startMs } ?: 0L, split == null)
+                else frameEffects(),
+            )
             if (split != null && output != null) {
                 val content = contentRatio(split.look, output, from)
                 effects += OverlayEffect(listOf(SplitHostMask(split.look, content)))
@@ -670,7 +673,9 @@ class ExportService : Service() {
         }
     }
 
-    private fun pictureEffects(look: EditParts.Look, output: Pair<Int, Int>?, from: Uri, length: Long): List<Effect> {
+    private fun pictureEffects(
+        look: EditParts.Look, output: Pair<Int, Int>?, from: Uri, length: Long, backdrop: Boolean,
+    ): List<Effect> {
         val effects = ArrayList<Effect>()
         if (look.rotation != 0 || look.flip) {
             effects += ScaleAndRotateTransformation.Builder()
@@ -701,7 +706,18 @@ class ExportService : Service() {
         if (!look.plain) effects += reposition(look)
         if (look.motion != 0) effects += cameraMotion(look.motion, length)
         if (output != null) {
-            effects += Presentation.createForWidthAndHeight(output.first, output.second, Presentation.LAYOUT_SCALE_TO_FIT)
+            val fit = Presentation.createForWidthAndHeight(output.first, output.second, Presentation.LAYOUT_SCALE_TO_FIT)
+            // Latar hanya untuk kanvas dengan isi "video utuh".
+            val kind = if (backdrop && choice.ratio != 0 && !choice.crop && Layers.on(this, Layers.VIDEO)) Backdrop.kind(this)
+            else Backdrop.BLACK
+            val photo = if (kind == Backdrop.PHOTO) Backdrop.photo(this) else null
+            if (kind == Backdrop.VIDEO) effects += Backdrop.BlurredVideo(output.first, output.second)
+            else {
+                effects += fit
+                if (photo != null && ratio > 0f) {
+                    effects += OverlayEffect(listOf(Backdrop.Photo(photo, ratio, output.first, output.second)))
+                }
+            }
         }
         return effects
     }

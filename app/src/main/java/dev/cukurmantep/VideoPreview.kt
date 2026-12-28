@@ -65,6 +65,60 @@ class VideoPreview(context: Context) : FrameLayout(context) {
     private var subtitle = SubtitleStyle.load(context)
     private var header = SubtitleStyle.load(context, SubtitleStyle.HEADER)
 
+    /** Latar buram di belakang video "utuh": gambar kecil yang dibesarkan, ringan untuk Android 11. */
+    private val back = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        visibility = GONE
+    }
+    private var backPhoto: Pair<String, Bitmap>? = null
+    private val backTick = object : Runnable {
+        override fun run() {
+            drawBackdrop()
+            postDelayed(this, 200)
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (back.parent == null) stage.addView(back, 0, LayoutParams(-1, -1))
+        post(backTick)
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(backTick)
+        super.onDetachedFromWindow()
+    }
+
+    private fun drawBackdrop() {
+        val choice = canvasChoice
+        val whole = if (choice != null) choice.ratio != 0 && !choice.crop
+        else FrameSettings.mode(context) == Framing.FIT
+        val kind = if (whole && split == null && texture.alpha > 0f) Backdrop.kind(context) else Backdrop.BLACK
+        val picture = when (kind) {
+            Backdrop.VIDEO -> if (texture.isAvailable && texture.width > 0) {
+                // Sangat kecil, jadi saat dibesarkan terlihat buram.
+                texture.getBitmap(32, maxOf(2, 32 * texture.height / texture.width))?.let { small ->
+                    val turn = android.graphics.Matrix().apply {
+                        postScale(if (flipped) -1f else 1f, 1f)
+                        postRotate(rotationStep.toFloat())
+                    }
+                    Bitmap.createBitmap(small, 0, 0, small.width, small.height, turn, true)
+                }
+            } else null
+            Backdrop.PHOTO -> {
+                val path = ProjectFiles.prefs(context).getString("backdrop_photo", null)
+                if (path != null && backPhoto?.first != path) backPhoto = Backdrop.photo(context)?.let { path to it }
+                backPhoto?.takeIf { it.first == path }?.second
+            }
+            else -> null
+        }
+        back.visibility = if (picture != null) VISIBLE else GONE
+        if (picture != null) {
+            back.setImageBitmap(picture)
+            back.setColorFilter(Color.argb(64, 0, 0, 0), android.graphics.PorterDuff.Mode.SRC_ATOP)
+        }
+    }
+
     /** Diisi editor: menggantikan pilihan bingkai layar lama. */
     var canvasChoice: EditCanvas.Choice? = null
         set(value) {

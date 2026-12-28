@@ -29,6 +29,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import dev.cukurmantep.plan.EditDeck
+import dev.cukurmantep.plan.Span
 import dev.cukurmantep.plan.TemplateSpan
 import dev.cukurmantep.plan.AssetKind
 import dev.cukurmantep.plan.AssetLayout
@@ -239,6 +240,12 @@ class LayoutActivity : Activity() {
 
         flowSection?.timeline?.let { timeline ->
             timeline.takesAssets = true
+            timeline.overTrash = { x, y -> strip.overTrash(x, y) }
+            timeline.onAssetTrash = { key ->
+                Ornaments.remove(this, key)
+                redrawImages()
+                showAssets()
+            }
             timeline.onAsset = { key, from, to ->
                 Ornaments.setSpan(this, key, TemplateSpan.of(from, to, timeline.length))
                 syncAssets()
@@ -914,8 +921,8 @@ class LayoutActivity : Activity() {
 
     private val assetNames = HashMap<String, String>()
 
-    /** Aset dari galeri dilepas di garis waktu: gambar tampil sepanjang klip, teks jadi teks wajib. */
-    private fun dropAsset(item: Item) {
+    /** Aset dari galeri dilepas di garis waktu: gambar tampil 1 detik di situ, teks jadi teks wajib. */
+    private fun dropAsset(item: Item, at: Long) {
         val uri = item.uri
         val timeline = flowSection?.timeline ?: return
         when {
@@ -923,10 +930,13 @@ class LayoutActivity : Activity() {
             item.kind == AssetKind.Kind.TEXT -> useAsHeader(uri)
             item.kind != AssetKind.Kind.IMAGE -> toast("Jenis aset ini belum ikut dirender di proyek kliping.")
             else -> {
-                val placed = Ornaments.list(this).firstOrNull { Ornaments.source(it.uri) == item.id }
-                if (placed == null) place(uri)
-                timeline.selectedAsset = placed?.uri ?: Ornaments.list(this).lastOrNull { Ornaments.source(it.uri) == item.id }?.uri
+                val key = Ornaments.add(this, uri) ?: return toast("File itu bukan gambar yang bisa dibaca.")
+                Ornaments.setSpan(this, key, TemplateSpan.of(at, at + Span.DEFAULT_MS, timeline.length))
+                redrawImages()
+                showAssets()
+                timeline.selectedAsset = key
                 timeline.invalidate()
+                sample?.let { player.seekTo(it.first + at) }
             }
         }
     }
@@ -947,7 +957,7 @@ class LayoutActivity : Activity() {
             },
             onTap = { tile.performClick() },
             onOver = { x, y -> timeline.dragOver(x, y) },
-            onDrop = { x, y -> if (timeline.dropAt(x, y)) dropAsset(item) },
+            onDrop = { x, y -> timeline.dropAt(x, y)?.let { dropAsset(item, it) } },
             onCancel = { timeline.dragCancel() },
         )
     }
