@@ -655,58 +655,33 @@ class LayoutActivity : Activity() {
 
     private val refreshPlaces = ArrayList<() -> Unit>()
 
-    /** Judul dan tombol; pilihan posisi dan gaya terbuka di bawahnya. */
+    private val textUi by lazy {
+        TextStyleUi(this, { name, action -> button(name, action) }, { b, on -> Ui.style(b, main = on) }, {})
+    }
+    /** Menyegarkan contoh teks wajib sesudah isinya diketik. */
+    private var headerForm: TextStyleUi.Form? = null
+
+    /** Teks wajib dan subtitle: panel yang sama dengan editor video (modul [TextStyleUi]). */
     private fun styleSection(name: String, prefix: String): LinearLayout {
         fun current() = SubtitleStyle.load(this, prefix)
         fun keep(style: SubtitleStyle) {
             style.save(this, prefix)
             preview.reload()
         }
-        val places = ArrayList<Button>()
-        fun showPlace() = places.forEachIndexed { i, b ->
-            Ui.style(b, main = i == current().position)
-            b.textSize = 13f
-        }
-        SubtitleStyle.POSITIONS.forEachIndexed { i, label ->
-            places.add(button(label) {
-                keep(current().copy(position = i))
-                showPlace()
-            })
-        }
-        showPlace()
-        refreshPlaces.add { showPlace() }
-
-        fun choose(items: List<String>, selected: Int, change: SubtitleStyle.(Int) -> SubtitleStyle) =
-            Spinner(this).apply {
-                adapter = ArrayAdapter(this@LayoutActivity, android.R.layout.simple_spinner_dropdown_item, items)
-                setSelection(selected)
-                minimumHeight = Ui.dp(this@LayoutActivity, 40)
-                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                    override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                        // Pilihan yang sama tidak disimpan, supaya tidak tercatat sebagai perubahan.
-                        val next = current().change(position)
-                        if (next != current()) keep(next)
-                    }
-                    override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-                }
-            }
-        val style = current()
-        val box = column(
-            row(*places.toTypedArray()),
-            row(
-                choose(SubtitleStyle.FONTS.map { "Font: ${it.label}" }, style.font) { copy(font = it) },
-                choose(SubtitleStyle.COLORS.map { "Warna: ${it.first}" }, style.color) { copy(color = it) },
-            ),
-            row(
-                choose(SubtitleStyle.EFFECTS.map { "Gaya: $it" }, style.effect) { copy(effect = it) },
-                choose(SubtitleStyle.SIZES.map { "Ukuran: ${it.first}" }, style.size) { copy(size = it) },
-            ),
+        val form = textUi.form(
+            ink = 0xFF222222.toInt(),
+            style = { current() },
+            keep = { keep(it) },
+            sample = {
+                if (prefix == SubtitleStyle.HEADER) textUi.headerSample(HeaderText.load(this), 0, "")
+                else current().draw(this, "Contoh subtitle", 620, 40f)
+            },
+            place = { current().position },
+            pickPlace = { keep(current().copy(position = it)) },
         )
-        box.visibility = View.GONE
-        val toggle = button("Pengaturan dan gaya") {
-            box.visibility = if (box.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-        }
-        return column(row(heading(name), toggle), box)
+        if (prefix == SubtitleStyle.HEADER) headerForm = form
+        refreshPlaces.add { form.showPlace() }
+        return column(heading(name), form.view)
     }
 
     private fun redraw() = preview.show(clipTitle, "Contoh subtitle klip kamu")
@@ -725,6 +700,7 @@ class LayoutActivity : Activity() {
                     prefs.edit().putBoolean(PlannerActivity.KEY_TEXT_FROM_CAMPAIGN, false).apply()
                     redraw()
                     syncAssets()
+                    headerForm?.refresh?.invoke()
                 }
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit

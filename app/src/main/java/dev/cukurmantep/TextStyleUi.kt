@@ -2,7 +2,14 @@ package dev.cukurmantep
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.text.TextUtils
 import android.view.View
+import android.view.ViewGroup
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Spinner
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -26,48 +33,111 @@ class TextStyleUi(
         textSize = 13f
     }
 
-    fun presets(current: Int, pick: (Int) -> Unit) {
-        Headline.NAMES.withIndex().chunked(2).forEach { pair ->
-            val line = LinearLayout(activity)
-            for ((i, name) in pair) {
-                val b = button(name) { if (enabled()) pick(i) }
-                mark(b, i == current)
-                b.textSize = 11f
-                line.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
-            }
-            add(line)
+    /** Panel pengaturan teks yang sudah dibuat; dipakai untuk menyegarkan contoh dan tombol posisi. */
+    class Form(val view: LinearLayout, val refresh: () -> Unit, val showPlace: () -> Unit)
+
+    /**
+     * Satu tampilan untuk semua teks: tombol posisi, pilihan dua kolom, lalu contoh.
+     * [style] dan [preset] dibaca ulang tiap kali, jadi pemanggil cukup menyimpan pilihannya.
+     * [preset] null = tanpa pilihan model; [place] null = tanpa tombol posisi.
+     * [ink] warna tulisan pilihan, mengikuti terang-gelapnya layar.
+     */
+    fun form(
+        ink: Int,
+        style: () -> SubtitleStyle,
+        keep: (SubtitleStyle) -> Unit,
+        sample: () -> Bitmap,
+        preset: (() -> Int)? = null,
+        pickPreset: (Int) -> Unit = {},
+        place: (() -> Int)? = null,
+        pickPlace: (Int) -> Unit = {},
+        animation: (() -> Unit)? = null,
+    ): Form {
+        val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        fun line(vararg views: View) = LinearLayout(activity).apply {
+            for (v in views) addView(v, LinearLayout.LayoutParams(0, -2, 1f))
         }
+        val picture = ImageView(activity).apply {
+            adjustViewBounds = true
+            maxHeight = Ui.dp(activity, 120)
+            setBackgroundColor(0xFF3A4B5C.toInt())
+        }
+        fun refresh() = picture.setImageBitmap(sample())
+
+        val places = ArrayList<Button>()
+        fun showPlace() {
+            val now = place?.invoke() ?: return
+            places.forEachIndexed { i, b ->
+                mark(b, i == now)
+                b.textSize = 12f
+            }
+        }
+        if (place != null) {
+            SubtitleStyle.POSITIONS.forEachIndexed { i, name ->
+                places.add(button(name) {
+                    if (!enabled()) return@button
+                    pickPlace(i)
+                    showPlace()
+                })
+            }
+            showPlace()
+            root.addView(line(*places.toTypedArray()))
+        }
+
+        fun choose(items: List<String>, selected: Int, pick: (Int) -> Unit) = Spinner(activity).apply {
+            adapter = object : ArrayAdapter<String>(activity, android.R.layout.simple_spinner_dropdown_item, items) {
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                    (super.getView(position, convertView, parent) as TextView).apply {
+                        setTextColor(ink)
+                        textSize = 13f
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        setPadding(Ui.dp(activity, 6), 0, 0, 0)
+                    }
+            }
+            backgroundTintList = ColorStateList.valueOf(ink)
+            setSelection(selected)
+            minimumHeight = Ui.dp(activity, 40)
+            var last = selected
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    // Pilihan yang sama tidak disimpan, supaya tidak tercatat sebagai perubahan.
+                    if (position == last || !enabled()) return
+                    last = position
+                    pick(position)
+                    refresh()
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            }
+        }
+
+        val now = style()
+        val colour = choose(SubtitleStyle.COLORS.map { "Warna: ${it.first}" }, now.color) { keep(style().copy(color = it)) }
+        val effect = choose(SubtitleStyle.EFFECTS.map { "Gaya: $it" }, now.effect) { keep(style().copy(effect = it)) }
+        // Headline punya warna dan efek bawaan, jadi dua pilihan itu disembunyikan.
+        fun showColours(model: Int) {
+            colour.visibility = if (model == 0) View.VISIBLE else View.GONE
+            effect.visibility = colour.visibility
+        }
+        if (preset != null) {
+            root.addView(line(choose(Headline.NAMES.map { "Model: $it" }, preset()) {
+                pickPreset(it)
+                showColours(it)
+            }))
+        }
+        root.addView(line(choose(SubtitleStyle.FONTS.map { "Font: ${it.label}" }, now.font) { keep(style().copy(font = it)) }, colour))
+        root.addView(line(effect, choose(SubtitleStyle.SIZES.map { "Ukuran: ${it.first}" }, now.size) { keep(style().copy(size = it)) }))
+        showColours(preset?.invoke() ?: 0)
+        root.addView(picture, LinearLayout.LayoutParams(-1, -2))
+        refresh()
+        if (animation != null) root.addView(button("Animasi") { if (enabled()) animation() })
+        return Form(root, { refresh() }, { showPlace() })
     }
 
-    /** Font, warna, gaya, dan ukuran, sama dengan pengaturan subtitle klip; disertai contoh. */
-    fun look(current: String, preset: Int, words: () -> String, pick: (String) -> Unit) {
-        val style = SubtitleStyle.load(activity, SubtitleStyle.HEADER).with(current)
-        fun choose(title: String, names: List<String>, selected: Int, change: (Int) -> SubtitleStyle) {
-            add(button("$title: ${names[selected]}") {
-                if (!enabled()) return@button
-                AlertDialog.Builder(activity)
-                    .setTitle(title)
-                    .setSingleChoiceItems(names.toTypedArray(), selected) { dialog, i ->
-                        dialog.dismiss()
-                        pick(change(i).code())
-                    }
-                    .show()
-            })
-        }
-        choose("Font", SubtitleStyle.FONTS.map { it.label }, style.font) { style.copy(font = it) }
-        // Headline punya warna dan efek bawaan.
-        if (preset == 0) {
-            choose("Warna", SubtitleStyle.COLORS.map { it.first }, style.color) { style.copy(color = it) }
-            choose("Efek", SubtitleStyle.EFFECTS, style.effect) { style.copy(effect = it) }
-        }
-        choose("Ukuran", SubtitleStyle.SIZES.map { it.first }, style.size) { style.copy(size = it) }
-        val sample = words().ifBlank { "Contoh teks" }.lineSequence().first().take(18)
-        add(ImageView(activity).apply {
-            adjustViewBounds = true
-            setBackgroundColor(0xFF3A4B5C.toInt())
-            setImageBitmap(HeaderOverlay.render(activity, listOf(sample), 720, 1280, preset, current))
-        })
-    }
+    /** Contoh teks atas, teks wajib, atau kutipan, digambar sama seperti hasil render. */
+    fun headerSample(words: String, preset: Int, look: String): Bitmap = HeaderOverlay.render(
+        activity, listOf(words.ifBlank { "Contoh teks" }.lineSequence().first().take(18)), 720, 1280, preset, look,
+    )
 
     /** Pilih animasi masuk dan keluar. */
     fun fx(current: Fx.Pair2, enterNames: List<String>, apply: (Fx.Pair2) -> Unit) {

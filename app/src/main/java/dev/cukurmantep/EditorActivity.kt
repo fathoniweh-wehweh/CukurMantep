@@ -1278,6 +1278,9 @@ class EditorActivity : Activity() {
         })
     }
 
+    private var draftForm: TextStyleUi.Form? = null
+    private var placedForm: TextStyleUi.Form? = null
+
     /** Modul gaya teks bersama ([TextStyleUi]) dengan tampilan tombol editor. */
     private val textUi by lazy {
         TextStyleUi(this, { name, action -> button(name, action) }, ::dark, ::add, { !ExportState.running })
@@ -1338,11 +1341,6 @@ class EditorActivity : Activity() {
             .show()
     }
 
-    private fun stylePicker(current: Int, pick: (Int) -> Unit) = textUi.presets(current, pick)
-
-    private fun lookPicker(current: String, preset: Int, words: () -> String, pick: (String) -> Unit) =
-        textUi.look(current, preset, words, pick)
-
     /** Ketuk nama trek untuk menggantinya. */
     private fun renameTrack(id: Int, title: String) {
         if (ExportState.running) return
@@ -1375,16 +1373,21 @@ class EditorActivity : Activity() {
             startActivityForResult(intent, REQUEST_TEXT)
         })
         add(button("+ Trek baru") { newTrack(Layers.TEXT) })
-        add(field(textDraft, "Tulis teks") { textDraft = it })
-        add(label("Gaya (lower third / headline):"))
-        stylePicker(textPreset) {
-            textPreset = it
-            showPanel(TEXT)
-        }
-        lookPicker(textLook, textPreset, { textDraft }) {
-            textLook = it
-            showPanel(TEXT)
-        }
+        add(field(textDraft, "Tulis teks") {
+            textDraft = it
+            draftForm?.refresh?.invoke()
+        })
+        val ink = 0xFFDCE7F2.toInt()
+        val draft = textUi.form(
+            ink = ink,
+            style = { SubtitleStyle.load(this, SubtitleStyle.HEADER).with(textLook) },
+            keep = { textLook = it.code() },
+            sample = { textUi.headerSample(textDraft, textPreset, textLook) },
+            preset = { textPreset },
+            pickPreset = { textPreset = it },
+        )
+        draftForm = draft
+        add(draft.view)
         add(button(if (editing >= 0) "Simpan perubahan" else "Simpan teks") {
             if (textDraft.isBlank()) return@button toast("Tulis teksnya dulu.")
             val list = TextLibrary.list(this)
@@ -1463,34 +1466,45 @@ class EditorActivity : Activity() {
             updateLanes()
             timeline.invalidate()
             screen.show("")
+            placedForm?.refresh?.invoke()
         })
         add(label("Gaya teks ini:"))
-        stylePicker(HeaderText.preset(this, textNo)) { preset ->
-            HeaderText.setPreset(this, textNo, preset)
-            setTextFx(textNo, Fx.all(this)[Fx.textKey(textNo)] ?: Fx.Pair2(), Headline.anim(preset))
-            if (preset > 0) {
-                val from = HeaderText.span(this, textNo).start
-                HeaderText.setSpan(this, Span(from, Span.OPEN), textNo)
-                HeaderText.setPosition(this, textNo, 0.5f, 0.28f)
-            }
-            updateLanes()
+        fun redrawText() {
             screen.reload()
             screen.show("")
-            showPanel(TEXT)
         }
-        lookPicker(HeaderText.look(this, textNo), HeaderText.preset(this, textNo), { HeaderText.load(this, textNo) }) {
-            HeaderText.setLook(this, textNo, it)
-            screen.reload()
-            screen.show("")
-            showPanel(TEXT)
-        }
-        add(button("Animasi teks ini") {
-            textFxDialog(Fx.all(this)[Fx.textKey(textNo)] ?: Fx.Pair2(), HeaderText.anim(this, textNo)) { fx, anim ->
-                setTextFx(textNo, fx, anim)
-                screen.reload()
-                screen.show("")
-            }
-        })
+        val form = textUi.form(
+            ink = ink,
+            style = { SubtitleStyle.load(this, SubtitleStyle.HEADER).with(HeaderText.look(this, textNo)) },
+            keep = {
+                HeaderText.setLook(this, textNo, it.code())
+                redrawText()
+            },
+            sample = {
+                textUi.headerSample(HeaderText.load(this, textNo), HeaderText.preset(this, textNo), HeaderText.look(this, textNo))
+            },
+            preset = { HeaderText.preset(this, textNo) },
+            pickPreset = { preset ->
+                HeaderText.setPreset(this, textNo, preset)
+                setTextFx(textNo, Fx.all(this)[Fx.textKey(textNo)] ?: Fx.Pair2(), Headline.anim(preset))
+                if (preset > 0) {
+                    val from = HeaderText.span(this, textNo).start
+                    HeaderText.setSpan(this, Span(from, Span.OPEN), textNo)
+                    HeaderText.setPosition(this, textNo, 0.5f, 0.28f)
+                }
+                updateLanes()
+                redrawText()
+                timeline.invalidate()
+            },
+            animation = {
+                textFxDialog(Fx.all(this)[Fx.textKey(textNo)] ?: Fx.Pair2(), HeaderText.anim(this, textNo)) { fx, anim ->
+                    setTextFx(textNo, fx, anim)
+                    redrawText()
+                }
+            },
+        )
+        placedForm = form
+        add(form.view)
     }
 
     private fun changeSpeed(step: Int) {
