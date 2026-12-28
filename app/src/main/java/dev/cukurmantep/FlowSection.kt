@@ -224,7 +224,7 @@ class FlowSection(
             })
         }
         if (flow.hook == ClipFlow.HOOK_TEASER) {
-            settings.addView(label("Potongan klip ditaruh di depan. Momennya dipilih per klip di 5 Render."))
+            settings.addView(label("Potongan klip ditaruh di depan. Momennya dipilih per klip di Render clip."))
         }
 
         settings.addView(label("Penutup (dihitung dari akhir klip)", bold = true))

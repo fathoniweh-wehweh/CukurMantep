@@ -120,7 +120,7 @@ class TranscribeService : Service() {
         val audioUri = clipUri ?: uri
         val shift = if (clipUri != null) offset else 0L
         val audioMs = if (clipUri != null) videoDurationMs(clipUri) else durationMs
-        if (audioMs <= 0) return finish("File klip tidak bisa dibaca. Render ulang di 3 Potong.")
+        if (audioMs <= 0) return finish("File klip tidak bisa dibaca. Render ulang di Motong.")
         val local = rawRanges.map { maxOf(0L, it.first - shift)..(it.last - shift) }
         val ranges = ClipRanges.prepare(local, audioMs)
         if (ranges.isEmpty()) {

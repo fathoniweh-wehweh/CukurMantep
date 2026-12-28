@@ -168,7 +168,7 @@ class TranscribeActivity : Activity() {
             },
             selected,
         )
-        emptyInfo.text = if (clips.isEmpty()) "Semua clip sudah dikirim ke 5 Render." else ""
+        emptyInfo.text = if (clips.isEmpty()) "Semua clip sudah dikirim ke Render clip." else ""
         emptyInfo.visibility = if (clips.isEmpty()) View.VISIBLE else View.GONE
         showButtons()
     }
@@ -192,9 +192,9 @@ class TranscribeActivity : Activity() {
         linkPasteButton.isEnabled = clip != null && idle && hasLink
         linkInfo.text = if (hasLink) {
             "AI membuat subtitle clip terpilih langsung dari link, tanpa transkrip di HP. " +
-                "Tidak semua AI dan video bisa. Cocokkan hasilnya di 5 Render."
+                "Tidak semua AI dan video bisa. Cocokkan hasilnya di Render clip."
         } else {
-            "Belum ada link video. Isi di 1 Proyek untuk memakai cara ini."
+            "Belum ada link video. Isi di Sarat untuk memakai cara ini."
         }
         sendButton.isEnabled = clip != null && idle
         Ui.style(transcribeButton, main = !done)
@@ -350,7 +350,7 @@ class TranscribeActivity : Activity() {
         }
         saveInputs()
         val clip = ClipStore.available(this).firstOrNull { it.startMs == cut.startMs && it.endMs == cut.endMs }
-            ?: return toast("File klip sudah tidak ada. Render ulang di 3 Potong.")
+            ?: return toast("File klip sudah tidak ada. Render ulang di Motong.")
         TranscribeState.begin()
         val service = Intent(this, TranscribeService::class.java).apply {
             data = videoUri

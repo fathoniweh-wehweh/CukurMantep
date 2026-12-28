@@ -92,12 +92,11 @@ class FlowTimelineView(context: Context) : View(context) {
 
     private class Lane(val name: String, val kind: Int, val color: String)
 
-    // Tiga lajur teratas adalah yang bisa diatur; sisanya digulir, seperti editor video.
+    // Tiga lajur teratas adalah yang bisa diatur; sisanya digulir, seperti editor video. Video tidak punya lajur.
     private val lanes = listOf(
         Lane("Gambar", ClipFlow.THUMB, "#2B5C8A"),
         Lane("Hook", ClipFlow.HOOK, "#C2185B"),
         Lane("Penutup", ClipFlow.CLOSING, "#6A3D7A"),
-        Lane("Video", ClipFlow.VIDEO, "#0F6E66"),
         Lane("Teks wajib", TEXT, "#7A5E1C"),
         Lane("Subtitle", -1, "#8A7A20"),
     )
@@ -216,13 +215,13 @@ class FlowTimelineView(context: Context) : View(context) {
             paint.color = Color.WHITE
             paint.textSize = 11 * density
             if (lane.kind >= 0) {
-                val name = if (lane.kind == ClipFlow.VIDEO) "isi klip" else time(block.end - block.start)
+                val name = time(block.end - block.start)
                 val room = right - left
                 val x = if (room > paint.measureText(name) + 8 * density) left + 4 * density else right + 4 * density
                 canvas.drawText(name, x, middle, paint)
             }
             // Gagang tarik.
-            if (!locked && lane.kind >= 0 && lane.kind != ClipFlow.VIDEO) {
+            if (!locked && lane.kind >= 0) {
                 val x = if (lane.kind == ClipFlow.CLOSING) left else right
                 canvas.drawRect(x - 3 * density, top + 3 * density, x + 3 * density, top + row - 4 * density, paint)
             }
@@ -335,7 +334,7 @@ class FlowTimelineView(context: Context) : View(context) {
                 }
                 // Mistar atau tempat kosong: pindah waktu.
                 val onBlock = lane != null && flow.blocks(length, hasImage)
-                    .any { it.kind == lane.kind && it.kind != ClipFlow.VIDEO && event.x >= edges(it).first - 8 * density && event.x <= edges(it).second + 8 * density }
+                    .any { it.kind == lane.kind && event.x >= edges(it).first - 8 * density && event.x <= edges(it).second + 8 * density }
                 if (!locked && event.x >= label && (event.y < ruler || !onBlock)) {
                     seeking = true
                     if (event.y < ruler) {
@@ -366,7 +365,7 @@ class FlowTimelineView(context: Context) : View(context) {
                     invalidate()
                     return true
                 }
-                if (locked || held < 0 || held == ClipFlow.VIDEO) return true
+                if (locked || held < 0) return true
                 if (!dragged && abs(dx) <= slop) return true
                 dragged = true
                 val delta = (dx / span * window()).toLong()

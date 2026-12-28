@@ -83,7 +83,7 @@ class RenderActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        title = "Render"
+        title = "Render clip"
         // Dibaca dari simpanan, karena layar ini juga dibuka dari notifikasi.
         val prefs = ProjectFiles.prefs(this)
         val saved = prefs.getString(ProjectFiles.KEY_VIDEO, null) ?: return finish()
@@ -143,7 +143,7 @@ class RenderActivity : Activity() {
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
         status = TextView(this).apply { setTextIsSelectable(true) }
         clipList = ClipList(this) { pick(it) }
-        emptyInfo = TextView(this).apply { text = "Belum ada clip. Kirim dari 4 Transkripsi." }
+        emptyInfo = TextView(this).apply { text = "Belum ada clip. Kirim dari Transkrip." }
         backButton = button("Kembalikan ke transkrip") {
             clips.getOrNull(selected)?.let {
                 ClipStore.setApproved(this, it.file, false)

@@ -28,7 +28,11 @@ object Nav {
     const val TRANSCRIBE = 4
     const val RENDER = 5
 
-    private val NAMES = listOf("Proyek", "Tata letak", "Potong", "Transkripsi", "Render")
+    private val NAMES = listOf("Sarat", "Bingkai", "Motong", "Transkrip", "Render clip")
+    private val ICONS = listOf(
+        R.drawable.ic_step_sarat, R.drawable.ic_step_bingkai, R.drawable.ic_step_motong,
+        R.drawable.ic_step_transkrip, R.drawable.ic_step_render,
+    )
 
     /**
      * [subPage]: layar anak (mis. editor subtitle), jadi langkahnya sendiri tetap bisa diketuk.
@@ -55,14 +59,24 @@ object Nav {
             },
             LinearLayout.LayoutParams(Ui.dp(activity, 36), -1),
         )
+        // Tiap langkah: ikon dan nama; di layar sempit namanya di bawah ikon.
+        val names = ArrayList<TextView>()
         val tabs = NAMES.indices.map { i ->
             val step = i + 1
-            TextView(activity).apply {
+            val name = TextView(activity).apply {
                 gravity = Gravity.CENTER
-                maxLines = 2
+                maxLines = 1
                 textSize = if (wide) 11f else 9f
                 setTextColor(Color.WHITE)
                 if (step == current) typeface = Typeface.DEFAULT_BOLD
+                names.add(this)
+            }
+            LinearLayout(activity).apply {
+                orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                val size = Ui.dp(activity, if (wide) 18 else 16)
+                addView(ImageView(activity).apply { setImageResource(ICONS[i]) }, LinearLayout.LayoutParams(size, size))
+                addView(name, LinearLayout.LayoutParams(-2, -2).apply { if (wide) leftMargin = Ui.dp(activity, 6) })
                 setOnClickListener {
                     if (step == current && !subPage) return@setOnClickListener
                     StepLock.confirm(activity, step) { leave(step) { go(activity, step) } }
@@ -86,12 +100,11 @@ object Nav {
                         percent < 0 -> " \u2026"
                         else -> " $percent%"
                     }
-                    val name = (if (wide) " " else "\n") + NAMES[i]
                     val locked = StepLock.locked(activity, i + 1)
                     val mark = if (locked) " \u2713" else ""
-                    val label = "${i + 1}$name$suffix$mark"
+                    val label = "${NAMES[i]}$suffix$mark"
                     mark(activity, tab, i + 1 == current, locked)
-                    if (tab.text.toString() != label) tab.text = label
+                    if (names[i].text.toString() != label) names[i].text = label
                 }
                 row.postDelayed(this, 1000)
             }
@@ -110,7 +123,7 @@ object Nav {
     }
 
     /** Terkunci = blok warna di belakang tulisan; layar sekarang = garis bawah putih. */
-    private fun mark(activity: Activity, tab: TextView, current: Boolean, locked: Boolean) {
+    private fun mark(activity: Activity, tab: View, current: Boolean, locked: Boolean) {
         tab.alpha = if (current || locked) 1f else 0.7f
         val state = "$current$locked"
         if (tab.tag == state) return
@@ -153,13 +166,13 @@ object Nav {
         val prefs = ProjectFiles.prefs(activity)
         val video = prefs.getString(ProjectFiles.KEY_VIDEO, null)?.let { Uri.parse(it) }
         val ranges = prefs.getString(RenderPlan.KEY_RANGES, "").orEmpty()
-        if (step != PROJECT && video == null) return toast(activity, "Pilih video dulu di 1 Proyek.")
+        if (step != PROJECT && video == null) return toast(activity, "Pilih video dulu di Sarat.")
         if (step >= TRANSCRIBE && ClipStore.available(activity).isEmpty()) {
-            return toast(activity, "Belum ada klip jadi. Render dulu di 3 Potong.")
+            return toast(activity, "Belum ada klip jadi. Render dulu di Motong.")
         }
         // Render membaca tata letak klip demi klip, jadi tidak boleh berubah di tengah jalan.
         if (step == LAYOUT && ExportState.running) {
-            return toast(activity, "Tata letak dikunci selama render supaya hasil semua klip sama.")
+            return toast(activity, "Bingkai dikunci selama render supaya hasil semua klip sama.")
         }
         val target = when (step) {
             PROJECT -> MainActivity::class.java

@@ -103,7 +103,7 @@ class CutActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        title = "Potong klip"
+        title = "Motong klip"
         Nav.attach(this, Nav.CUT) { _, go -> saveThen(go) }
         val uri = intent.data ?: return finish()
         durationMs = intent.getLongExtra(EXTRA_DURATION, 0L)
@@ -258,7 +258,7 @@ class CutActivity : Activity() {
         flowTrack?.let { track ->
             // Contoh panjang klip: klip pertama.
             cuts.firstOrNull()?.let { track.length = maxOf(1000L, it.endMs - it.startMs) }
-            sidePane.addView(TextView(this).apply { text = "Alur klip (dari Tata letak, hanya dilihat)" })
+            sidePane.addView(TextView(this).apply { text = "Alur klip (dari Bingkai, hanya dilihat)" })
             sidePane.addView(track, LinearLayout.LayoutParams(-1, -2))
         }
         list.layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(this, 48) * LIST_ROWS + list.dividerHeight * (LIST_ROWS - 1))

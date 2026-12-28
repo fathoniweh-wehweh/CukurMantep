@@ -174,7 +174,7 @@ class MainActivity : Activity() {
             for (v in listOf(fileButton, requirementInput)) v.visibility = View.GONE
         }
         val projectCard = Ui.card(
-            this, if (editorMode) "Video" else "Proyek dan prasyarat",
+            this, if (editorMode) "Video" else "Sarat",
             nameInput, fileButton, fileInfo, clearFilesButton, requirementInput, pickButton, videoInfo, folderInfo,
         )
         val linkCard = Ui.card(this, if (editorMode) "Link video (opsional)" else "Link video", linkInput)

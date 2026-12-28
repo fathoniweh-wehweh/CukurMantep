@@ -71,7 +71,7 @@ class LayoutActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        title = "Tata letak video"
+        title = "Bingkai"
         Nav.attach(this, Nav.LAYOUT)
         val uri = intent.data ?: return finish()
         clipTitle = CutList.parse(intent.getStringExtra(CutActivity.EXTRA_RANGES).orEmpty())
@@ -159,7 +159,7 @@ class LayoutActivity : Activity() {
         }
 
         fun soon(name: String, icon: Int) = tile(name, icon) {
-            Toast.makeText(this, "$name belum aktif di Tata letak.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "$name belum aktif di Bingkai.", Toast.LENGTH_SHORT).show()
         }.apply { alpha = 0.45f }
         /** Satu kolom tombol: tombol lebar di atas, lalu kotak dua kolom. */
         fun grid(first: Button?, vararg items: Button) = LinearLayout(this).apply {
@@ -195,9 +195,10 @@ class LayoutActivity : Activity() {
             tile("Subtitle", R.drawable.ik_subtitle) { openLeft("Subtitle") },
             tile("Bingkai", R.drawable.ik_bingkai) { openLeft("Bingkai") }, soon("Animasi", R.drawable.ik_animate),
         )
+        // Videonya dipotong di Motong; tombol ini untuk aset dan pesanan kampanye (belum aktif).
         rightGrid = grid(
             next,
-            tile("Potong", R.drawable.ik_cut) { Nav.open(this, Nav.CUT) }, soon("Split", R.drawable.ik_split),
+            soon("Potong", R.drawable.ik_cut), soon("Split", R.drawable.ik_split),
             soon("Nuansa", R.drawable.ik_color_adjust), soon("Reposisi", R.drawable.ik_position),
             soon("Per bagian", R.drawable.ik_storyboard), tile("Pengaturan", R.drawable.ik_project_settings) { trackSettings() },
         )
@@ -212,7 +213,6 @@ class LayoutActivity : Activity() {
                 preview.cover = null
                 player.seekTo(it)
             }
-            onCutAttempt = { toast("Memotong klip dilakukan di langkah 3 Potong.") }
         }
         flowSection?.let { flow ->
             flow.timeline.onSeek = {
@@ -479,8 +479,8 @@ class LayoutActivity : Activity() {
         val at = player.currentPosition
         val duration = player.duration.coerceAtLeast(0)
         val clip = sample
-        if (clip != null) strip.show("Klip 1", clip.first, clip.second, at, whole = false)
-        else strip.show("Video", 0L, duration, at, whole = true)
+        if (clip != null) strip.show(clip.first, clip.second, at)
+        else strip.show(0L, duration, at)
         flowSection?.let { flow ->
             val text = flow.showPosition(at - (clip?.first ?: 0L))
             flow.timeline.clock = if (clip != null) text else CutList.time(at) + " / " + CutList.time(duration)
@@ -563,7 +563,7 @@ class LayoutActivity : Activity() {
                 }
             }.toTypedArray()))
         box.addView(TrackSettings.panel(this) {})
-        box.addView(label("Catatan: di Tata letak kliping, jumlah dan susunan trek ini belum mengubah hasil render."))
+        box.addView(label("Catatan: di Bingkai, jumlah dan susunan trek ini belum mengubah hasil render."))
         android.app.AlertDialog.Builder(this)
             .setTitle("Pengaturan")
             .setView(ScrollView(this).apply { addView(box) })

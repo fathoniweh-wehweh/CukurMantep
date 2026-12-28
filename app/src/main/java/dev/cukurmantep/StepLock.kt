@@ -29,7 +29,7 @@ object StepLock {
     /** Jalankan [open] langsung bila tidak terkunci; bila terkunci, hanya setelah menjawab "Ya". */
     fun confirm(activity: Activity, step: Int, open: () -> Unit) {
         if (!locked(activity, step)) return open()
-        val name = if (step == Nav.PROJECT) "1 Proyek" else "2 Tata letak"
+        val name = if (step == Nav.PROJECT) "Sarat" else "Bingkai"
         AlertDialog.Builder(activity)
             .setTitle("$name sudah dikunci")
             .setMessage(

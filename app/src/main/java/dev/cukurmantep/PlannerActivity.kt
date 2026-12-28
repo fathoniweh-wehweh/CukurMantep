@@ -334,7 +334,7 @@ class PlannerActivity : Activity() {
             AlertDialog.Builder(this).setTitle("Perlu kamu lakukan").setMessage(notes)
                 .setPositiveButton("Tutup", null).show()
         }
-        toast("Rencana tersimpan. Buka 5 Render di atas.")
+        toast("Rencana tersimpan. Buka Render clip di atas.")
     }
 
     private fun showPlan(plan: Plan, note: String = "Rencana tersimpan.") {

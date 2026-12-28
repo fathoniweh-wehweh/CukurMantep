@@ -231,7 +231,7 @@ class ExportService : Service() {
         source = Uri.parse(session.videoUri)
         captionText = CaptionText.file(plan)
         val file = ClipStore.available(this).firstOrNull { it.file == path }
-            ?: return "Gagal: file klip tidak ditemukan. Render ulang di 3 Potong."
+            ?: return "Gagal: file klip tidak ditemukan. Render ulang di Motong."
         val clips = plan.clips.filter { it.startMs == file.startMs && it.endMs == file.endMs }.ifEmpty {
             plan.clips.filter { it.startMs >= file.startMs && it.endMs <= file.endMs }
         }

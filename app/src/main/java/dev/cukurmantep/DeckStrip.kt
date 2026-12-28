@@ -8,11 +8,10 @@ import android.view.MotionEvent
 import android.view.View
 import dev.cukurmantep.plan.CutList
 import dev.cukurmantep.plan.Ruler
-import kotlin.math.abs
 
 /**
- * Baris bawah trek Tata letak, ukurannya sama dengan editor video: tong sampah, urungkan, ulangi,
- * lalu bilah klip dengan mistar waktu. Bilahnya untuk pindah waktu; memotong tetap di langkah Potong.
+ * Baris bawah trek Bingkai, sama dengan editor video: tong sampah, urungkan, ulangi, lalu trek video
+ * yang isinya hanya garis waktu. Video tidak diedit di sini.
  */
 class DeckStrip(context: Context) : View(context) {
     var canUndo = false
@@ -30,16 +29,11 @@ class DeckStrip(context: Context) : View(context) {
     var onRedo: () -> Unit = {}
     /** Posisi di video sumber. */
     var onSeek: (Long) -> Unit = {}
-    /** Ujung klip digeser: di sini tidak bisa memotong. */
-    var onCutAttempt: () -> Unit = {}
 
-    private var clipStart = 0L
-    private var clipEnd = 0L
     private var position = 0L
-    private var name = ""
-    /** Sisi kiri dan kanan yang ditampilkan di bilah. */
+    /** Rentang waktu yang ditampilkan mistar. */
     private var from = 0L
-    private var to = 1L
+    private var to = 0L
 
     private val density = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -49,23 +43,18 @@ class DeckStrip(context: Context) : View(context) {
     private val barRight get() = width - 12 * density
 
     private fun picture(res: Int) = context.getDrawable(res)!!.mutate()
-    private val trash = picture(R.drawable.ik_trash)
-    private val undo = picture(R.drawable.ik_undo)
-    private val redo = picture(R.drawable.ik_redo)
+    private val trash = picture(R.drawable.ed_delete)
+    private val undo = picture(R.drawable.ed_undo)
+    private val redo = picture(R.drawable.ed_redo)
 
-    /** [whole] = belum ada klip, jadi seluruh video ditampilkan. */
-    fun show(name: String, start: Long, end: Long, at: Long, whole: Boolean) {
-        this.name = name
-        clipStart = start
-        clipEnd = end
+    fun show(start: Long, end: Long, at: Long) {
+        from = start
+        to = end
         position = at
-        val pad = if (whole) 0L else maxOf((end - start) / 4, 2000L)
-        from = maxOf(0L, start - pad)
-        to = maxOf(from + 1, end + pad)
         invalidate()
     }
 
-    private fun xOf(ms: Long) = barLeft + (ms - from).toFloat() / (to - from) * (barRight - barLeft)
+    private fun xOf(ms: Long) = barLeft + (ms - from).toFloat() / (to - from).coerceAtLeast(1) * (barRight - barLeft)
     private fun timeAt(x: Float) =
         (from + ((x - barLeft) / (barRight - barLeft).coerceAtLeast(1f) * (to - from)).toLong()).coerceIn(from, to)
 
@@ -85,27 +74,13 @@ class DeckStrip(context: Context) : View(context) {
         icon(canvas, 0, trash, "#FF6B8A")
         icon(canvas, 1, undo, if (canUndo) "#DCE7F2" else "#4A5866")
         icon(canvas, 2, redo, if (canRedo) "#DCE7F2" else "#4A5866")
-        if (clipEnd <= clipStart) return
-        val bar = 6 * density
-        val base = 38 * density
-        paint.color = Color.parseColor("#2A3947")
-        canvas.drawRect(barLeft, bar + 4 * density, barRight, base - 4 * density, paint)
-        val a = xOf(clipStart)
-        val b = xOf(clipEnd)
-        paint.color = Color.parseColor("#0F6E66")
-        canvas.drawRect(a, bar + 4 * density, b, base - 4 * density, paint)
-        paint.color = Color.parseColor("#10CBB8")
-        canvas.drawRect(a - 4 * density, bar, a + 4 * density, base, paint)
-        canvas.drawRect(b - 4 * density, bar, b + 4 * density, base, paint)
-        paint.color = Color.WHITE
-        paint.textSize = 10 * density
-        canvas.drawText("$name \u00b7 ${CutList.time(clipEnd - clipStart)}", a + 10 * density, 26 * density, paint)
+        if (to <= from) return
+        ruler(canvas, 40 * density, height - 3 * density)
         if (position in from..to) {
             paint.color = Color.RED
             val x = xOf(position)
-            canvas.drawRect(x - density, bar, x + density, base, paint)
+            canvas.drawRect(x - density, 6 * density, x + density, height - 3 * density, paint)
         }
-        ruler(canvas, base + 2 * density, height - 3 * density)
     }
 
     private fun ruler(canvas: Canvas, top: Float, bottom: Float) {
@@ -129,25 +104,24 @@ class DeckStrip(context: Context) : View(context) {
     }
 
     private var downX = 0f
-    private var onHandle = false
 
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        val seekable = to > from
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent.requestDisallowInterceptTouchEvent(true)
                 downX = event.x
-                onHandle = minOf(abs(event.x - xOf(clipStart)), abs(event.x - xOf(clipEnd))) < 12 * density
-                if (event.x >= barLeft) onSeek(timeAt(event.x))
+                if (seekable && event.x >= barLeft) onSeek(timeAt(event.x))
             }
-            MotionEvent.ACTION_MOVE -> if (downX >= barLeft) onSeek(timeAt(event.x))
+            MotionEvent.ACTION_MOVE -> if (seekable && downX >= barLeft) onSeek(timeAt(event.x))
             MotionEvent.ACTION_UP -> if (downX < label) {
                 when ((downX / slot).toInt()) {
                     0 -> onTrash()
                     1 -> if (canUndo) onUndo()
                     2 -> if (canRedo) onRedo()
                 }
-            } else if (onHandle && abs(event.x - downX) > 24 * density) onCutAttempt()
+            }
         }
         return true
     }
