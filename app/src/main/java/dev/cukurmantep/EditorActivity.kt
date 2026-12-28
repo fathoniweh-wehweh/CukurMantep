@@ -537,7 +537,7 @@ class EditorActivity : Activity() {
             it.minHeight = 0
             it.minimumHeight = 0
         }
-        cutButton = act("Potong", R.drawable.ed_scissors) { openRight(CUT) }
+        cutButton = act("Potong", R.drawable.ed_scissors) { openRight(CUT_PANEL) }
         splitButton = act("Split", R.drawable.ed_split) { toggleSplit() }
         colorButton = act("Nuansa", R.drawable.ed_color) { openRight(COLOR) }
         clipsButton = act("Clip render", R.drawable.ed_render_clip) { openRight(CLIP_RENDER) }
@@ -2392,7 +2392,7 @@ class EditorActivity : Activity() {
         timeline.invalidate()
         for ((b, which) in listOf(
             colorButton to COLOR, adjustButton to ADJUST, clipsButton to CLIP_RENDER, exportButton to FULL_RENDER,
-            partButton to PART, cutButton to CUT,
+            partButton to PART, cutButton to CUT_PANEL,
         )) {
             dark(b, !resultsHidden && rightTool == which)
             b.textSize = if (deckState.free) thumbDp(resources.configuration) / 6f else 9f
@@ -2437,7 +2437,7 @@ class EditorActivity : Activity() {
             rightTool == ADJUST -> clipPanel()
             rightTool == PART -> partPanel()
             rightTool == FLOW -> flowPanel()
-            rightTool == CUT -> cutPanel.fill(box)
+            rightTool == CUT_PANEL -> cutPanel.fill(box)
             rightTool == COLOR -> colorPanel()
             else -> splitSettings(box)
         }
@@ -2619,7 +2619,7 @@ class EditorActivity : Activity() {
         dark(splitButton, on && !join)
         splitButton.textSize = if (deckState.free) thumbDp(resources.configuration) / 6f else 9f
         if (on) {
-            rightTool = if (join) CUT else SPLIT
+            rightTool = if (join) CUT_PANEL else SPLIT
             resultsHidden = false
             timeline.reveal(Layers.VIDEO)
         }
@@ -2993,7 +2993,7 @@ class EditorActivity : Activity() {
         const val CLIP_RENDER = 12
         const val PART = 13
         const val FLOW = 14
-        const val CUT = 15
+        const val CUT_PANEL = 15
         const val KEY_PARTS = "edit_parts"
         const val KEY_EDIT_VIDEO = "edit_video"
         const val REQUEST_VIDEO = 2001
