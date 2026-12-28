@@ -65,7 +65,7 @@ class LayoutActivity : Activity() {
     private lateinit var leftGrid: LinearLayout
     private lateinit var rightGrid: LinearLayout
     /** Bagian yang tampil di bilah kiri, atau terakhir ditampilkan. */
-    private var leftSection = "Teks & aset"
+    private var leftSection = "Gambar"
     private var opened: String? = null
     private var clipTitle = ""
     /** null di proyek editor video. */
@@ -200,8 +200,8 @@ class LayoutActivity : Activity() {
         }
         leftGrid = grid(
             flowButton,
-            tile("Gambar", R.drawable.ik_image) { openLeft("Teks & aset") }, soon("Audio", R.drawable.ik_music),
-            tile("Teks wajib", R.drawable.ik_text_add) { openLeft("Teks & aset") },
+            tile("Gambar", R.drawable.ik_image) { openLeft("Gambar") }, soon("Audio", R.drawable.ik_music),
+            tile("Teks wajib", R.drawable.ik_text_add) { openLeft("Teks wajib") },
             tile("Subtitle", R.drawable.ik_subtitle) { openLeft("Subtitle") },
             tile("Bingkai", R.drawable.ik_bingkai) { openLeft("Bingkai") }, soon("Animasi", R.drawable.ik_animate),
         )
@@ -242,12 +242,18 @@ class LayoutActivity : Activity() {
             timeline.takesAssets = true
             timeline.overTrash = { x, y -> strip.overTrash(x, y) }
             timeline.onAssetTrash = { key ->
-                Ornaments.remove(this, key)
+                if (key.startsWith(TEXT_ASSET)) {
+                    val id = key.removePrefix(TEXT_ASSET).toInt()
+                    if (id == 0) headerInput.setText("") else HeaderText.remove(this, id)
+                    textBoxRefresh()
+                } else Ornaments.remove(this, key)
                 redrawImages()
                 showAssets()
             }
             timeline.onAsset = { key, from, to ->
-                Ornaments.setSpan(this, key, TemplateSpan.of(from, to, timeline.length))
+                val span = TemplateSpan.of(from, to, timeline.length)
+                if (key.startsWith(TEXT_ASSET)) HeaderText.setSpan(this, span, key.removePrefix(TEXT_ASSET).toInt())
+                else Ornaments.setSpan(this, key, span)
                 syncAssets()
                 preview.reload()
                 redraw()
@@ -428,7 +434,7 @@ class LayoutActivity : Activity() {
             label("Geser teks atau gambar di video dengan jari untuk mengatur letaknya."),
         )
         sections["Subtitle"] = styleSection("Subtitle", SubtitleStyle.SUBTITLE)
-        sections["Teks & aset"] = buildAssetPanel()
+        sections["Gambar"] = buildAssetPanel()
         if (leftPane.visibility == View.VISIBLE) fillLeft()
     }
 
@@ -436,7 +442,7 @@ class LayoutActivity : Activity() {
         leftPane.removeAllViews()
         sections[leftSection]?.let { leftPane.addView(it) }
         // Daftar aset dihitung ulang setelah bagiannya benar-benar tampil.
-        if (leftSection == "Teks & aset") leftPane.post { showAssets() }
+        if (leftSection == "Gambar") leftPane.post { showAssets() }
     }
 
     /** Ketuk tombol yang sama sekali lagi untuk menutup. */
@@ -716,18 +722,32 @@ class LayoutActivity : Activity() {
                     // Diisi sendiri, jadi tidak boleh terhapus sebagai teks kampanye lama.
                     prefs.edit().putBoolean(PlannerActivity.KEY_TEXT_FROM_CAMPAIGN, false).apply()
                     redraw()
+                    syncAssets()
                 }
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             })
         }
         assetList = column()
-        return column(
-            styleSection(if (ProjectType.editor(this)) "Teks atas" else "Teks wajib", SubtitleStyle.HEADER),
+        // Teks punya panelnya sendiri: isian dulu, lalu gaya yang sama lengkapnya dengan Subtitle.
+        val textName = if (ProjectType.editor(this)) "Teks atas" else "Teks wajib"
+        sections["Teks wajib"] = column(
+            heading(textName),
             headerInput,
-            heading("Gambar dan aset"),
-            assetList,
+            column().also { box ->
+                if (!ProjectType.editor(this)) {
+                    textBoxRefresh = {
+                        TextTiming.fill(this, box, { name, action -> button(name, action) }) {
+                            redraw()
+                            syncAssets()
+                        }
+                    }
+                    textBoxRefresh()
+                }
+            },
+            styleSection(textName, SubtitleStyle.HEADER),
         )
+        return column(heading("Gambar dan aset"), assetList)
     }
 
     private fun pick(request: Int) {
@@ -916,10 +936,16 @@ class LayoutActivity : Activity() {
             val name = if (entry.uri == Ornaments.LEGACY) "Logo lama"
             else assetNames.getOrPut(source) { nameOf(Uri.parse(source)) }
             FlowTimelineView.Asset(entry.uri, name, TemplateSpan.resolve(entry.span, timeline.length))
+        } + HeaderText.ids(this).filter { HeaderText.load(this, it).isNotBlank() }.map { id ->
+            FlowTimelineView.Asset(
+                "$TEXT_ASSET$id", "Teks: " + HeaderText.load(this, id).take(14),
+                TemplateSpan.resolve(HeaderText.span(this, id), timeline.length),
+            )
         }
     }
 
     private val assetNames = HashMap<String, String>()
+    private var textBoxRefresh: () -> Unit = {}
 
     /** Aset dari galeri dilepas di garis waktu: gambar tampil 1 detik di situ, teks jadi teks wajib. */
     private fun dropAsset(item: Item, at: Long) {
@@ -1064,6 +1090,7 @@ class LayoutActivity : Activity() {
 
     private companion object {
         const val REQUEST_ASSET = 2002
+        const val TEXT_ASSET = "teks:"
         const val REQUEST_BACKDROP = 2010
         const val REQUEST_FLOW_IMAGE = 2003
         const val MAX_CHARS = 60_000
