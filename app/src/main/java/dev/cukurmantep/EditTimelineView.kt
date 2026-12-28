@@ -14,6 +14,7 @@ import android.view.ViewConfiguration
 import dev.cukurmantep.plan.CutList
 import dev.cukurmantep.plan.EditParts
 import dev.cukurmantep.plan.FlowPlan
+import dev.cukurmantep.plan.FlowZoom
 import dev.cukurmantep.plan.Ruler
 import dev.cukurmantep.plan.Span
 import kotlin.math.abs
@@ -42,6 +43,18 @@ class EditTimelineView(context: Context) : View(context) {
         .map { it.id to it.title }
     /** Penanda alur; tidak null = mode review: hanya penanda yang bisa digeser. */
     var flow: List<FlowPlan.Mark>? = null
+        set(value) {
+            // Penanda ditambah, dihapus, atau review dimatikan: nomor zoom tidak berlaku lagi.
+            if (value?.size != field?.size) zoomedMark = -1
+            field = value
+            if (value == null) restoreZoom()
+        }
+    /** Penanda yang sedang diperbesar lewat tombolnya; -1 = tidak ada. */
+    private var zoomedMark = -1
+    /** Tampilan sebelum memakai tombol zoom. */
+    private var zoomBefore: FlowZoom.View? = null
+    /** Tombol zoom yang sedang ditekan. */
+    private var zoomPress = -1
     var onFlow: (index: Int, mark: FlowPlan.Mark) -> Unit = { _, _ -> }
     private var mark = -1
     private var markMode = 0
@@ -99,13 +112,17 @@ class EditTimelineView(context: Context) : View(context) {
     private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScaleBegin(d: ScaleGestureDetector): Boolean {
             lastFocus = d.focusX
+            // Cubitan mengambil alih dari tombol zoom.
+            zoomedMark = -1
+            zoomBefore = null
+            zoomPress = -1
             return true
         }
 
         override fun onScale(d: ScaleGestureDetector): Boolean {
             val at = (maxOf(d.focusX, label) - label + pan) / zoom
             // Sampai kira-kira 5 detik selebar layar, supaya klip 1 detik mudah diatur.
-            val next = (zoom * d.scaleFactor).coerceIn(1f, maxOf(12f, EditParts.total(parts) / 5000f))
+            val next = (zoom * d.scaleFactor).coerceIn(1f, maxOf(12f, EditParts.total(parts) / 5000f, zoom))
             zoom = next
             pan = at * next - (maxOf(d.focusX, label) - label) + lastFocus - d.focusX
             lastFocus = d.focusX
@@ -697,10 +714,58 @@ class EditTimelineView(context: Context) : View(context) {
             canvas.drawRect(left + density, header, right - density, header + 22 * density, paint)
             paint.color = color("#FF0B1218")
             paint.textSize = 11 * density
-            val title = "${m.name} ${(m.end - m.start) / 1000} dtk"
-            canvas.drawText(fit(title, right - maxOf(left, label) - 8 * density), maxOf(left, label) + 5 * density, header + 15 * density, paint)
+            val title = markTitle(m)
+            val button = zoomCenter(m)
+            val from = maxOf(left, label) + 5 * density
+            val room = if (button == null) right - from - 3 * density
+                else button - FlowZoomButton.HALF * density - from - 3 * density
+            canvas.drawText(fit(title, room), from, header + 15 * density, paint)
+            if (button != null) {
+                FlowZoomButton.draw(canvas, paint, button, header + 11 * density, i == zoomedMark, density)
+            }
         }
         canvas.restore()
+    }
+
+    private fun markTitle(m: FlowPlan.Mark) = "${m.name} ${(m.end - m.start) / 1000} dtk"
+
+    /** Letak tombol zoom penanda; null bila penandanya di luar layar atau di luar video. */
+    private fun zoomCenter(m: FlowPlan.Mark): Float? {
+        val from = maxOf(xOf(m.start), label)
+        val to = minOf(xOf(m.end), width.toFloat())
+        if (m.start >= EditParts.total(parts) || to <= from) return null
+        paint.textSize = 11 * density
+        return FlowZoomButton.center(from, to, paint.measureText(markTitle(m)), density)
+    }
+
+    private fun zoomButtonAt(x: Float, y: Float): Int {
+        val marks = flow ?: return -1
+        if (y < header || y > header + 30 * density || x < label) return -1
+        return marks.indexOfLast { m -> zoomCenter(m)?.let { abs(x - it) <= 17 * density } == true }
+    }
+
+    /** Perbesar ke satu bagian alur; diketuk lagi, kembali ke tampilan semula. */
+    private fun toggleZoom(index: Int) {
+        val m = flow?.getOrNull(index) ?: return
+        if (index == zoomedMark) return restoreZoom()
+        if (zoomBefore == null) zoomBefore = FlowZoom.View(zoom, pan)
+        val view = FlowZoom.fit(m.start, m.end, EditParts.total(parts), span)
+        zoom = view.zoom
+        pan = view.pan
+        zoomedMark = index
+        // Garis putar ikut pindah ke awal bagian supaya langsung bisa dikerjakan.
+        onSeek(m.start.coerceIn(0L, EditParts.total(parts)))
+        invalidate()
+    }
+
+    private fun restoreZoom() {
+        val view = zoomBefore ?: return
+        zoom = view.zoom
+        pan = view.pan
+        zoomBefore = null
+        zoomedMark = -1
+        limitPan()
+        invalidate()
     }
 
     /** Sentuhan saat mode review: geser penanda, ketuk atau gulir garis waktu; klip tidak bisa diubah. */
@@ -714,6 +779,7 @@ class EditTimelineView(context: Context) : View(context) {
                 reviewY = event.y
                 reviewMoved = false
                 markDraft = null
+                zoomPress = zoomButtonAt(event.x, event.y)
                 mark = if (event.y in header..(header + 30 * density) && event.x >= label) {
                     marks.indexOfLast { event.x >= xOf(it.start) - 8 * density && event.x <= xOf(it.end) + 8 * density }
                 } else -1
@@ -725,6 +791,8 @@ class EditTimelineView(context: Context) : View(context) {
             MotionEvent.ACTION_MOVE -> {
                 val dx = event.x - reviewX
                 if (abs(dx) > 6 * density || abs(event.y - reviewY) > 6 * density) reviewMoved = true
+                // Jari bergeser: bukan ketukan tombol zoom, jadi geser garis waktu.
+                if (reviewMoved) zoomPress = -1
                 val held = marks.getOrNull(mark)
                 if (held != null) {
                     markDraft = FlowPlan.drag(held, markMode, (dx / (100 * density) * span).toLong())
@@ -738,7 +806,8 @@ class EditTimelineView(context: Context) : View(context) {
             }
             MotionEvent.ACTION_UP -> {
                 val changed = markDraft
-                if (changed != null) onFlow(mark, changed)
+                if (zoomPress >= 0) toggleZoom(zoomPress)
+                else if (changed != null) onFlow(mark, changed)
                 else if (!reviewMoved && event.x >= label) {
                     // Per bagian tetap bisa memilih potongan suara saat review.
                     val row = rowAt(event.y)
@@ -751,8 +820,10 @@ class EditTimelineView(context: Context) : View(context) {
                 }
                 mark = -1
                 markDraft = null
+                zoomPress = -1
             }
             MotionEvent.ACTION_CANCEL -> {
+                zoomPress = -1
                 mark = -1
                 markDraft = null
             }

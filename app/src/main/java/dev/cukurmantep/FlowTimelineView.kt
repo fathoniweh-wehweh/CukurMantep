@@ -10,6 +10,7 @@ import android.view.ViewConfiguration
 import dev.cukurmantep.plan.ClipFlow
 import dev.cukurmantep.plan.CutList
 import dev.cukurmantep.plan.FlowPlan
+import dev.cukurmantep.plan.FlowZoom
 import dev.cukurmantep.plan.Ruler
 import dev.cukurmantep.plan.Span
 import kotlin.math.abs
@@ -32,12 +33,6 @@ class FlowTimelineView(context: Context) : View(context) {
     var length = 30_000L
     /** true = hanya melihat, tidak bisa diubah. */
     var locked = false
-    /** true = diperbesar ke 5 detik pertama supaya bagian pendek mudah diatur. */
-    var zoomed = false
-        set(value) {
-            field = value
-            invalidate()
-        }
     /** Satu gambar tempelan; [from] dan [to] dihitung dari awal isi klip contoh. null = tidak muat. */
     class Asset(val key: String, val name: String, val range: LongRange?, val color: String = "#2E7D68")
     var assets: List<Asset> = emptyList()
@@ -66,11 +61,19 @@ class FlowTimelineView(context: Context) : View(context) {
     /** Penanda alur; null = mode review mati. */
     var marks: List<FlowPlan.Mark>? = null
         set(value) {
+            val resized = value?.size != field?.size
             field = value
+            if (resized) zoomedMark = -1
+            if (value == null) restoreZoom()
             if (selectedMark >= (value?.size ?: 0)) selectedMark = -1
             invalidate()
         }
     var selectedMark = -1
+    /** Penanda yang sedang diperbesar lewat tombolnya; -1 = tidak ada. */
+    private var zoomedMark = -1
+    /** Tampilan sebelum memakai tombol zoom. */
+    private var zoomBefore: FlowZoom.View? = null
+    private var zoomPress = -1
     /** Target lama klip, supaya garis waktunya muat; 0 = belum diisi. */
     var target = 0L
     var onMarks: (List<FlowPlan.Mark>) -> Unit = {}
@@ -238,7 +241,6 @@ class FlowTimelineView(context: Context) : View(context) {
     private fun total() = flow.total(length, hasImage)
     private fun window() = when {
         frozen > 0 -> frozen
-        zoomed -> minOf(5000L, total())
         marks != null -> maxOf(total(), target, marks?.maxOfOrNull { it.end } ?: 0L)
         else -> total()
     }
@@ -252,13 +254,17 @@ class FlowTimelineView(context: Context) : View(context) {
     private val pinch = android.view.ScaleGestureDetector(context, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScaleBegin(d: android.view.ScaleGestureDetector): Boolean {
             lastFocus = d.focusX
+            // Cubitan mengambil alih dari tombol zoom.
+            zoomedMark = -1
+            zoomBefore = null
+            zoomPress = -1
             return true
         }
 
         override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
             val origin = label + pad
             val at = (lastFocus - origin + pan) / zoom
-            zoom = (zoom * d.scaleFactor).coerceIn(1f, maxOf(12f, window() / 5000f))
+            zoom = (zoom * d.scaleFactor).coerceIn(1f, maxOf(12f, window() / 5000f, zoom))
             pan = (at * zoom - (d.focusX - origin)).coerceIn(0f, maxOf(0f, span * (zoom - 1f)))
             lastFocus = d.focusX
             invalidate()
@@ -395,10 +401,80 @@ class FlowTimelineView(context: Context) : View(context) {
             canvas.drawRect(left + density, ruler, right - density, ruler + head, paint)
             paint.color = Color.parseColor("#0B1218")
             paint.textSize = 10 * density
-            val title = "${m.name} ${(m.end - m.start) / 1000} dtk"
-            val fits = paint.breakText(title, true, maxOf(0f, right - left - 8 * density), null)
-            canvas.drawText(title, 0, fits, left + 4 * density, ruler + head - 6 * density, paint)
+            val title = markTitle(m)
+            val button = zoomCenter(m)
+            val from = maxOf(left, label) + 4 * density
+            val room = if (button == null) right - from - 4 * density
+                else button - FlowZoomButton.HALF * density - from - 3 * density
+            val fits = paint.breakText(title, true, maxOf(0f, room), null)
+            canvas.drawText(title, 0, fits, from, ruler + head - 6 * density, paint)
+            if (button != null) {
+                FlowZoomButton.draw(canvas, paint, button, ruler + head / 2, i == zoomedMark, density)
+            }
         }
+    }
+
+    private fun markTitle(m: FlowPlan.Mark) = "${m.name} ${(m.end - m.start) / 1000} dtk"
+
+    /** Letak tombol zoom penanda; null bila penandanya di luar layar. */
+    private fun zoomCenter(m: FlowPlan.Mark): Float? {
+        val from = maxOf(xOf(m.start), label)
+        val to = minOf(maxOf(xOf(m.end), xOf(m.start) + 10 * density), width.toFloat())
+        if (to <= from) return null
+        paint.textSize = 10 * density
+        return FlowZoomButton.center(from, to, paint.measureText(markTitle(m)), density)
+    }
+
+    /** Perbesar ke satu bagian alur; diketuk lagi, kembali ke tampilan semula. */
+    private fun toggleZoom(index: Int) {
+        val m = marks?.getOrNull(index) ?: return
+        if (index == zoomedMark) return restoreZoom()
+        if (zoomBefore == null) zoomBefore = FlowZoom.View(zoom, pan)
+        val view = FlowZoom.fit(m.start, m.end, window(), span)
+        zoom = view.zoom
+        pan = view.pan
+        zoomedMark = index
+        onSeek(m.start)
+        invalidate()
+    }
+
+    private fun restoreZoom() {
+        val view = zoomBefore ?: return
+        zoom = view.zoom
+        pan = view.pan
+        zoomBefore = null
+        zoomedMark = -1
+        invalidate()
+    }
+
+    /**
+     * Ketukan pada tombol zoom. Sentuhannya tetap diteruskan, supaya penanda sempit masih bisa digeser;
+     * true hanya saat jari diangkat tanpa bergeser.
+     */
+    private fun touchZoom(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                zoomPress = -1
+                val list = marks ?: return false
+                if (event.y < ruler || event.y > ruler + head + 6 * density || event.x < label) return false
+                zoomPress = list.indexOfLast { m -> zoomCenter(m)?.let { abs(event.x - it) <= 17 * density } == true }
+                downX = event.x
+            }
+            MotionEvent.ACTION_MOVE ->
+                if (abs(event.x - downX) > slop || abs(event.y - downY) > slop) zoomPress = -1
+            MotionEvent.ACTION_UP -> if (zoomPress >= 0) {
+                val at = zoomPress
+                zoomPress = -1
+                mark = -1
+                draft = null
+                frozen = 0L
+                seeking = false
+                toggleZoom(at)
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> zoomPress = -1
+        }
+        return false
     }
 
     /** Sentuhan pada kepala penanda. false = bukan di sana. */
@@ -549,6 +625,8 @@ class FlowTimelineView(context: Context) : View(context) {
             scrolling = false
             seeking = false
         }
+        // Zoom hanya mengubah tampilan, jadi boleh juga saat terkunci.
+        if (touchZoom(event)) return true
         if (!locked && touchMark(event)) return true
         if (!locked && touchAsset(event)) return true
         when (event.actionMasked) {
