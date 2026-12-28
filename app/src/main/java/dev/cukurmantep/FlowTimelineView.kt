@@ -39,7 +39,7 @@ class FlowTimelineView(context: Context) : View(context) {
             invalidate()
         }
     /** Satu gambar tempelan; [from] dan [to] dihitung dari awal isi klip contoh. null = tidak muat. */
-    class Asset(val key: String, val name: String, val range: LongRange?)
+    class Asset(val key: String, val name: String, val range: LongRange?, val color: String = "#2E7D68")
     var assets: List<Asset> = emptyList()
         set(value) {
             field = value
@@ -128,7 +128,7 @@ class FlowTimelineView(context: Context) : View(context) {
             if (!takesAssets) return flowLanes
             val video = listOf(Lane("Video", VIDEO_REF, "#3D4F63"))
             val own = if (assets.isEmpty()) listOf(Lane("Aset", ASSET, "#2E7D68"))
-            else assets.map { Lane(it.name, ASSET, "#2E7D68", it) }
+            else assets.map { Lane(it.name, ASSET, it.color, it) }
             // Gambar awal, hook, dan penutup hanya tampil saat Alur clip dibuka.
             val rest = if (marks != null) flowLanes else flowLanes.filter { it.kind < 0 }
             return video + own + rest

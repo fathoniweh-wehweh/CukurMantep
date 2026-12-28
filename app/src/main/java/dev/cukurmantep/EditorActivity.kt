@@ -1278,48 +1278,17 @@ class EditorActivity : Activity() {
         })
     }
 
-    /** Pilih animasi masuk dan keluar. */
-    private fun fxDialog(current: Fx.Pair2, enterNames: List<String>, apply: (Fx.Pair2) -> Unit) {
-        if (ExportState.running) return
-        var chosen = current
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        fun fill() {
-            box.removeAllViews()
-            for ((title, names) in listOf("Masuk" to enterNames, "Keluar" to Fx.NAMES)) {
-                val enter = title == "Masuk"
-                box.addView(label(title))
-                names.forEachIndexed { i, name ->
-                    val b = button(name) {
-                        chosen = if (enter) chosen.copy(enter = i) else chosen.copy(exit = i)
-                        fill()
-                    }
-                    dark(b, i == if (enter) chosen.enter else chosen.exit)
-                    box.addView(b)
-                }
-            }
-        }
-        fill()
-        AlertDialog.Builder(this)
-            .setTitle("Animasi")
-            .setView(ScrollView(this).apply { addView(box) })
-            .setPositiveButton("Pakai") { _, _ -> apply(chosen) }
-            .setNegativeButton("Batal", null)
-            .show()
+    /** Modul gaya teks bersama ([TextStyleUi]) dengan tampilan tombol editor. */
+    private val textUi by lazy {
+        TextStyleUi(this, { name, action -> button(name, action) }, ::dark, ::add, { !ExportState.running })
     }
 
-    /** Teks punya dua animasi masuk tambahan: Mesin tik dan Putar 3D (nomor sesudah daftar Fx). */
-    private fun textFxDialog(fx: Fx.Pair2, anim: Int, apply: (Fx.Pair2, Int) -> Unit) {
-        val extra = Fx.NAMES.size - 1
-        val now = if (anim != TextAnim.NONE) fx.copy(enter = anim + extra) else fx
-        fxDialog(now, Fx.NAMES + TextAnim.NAMES.drop(1)) { next ->
-            if (next.enter > extra) apply(next.copy(enter = 0), next.enter - extra) else apply(next, TextAnim.NONE)
-        }
-    }
+    private fun fxDialog(current: Fx.Pair2, enterNames: List<String>, apply: (Fx.Pair2) -> Unit) =
+        textUi.fx(current, enterNames, apply)
 
-    private fun setTextFx(id: Int, fx: Fx.Pair2, anim: Int) {
-        Fx.set(this, Fx.textKey(id), fx)
-        HeaderText.setAnim(this, anim, id)
-    }
+    private fun textFxDialog(fx: Fx.Pair2, anim: Int, apply: (Fx.Pair2, Int) -> Unit) = textUi.textFx(fx, anim, apply)
+
+    private fun setTextFx(id: Int, fx: Fx.Pair2, anim: Int) = textUi.save(id, fx, anim)
 
     /** Teks tersimpan dijatuhkan di garis waktu: jadi klip 3 detik. */
     private fun dropText(item: TextLibrary.Item, rawX: Float, rawY: Float) {
@@ -1369,48 +1338,10 @@ class EditorActivity : Activity() {
             .show()
     }
 
-    private fun stylePicker(current: Int, pick: (Int) -> Unit) {
-        Headline.NAMES.withIndex().chunked(2).forEach { pair ->
-            val line = LinearLayout(this)
-            for ((i, name) in pair) {
-                val b = button(name) { if (!ExportState.running) pick(i) }
-                dark(b, i == current)
-                b.textSize = 11f
-                line.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
-            }
-            add(line)
-        }
-    }
+    private fun stylePicker(current: Int, pick: (Int) -> Unit) = textUi.presets(current, pick)
 
-    /** Font, warna, gaya, dan ukuran, sama dengan pengaturan subtitle klip; disertai contoh. */
-    private fun lookPicker(current: String, preset: Int, words: () -> String, pick: (String) -> Unit) {
-        val style = SubtitleStyle.load(this, SubtitleStyle.HEADER).with(current)
-        fun choose(title: String, names: List<String>, selected: Int, change: (Int) -> SubtitleStyle) {
-            add(button("$title: ${names[selected]}") {
-                if (ExportState.running) return@button
-                AlertDialog.Builder(this)
-                    .setTitle(title)
-                    .setSingleChoiceItems(names.toTypedArray(), selected) { dialog, i ->
-                        dialog.dismiss()
-                        pick(change(i).code())
-                    }
-                    .show()
-            })
-        }
-        choose("Font", SubtitleStyle.FONTS.map { it.label }, style.font) { style.copy(font = it) }
-        // Headline punya warna dan efek bawaan.
-        if (preset == 0) {
-            choose("Warna", SubtitleStyle.COLORS.map { it.first }, style.color) { style.copy(color = it) }
-            choose("Efek", SubtitleStyle.EFFECTS, style.effect) { style.copy(effect = it) }
-        }
-        choose("Ukuran", SubtitleStyle.SIZES.map { it.first }, style.size) { style.copy(size = it) }
-        val sample = words().ifBlank { "Contoh teks" }.lineSequence().first().take(18)
-        add(ImageView(this).apply {
-            adjustViewBounds = true
-            setBackgroundColor(0xFF3A4B5C.toInt())
-            setImageBitmap(HeaderOverlay.render(context, listOf(sample), 720, 1280, preset, current))
-        })
-    }
+    private fun lookPicker(current: String, preset: Int, words: () -> String, pick: (String) -> Unit) =
+        textUi.look(current, preset, words, pick)
 
     /** Ketuk nama trek untuk menggantinya. */
     private fun renameTrack(id: Int, title: String) {

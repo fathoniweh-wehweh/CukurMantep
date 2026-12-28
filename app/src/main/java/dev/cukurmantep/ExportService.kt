@@ -605,11 +605,15 @@ class ExportService : Service() {
                 overlays += SubtitleOverlay(this, clip, style.copy(position = position), subtitleFrom)
             }
             val clipLength = clip.endMs - clip.startMs
-            if (header.isNotEmpty()) overlays += HeaderOverlay(this, header, TextTiming.window(this, 0, clipLength))
+            if (header.isNotEmpty()) overlays += HeaderOverlay(this, header)
             for (id in HeaderText.ids(this).drop(1)) {
                 val more = HeaderLayout.lines(HeaderText.load(this, id), "")
-                if (more.isNotEmpty()) {
-                    overlays += HeaderOverlay(this, more, TextTiming.window(this, id, clipLength), textId = id)
+                val range = TextTiming.range(this, id, clipLength)
+                if (more.isNotEmpty() && range != null) {
+                    overlays += HeaderOverlay(
+                        this, more, TextTiming.window(clipLength, range, subtitleFrom), HeaderText.anim(this, id),
+                        range.last - range.first, id, Fx.all(this)[Fx.textKey(id)], HeaderText.preset(this, id),
+                    )
                 }
             }
             overlays.addAll(extra)

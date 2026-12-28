@@ -272,7 +272,7 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         if (state() != onScreen || moved && typing() || gif && moved && placed.any { it.movie != null && shows(it) } || moved && fx.isNotEmpty()) render()
     }
 
-    private var fx = emptyMap<String, Fx.Pair2>()
+    private var fx = Fx.all(context)
 
     /** Bingkai: rentang klip contoh di video sumber; gambar tampil sesuai waktunya di dalamnya. */
     var clip: LongRange? = null
@@ -298,17 +298,39 @@ class VideoPreview(context: Context) : FrameLayout(context) {
 
     /** Langkah animasi satu teks; -1 = tidak sedang beranimasi. */
     private fun animStep(id: Int): Int {
-        if (total <= 0 || !showsText(id)) return -1
-        val span = HeaderText.span(context, id)
-        return TextAnim.step(
-            HeaderText.anim(context, id), textLines(id),
-            time - span.startIn(total), span.endIn(total) - span.startIn(total),
-        )
+        if (!showsText(id)) return -1
+        val (since, shown) = textTime(id) ?: return -1
+        return TextAnim.step(HeaderText.anim(context, id), textLines(id), since, shown)
+    }
+
+    /** Lama sejak teks mulai tampil dan lama tampilnya; null = tidak berpatokan waktu. */
+    private fun textTime(id: Int): Pair<Long, Long>? {
+        if (total > 0) {
+            val span = HeaderText.span(context, id)
+            return (time - span.startIn(total)) to (span.endIn(total) - span.startIn(total))
+        }
+        val clip = clip ?: return null
+        if (id == 0 || time !in clip) return null
+        val range = TextTiming.range(context, id, clip.last - clip.first) ?: return null
+        return (time - clip.first - range.first) to (range.last - range.first)
+    }
+
+    private fun textFx(id: Int): Fx.State {
+        val (since, shown) = textTime(id) ?: return Fx.State()
+        return Fx.state(fx[Fx.textKey(id)], since, shown)
     }
 
     private fun typing() = HeaderText.ids(context).map { animStep(it) } != lastAnim
 
-    private fun showsText(id: Int) = showText && (total <= 0 || HeaderText.span(context, id).visible(time, total))
+    private fun showsText(id: Int): Boolean {
+        if (!showText) return false
+        if (total > 0) return HeaderText.span(context, id).visible(time, total)
+        // Kutipan wajib di Bingkai mengikuti waktunya di klip contoh.
+        val clip = clip ?: return true
+        if (id == 0 || time !in clip) return true
+        val range = TextTiming.range(context, id, clip.last - clip.first) ?: return false
+        return time - clip.first in range.first..range.last
+    }
 
     /** Apa saja yang sedang tampil dan urutannya. */
     private fun state(): List<Any> =
@@ -467,15 +489,15 @@ class VideoPreview(context: Context) : FrameLayout(context) {
                 if (row != null && (HeaderText.row(context, id) != row || !Layers.on(context, row) && row != Layers.TEXT)) continue
                 val words = textLines(id)
                 if (!showsText(id) || words.isEmpty()) continue
-                val preset = if (total > 0) HeaderText.preset(context, id) else 0
+                val preset = if (total > 0 || id != 0) HeaderText.preset(context, id) else 0
                 val own = id != 0 || preset > 0
-                // Pilihan gaya per teks hanya untuk editor.
-                val look = if (total > 0) HeaderText.look(context, id) else ""
+                // Gaya sendiri: semua teks di editor, dan kutipan wajib di Bingkai.
+                val look = if (total > 0 || id != 0) HeaderText.look(context, id) else ""
                 val style = if (!own && header.position == Placement.FREE) header else HeaderText.style(context, id)
                 val text = HeaderOverlay.render(context, words, w, h, preset, look)
                 val (left, top) = HeaderOverlay.place(style, text, w, h)
                 val now = TextAnim.frame(context, HeaderText.anim(context, id), words, animStep(id), text, w, h, preset, look)
-                val motion = fxState(Fx.textKey(id), HeaderText.span(context, id))
+                val motion = textFx(id)
                 canvas.save()
                 canvas.translate(0f, motion.down * h)
                 canvas.scale(motion.scale, motion.scale, left + text.width / 2f, top + text.height / 2f)

@@ -209,7 +209,9 @@ class LayoutActivity : Activity() {
         rightGrid = grid(
             next,
             soon("Potong", R.drawable.ik_cut), soon("Split", R.drawable.ik_split),
-            soon("Nuansa", R.drawable.ik_color_adjust), soon("Reposisi", R.drawable.ik_position),
+            if (ProjectType.editor(this)) soon("Nuansa", R.drawable.ik_color_adjust)
+            else tile("Kutipan wajib", R.drawable.ik_quote) { openLeft("Kutipan wajib") },
+            soon("Reposisi", R.drawable.ik_position),
             soon("Per bagian", R.drawable.ik_storyboard), tile("Pengaturan", R.drawable.ik_project_settings) { trackSettings() },
         )
 
@@ -245,7 +247,7 @@ class LayoutActivity : Activity() {
                 if (key.startsWith(TEXT_ASSET)) {
                     val id = key.removePrefix(TEXT_ASSET).toInt()
                     if (id == 0) headerInput.setText("") else HeaderText.remove(this, id)
-                    textBoxRefresh()
+                    quoteRefresh()
                 } else Ornaments.remove(this, key)
                 redrawImages()
                 showAssets()
@@ -734,19 +736,22 @@ class LayoutActivity : Activity() {
         sections["Teks wajib"] = column(
             heading(textName),
             headerInput,
-            column().also { box ->
-                if (!ProjectType.editor(this)) {
-                    textBoxRefresh = {
-                        TextTiming.fill(this, box, { name, action -> button(name, action) }) {
-                            redraw()
-                            syncAssets()
-                        }
-                    }
-                    textBoxRefresh()
-                }
-            },
             styleSection(textName, SubtitleStyle.HEADER),
         )
+        if (!ProjectType.editor(this)) {
+            val box = column()
+            sections["Kutipan wajib"] = column(heading("Kutipan wajib"), box)
+            val quotes = QuotePanel(
+                this, box, { name, action -> button(name, action) },
+                length = { flowSection?.sampleLength() ?: 30_000L },
+            ) {
+                preview.reload()
+                redraw()
+                syncAssets()
+            }
+            quoteRefresh = { quotes.fill() }
+            quoteRefresh()
+        }
         return column(heading("Gambar dan aset"), assetList)
     }
 
@@ -936,16 +941,16 @@ class LayoutActivity : Activity() {
             val name = if (entry.uri == Ornaments.LEGACY) "Logo lama"
             else assetNames.getOrPut(source) { nameOf(Uri.parse(source)) }
             FlowTimelineView.Asset(entry.uri, name, TemplateSpan.resolve(entry.span, timeline.length))
-        } + HeaderText.ids(this).filter { HeaderText.load(this, it).isNotBlank() }.map { id ->
+        } + HeaderText.ids(this).drop(1).filter { HeaderText.load(this, it).isNotBlank() }.map { id ->
             FlowTimelineView.Asset(
-                "$TEXT_ASSET$id", "Teks: " + HeaderText.load(this, id).take(14),
-                TemplateSpan.resolve(HeaderText.span(this, id), timeline.length),
+                "$TEXT_ASSET$id", "Kutipan: " + HeaderText.load(this, id).take(14),
+                TemplateSpan.resolve(HeaderText.span(this, id), timeline.length), "#B0568C",
             )
         }
     }
 
     private val assetNames = HashMap<String, String>()
-    private var textBoxRefresh: () -> Unit = {}
+    private var quoteRefresh: () -> Unit = {}
 
     /** Aset dari galeri dilepas di garis waktu: gambar tampil 1 detik di situ, teks jadi teks wajib. */
     private fun dropAsset(item: Item, at: Long) {
