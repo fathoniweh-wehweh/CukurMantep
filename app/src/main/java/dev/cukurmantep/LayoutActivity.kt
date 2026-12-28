@@ -13,7 +13,6 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ImageButton
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Spinner
@@ -55,8 +54,9 @@ class LayoutActivity : Activity() {
     private lateinit var leftHandle: Button
     private lateinit var rightHandle: Button
     private var flowButton: Button? = null
-    private var undoButton: View? = null
-    private var redoButton: View? = null
+    private lateinit var strip: DeckStrip
+    /** Klip pertama dari langkah Potong; null = belum ada. */
+    private var sample: Pair<Long, Long>? = null
     private var narrow = false
     private lateinit var dock: LinearLayout
     private lateinit var middle: LinearLayout
@@ -104,8 +104,7 @@ class LayoutActivity : Activity() {
         }
         // Ukurannya sama dengan bilah putar editor video.
         fun control(name: String, icon: Int, action: () -> Unit) = tile(name, icon, action).apply {
-            textSize = 12f
-            setIcon(this, icon, 22)
+            setIcon(this, icon, 18)
         }
         playButton = control("Putar", R.drawable.ik_play) { if (player.playWhenReady) player.pause() else player.play() }
         transport = LinearLayout(this).apply {
@@ -121,12 +120,13 @@ class LayoutActivity : Activity() {
                 control("+5 dtk", R.drawable.ik_next_frame) { player.seekTo(player.currentPosition + 5000) },
                 control("Cepat", R.drawable.ik_speed_up) { change(1) },
             )
-            val tall = Ui.dp(this@LayoutActivity, 48)
+            val tall = Ui.dp(this@LayoutActivity, 38)
             for (b in items) addView(b, LinearLayout.LayoutParams(0, tall, 1f).apply { setMargins(2, 2, 2, 2) })
         }
 
         if (!ProjectType.editor(this)) {
             val clip = CutList.parse(intent.getStringExtra(CutActivity.EXTRA_RANGES).orEmpty())?.firstOrNull()
+            sample = clip?.let { it.startMs to it.endMs }
             flowSection = FlowSection(
                 this, preview, clip?.let { maxOf(1000L, it.endMs - it.startMs) },
                 pickImage = { pick(REQUEST_FLOW_IMAGE) },
@@ -204,36 +204,29 @@ class LayoutActivity : Activity() {
 
         // Trek, dengan tong sampah, urungkan, dan ulangi di bawahnya seperti editor video.
         tracks = KlipTracks(this) { player.seekTo((it * player.duration.coerceAtLeast(0)).toLong()) }
-        fun strip(name: String, icon: Int, action: () -> Unit) = ImageButton(this).apply {
-            setImageResource(icon)
-            contentDescription = name
-            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            background = null
-            // Ikon 22 dp di tengah kotak 40 x 56, sama dengan baris bawah trek editor.
-            val side = Ui.dp(this@LayoutActivity, 9)
-            val edge = Ui.dp(this@LayoutActivity, 17)
-            setPadding(side, edge, side, edge)
-            setOnClickListener { action() }
+        strip = DeckStrip(this).apply {
+            onTrash = { discard() }
+            onUndo = { travel(true) }
+            onRedo = { travel(false) }
+            onSeek = {
+                preview.cover = null
+                player.seekTo(it)
+            }
+            onCutAttempt = { toast("Memotong klip dilakukan di langkah 3 Potong.") }
         }
-        val undo = strip("Urungkan", R.drawable.ik_undo) { travel(true) }
-        val redo = strip("Ulangi", R.drawable.ik_redo) { travel(false) }
-        undoButton = undo
-        redoButton = redo
-        val tools = LinearLayout(this).apply {
-            setBackgroundColor(PANEL_DARK)
-            val size = Ui.dp(this@LayoutActivity, 40)
-            for (b in listOf(strip("Buang", R.drawable.ik_trash) { discard() }, undo, redo)) {
-                addView(b, LinearLayout.LayoutParams(size, -1))
+        flowSection?.let { flow ->
+            flow.timeline.onSeek = {
+                preview.cover = null
+                player.seekTo((sample?.first ?: 0L) + flow.insideAt(it))
             }
         }
+
         // Satu garis waktu saja: trek alur klip. Proyek tanpa alur memakai trek tampilan.
         flowSection?.timeline?.deck = true
         middle = column().apply {
             setBackgroundColor(PANEL_DARK)
             addView(flowSection?.timeline ?: tracks, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(View(this@LayoutActivity).apply { setBackgroundColor(0xFF3A4B5C.toInt()) },
-                LinearLayout.LayoutParams(-1, Ui.dp(this@LayoutActivity, 1)))
-            addView(tools, LinearLayout.LayoutParams(-1, Ui.dp(this@LayoutActivity, EditDeck.BOTTOM)))
+            addView(strip, LinearLayout.LayoutParams(-1, Ui.dp(this@LayoutActivity, EditDeck.BOTTOM)))
         }
         dock = LinearLayout(this)
         body = LinearLayout(this).apply {
@@ -477,9 +470,20 @@ class LayoutActivity : Activity() {
     }
 
     private fun showHistory() {
-        for ((b, on) in listOf(undoButton to history.canUndo, redoButton to history.canRedo)) {
-            b?.isEnabled = on
-            b?.alpha = if (on) 1f else 0.35f
+        strip.canUndo = history.canUndo
+        strip.canRedo = history.canRedo
+    }
+
+    /** Garis putar di trek dan bilah klip mengikuti pemutar. */
+    private fun showPosition() {
+        val at = player.currentPosition
+        val duration = player.duration.coerceAtLeast(0)
+        val clip = sample
+        if (clip != null) strip.show("Klip 1", clip.first, clip.second, at, whole = false)
+        else strip.show("Video", 0L, duration, at, whole = true)
+        flowSection?.let { flow ->
+            val text = flow.showPosition(at - (clip?.first ?: 0L))
+            flow.timeline.clock = if (clip != null) text else CutList.time(at) + " / " + CutList.time(duration)
         }
     }
 
@@ -524,8 +528,7 @@ class LayoutActivity : Activity() {
                 // Gambar awal atau tulisan contoh tidak menutupi video yang diputar.
                 if (playing) preview.cover = null
             }
-            flowSection?.timeline?.clock =
-                CutList.time(player.currentPosition) + " / " + CutList.time(player.duration.coerceAtLeast(0))
+            showPosition()
             tracks.fraction = if (player.duration > 0) player.currentPosition.toFloat() / player.duration else 0f
             if (ticks++ % 8 == 0) {
                 tracks.hasText = HeaderText.load(this@LayoutActivity).isNotBlank()

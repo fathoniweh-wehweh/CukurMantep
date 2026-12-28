@@ -47,7 +47,9 @@ object Nav {
         row.addView(
             ImageView(activity).apply {
                 setImageResource(R.drawable.ic_rumah)
-                scaleType = ImageView.ScaleType.CENTER
+                // Ikon 18 dp, sama dengan ikon tombol fitur.
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(Ui.dp(activity, 9), Ui.dp(activity, 9), Ui.dp(activity, 9), Ui.dp(activity, 9))
                 contentDescription = "Beranda"
                 setOnClickListener { leave(HOME) { home(activity) } }
             },
@@ -58,7 +60,7 @@ object Nav {
             TextView(activity).apply {
                 gravity = Gravity.CENTER
                 maxLines = 2
-                textSize = if (wide) 13f else 11f
+                textSize = if (wide) 11f else 9f
                 setTextColor(Color.WHITE)
                 if (step == current) typeface = Typeface.DEFAULT_BOLD
                 setOnClickListener {

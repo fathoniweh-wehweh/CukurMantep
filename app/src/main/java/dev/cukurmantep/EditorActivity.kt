@@ -248,6 +248,7 @@ class EditorActivity : Activity() {
             val playing = player.playWhenReady
             playButton.text = if (playing) "Jeda" else "Putar"
             icon(playButton, if (playing) R.drawable.ed_pause else R.drawable.ed_play)
+            slim(playButton)
             showExport()
             applyPart()
             screen.visible(
@@ -414,8 +415,9 @@ class EditorActivity : Activity() {
         }
         // Bilah atas: Home dan Pengaturan di kiri, Simpan di kanan.
         actions.setBackgroundColor(0xFF16202A.toInt())
-        val square = Ui.dp(this, 48)
-        val tall = Ui.dp(this, 56)
+        // Seukuran tombol fitur di dek bawah.
+        val square = Ui.dp(this, 44)
+        val tall = Ui.dp(this, 38)
         fun iconButton(res: Int, name: String, action: () -> Unit) = ImageButton(this).apply {
             setImageResource(res)
             setColorFilter(0xFFDCE7F2.toInt())
@@ -425,13 +427,17 @@ class EditorActivity : Activity() {
                 setColor(0xFF1C2733.toInt())
             }
             setOnClickListener { action() }
+            // Ikon 18 dp.
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            val edge = Ui.dp(context, 10)
+            setPadding(edge, edge, edge, edge)
             actions.addView(this, LinearLayout.LayoutParams(square, tall).apply { setMargins(2, 2, 2, 2) })
         }
         iconButton(R.drawable.ic_rumah, "Home") { home() }
         iconButton(R.drawable.ed_settings, "Pengaturan") { settings() }
         // Monitor garis waktu di samping Pengaturan.
         monitor = TextView(this).apply {
-            textSize = 11f
+            textSize = 10f
             maxLines = 2
             gravity = android.view.Gravity.CENTER
             setTextColor(0xFFDCE7F2.toInt())
@@ -439,8 +445,8 @@ class EditorActivity : Activity() {
         actions.addView(monitor, LinearLayout.LayoutParams(0, tall, 1f))
         val saveButton = button("Simpan") { save(); toast("Proyek tersimpan.") }
         icon(saveButton, R.drawable.ed_save)
-        saveButton.textSize = 11f
-        actions.addView(saveButton, LinearLayout.LayoutParams(Ui.dp(this, 80), tall).apply { setMargins(2, 2, 2, 2) })
+        slim(saveButton)
+        actions.addView(saveButton, LinearLayout.LayoutParams(Ui.dp(this, 64), tall).apply { setMargins(2, 2, 2, 2) })
         fill(
             transport,
             button("Lambat") { changeSpeed(-1) } to R.drawable.ed_speed,
@@ -450,6 +456,11 @@ class EditorActivity : Activity() {
             button("+5 dtk") { seek(minOf(position() + 5000, EditParts.total(history.parts))) } to R.drawable.ed_next,
             button("Cepat") { changeSpeed(1) } to R.drawable.ed_speed,
         )
+        for (i in 0 until transport.childCount) {
+            val b = transport.getChildAt(i) as Button
+            slim(b)
+            b.layoutParams.height = tall
+        }
         // Pintasan aset di samping trek: dua kolom, tiga baris.
         listOf(
             Triple("Gambar", R.drawable.ed_image) { shortcut("Gambar") },
@@ -849,6 +860,19 @@ class EditorActivity : Activity() {
                     b.textSize = if (thumb > 0) thumb / 6f else 9f
                 }
             }
+        }
+    }
+
+    /** Ukuran sama dengan tombol fitur: ikon 18 dp, tulisan 9 sp. */
+    private fun slim(button: Button) {
+        button.textSize = 9f
+        button.maxLines = 1
+        button.minHeight = 0
+        button.minimumHeight = 0
+        button.setPadding(2, Ui.dp(this, 2), 2, Ui.dp(this, 2))
+        button.compoundDrawables[1]?.let {
+            it.setBounds(0, 0, Ui.dp(this, 18), Ui.dp(this, 18))
+            button.setCompoundDrawables(null, it, null, null)
         }
     }
 

@@ -8,7 +8,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import dev.cukurmantep.plan.ClipFlow
+import dev.cukurmantep.plan.CutList
 import dev.cukurmantep.plan.FlowPlan
+import dev.cukurmantep.plan.Ruler
 import kotlin.math.abs
 
 /**
@@ -52,6 +54,26 @@ class FlowTimelineView(context: Context) : View(context) {
     var target = 0L
     var onMarks: (List<FlowPlan.Mark>) -> Unit = {}
     var onSelect: (kind: Int) -> Unit = {}
+    /** Titik hijau di nama lajur diketuk. */
+    var onToggle: (kind: Int) -> Unit = {}
+    /** Pindah waktu lewat mistar atau tempat kosong di trek (waktu hasil render). */
+    var onSeek: (Long) -> Unit = {}
+    /** Posisi garis putar pada waktu hasil; -1 = di luar klip. */
+    var playhead = -1L
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    private val trackOn = context.getDrawable(R.drawable.ed_track_on)!!.mutate()
+    private val trackOff = context.getDrawable(R.drawable.ed_track_off)!!.mutate()
+    private val pad get() = 8 * density
+    private val span get() = width - label - pad - 12 * density
+    private var seeking = false
+    private fun timeAt(x: Float) = ((x - label - pad) / span.coerceAtLeast(1f) * window()).toLong().coerceIn(0L, window())
+    private val dotX get() = label - 13 * density
+    private fun hasDot(kind: Int) = deck && (kind == ClipFlow.THUMB || kind == ClipFlow.HOOK || kind == ClipFlow.CLOSING)
     var onChange: (ClipFlow) -> Unit = {}
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -121,7 +143,7 @@ class FlowTimelineView(context: Context) : View(context) {
         marks != null -> maxOf(total(), target, marks?.maxOfOrNull { it.end } ?: 0L)
         else -> total()
     }
-    private fun xOf(ms: Long) = label + ms.toFloat() / window().coerceAtLeast(1) * (width - label - 12 * density)
+    private fun xOf(ms: Long) = label + pad + ms.toFloat() / window().coerceAtLeast(1) * span
 
     private fun time(ms: Long) = String.format(java.util.Locale("id"), "%.2f dtk", ms / 1000f)
 
@@ -134,15 +156,22 @@ class FlowTimelineView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         fitRows()
         canvas.drawColor(Color.parseColor("#16202A"))
+        // Mistar waktu sama dengan editor video.
+        val step = Ruler.step(window().coerceAtLeast(1), span, 64 * density)
+        val small = (step / 5).coerceAtLeast(1)
         paint.textSize = 10 * density
         paint.color = Color.parseColor("#8A9AAB")
-        val step = if (zoomed) 1000L else maxOf(1000L, window() / 6 / 1000 * 1000)
         var ms = 0L
         while (ms <= window()) {
             val x = xOf(ms)
-            canvas.drawRect(x, ruler - 5 * density, x + density, ruler, paint)
-            canvas.drawText("${ms / 1000}d", x + 2 * density, ruler - 6 * density, paint)
-            ms += step
+            val major = ms % step == 0L
+            canvas.drawRect(x, 0f, x + density, (if (major) 5 else 3) * density, paint)
+            if (major) {
+                val text = CutList.time(ms)
+                val half = paint.measureText(text) / 2
+                canvas.drawText(text, x.coerceIn(label + half, maxOf(label + half, width - half)), ruler - 3 * density, paint)
+            }
+            ms += small
         }
         paint.color = Color.parseColor("#DCE7F2")
         paint.textSize = 11 * density
@@ -161,6 +190,17 @@ class FlowTimelineView(context: Context) : View(context) {
             paint.color = Color.parseColor("#DCE7F2")
             paint.textSize = 11 * density
             canvas.drawText(lane.name, 6 * density, middle, paint)
+            if (hasDot(lane.kind)) {
+                val on = when (lane.kind) {
+                    ClipFlow.THUMB -> hasImage
+                    ClipFlow.HOOK -> flow.hook != ClipFlow.HOOK_OFF
+                    else -> flow.closing
+                }
+                val dot = if (on) trackOn else trackOff
+                val half = minOf(28 * density, row) / 2
+                dot.setBounds((dotX - half).toInt(), (top + row / 2 - half).toInt(), (dotX + half).toInt(), (top + row / 2 + half).toInt())
+                dot.draw(canvas)
+            }
             // Teks wajib dan subtitle mengikuti video (dan cuplikan), tanpa gambar awal.
             val block = if (lane.kind < 0) ClipFlow.Block(lane.kind, flow.insertMs(hasImage), total())
             else blocks.firstOrNull { it.kind == lane.kind } ?: return@forEachIndexed
@@ -191,6 +231,11 @@ class FlowTimelineView(context: Context) : View(context) {
         canvas.save()
         canvas.clipRect(label, 0f, width.toFloat(), height.toFloat())
         drawMarks(canvas)
+        if (playhead >= 0 && playhead <= window()) {
+            paint.color = Color.RED
+            val x = xOf(playhead)
+            canvas.drawRect(x - density, 0f, x + density, height.toFloat(), paint)
+        }
         canvas.restore()
     }
 
@@ -245,7 +290,7 @@ class FlowTimelineView(context: Context) : View(context) {
                 val dx = event.x - downX
                 if (!dragged && abs(dx) <= slop) return true
                 dragged = true
-                val delta = (dx / (width - label - 12 * density) * frozen).toLong() / 100 * 100
+                val delta = (dx / span * frozen).toLong() / 100 * 100
                 draft = FlowPlan.drag(list[mark], markMode, delta)
                 invalidate()
             }
@@ -272,6 +317,7 @@ class FlowTimelineView(context: Context) : View(context) {
             downY = event.y
             scrollFrom = scroll
             scrolling = false
+            seeking = false
         }
         if (!locked && touchMark(event)) return true
         when (event.actionMasked) {
@@ -281,6 +327,23 @@ class FlowTimelineView(context: Context) : View(context) {
                 downX = event.x
                 start = flow
                 dragged = false
+                // Titik hijau: nyala-matikan lajur.
+                if (lane != null && hasDot(lane.kind) && abs(event.x - dotX) < 16 * density) {
+                    held = -1
+                    onToggle(lane.kind)
+                    return true
+                }
+                // Mistar atau tempat kosong: pindah waktu.
+                val onBlock = lane != null && flow.blocks(length, hasImage)
+                    .any { it.kind == lane.kind && it.kind != ClipFlow.VIDEO && event.x >= edges(it).first - 8 * density && event.x <= edges(it).second + 8 * density }
+                if (!locked && event.x >= label && (event.y < ruler || !onBlock)) {
+                    seeking = true
+                    if (event.y < ruler) {
+                        held = -1
+                        onSeek(timeAt(event.x))
+                        return true
+                    }
+                }
                 if (held == TEXT || held >= 0 && flow.blocks(length, hasImage).any { it.kind == held }) {
                     selectedMark = -1
                     selected = held
@@ -291,6 +354,10 @@ class FlowTimelineView(context: Context) : View(context) {
             MotionEvent.ACTION_MOVE -> {
                 val dx = event.x - downX
                 val dy = event.y - downY
+                if (seeking && downY < ruler) {
+                    onSeek(timeAt(event.x))
+                    return true
+                }
                 // Geser tegak = menggulir lajur, selama belum sedang menarik blok.
                 if (deck && !dragged && (scrolling || abs(dy) > slop && abs(dy) > abs(dx))) {
                     scrolling = true
@@ -302,7 +369,7 @@ class FlowTimelineView(context: Context) : View(context) {
                 if (locked || held < 0 || held == ClipFlow.VIDEO) return true
                 if (!dragged && abs(dx) <= slop) return true
                 dragged = true
-                val delta = (dx / (width - label - 12 * density) * window()).toLong()
+                val delta = (dx / span * window()).toLong()
                 fun part(value: Long) = ((value + 50) / 100 * 100).coerceIn(ClipFlow.MIN_PART, ClipFlow.MAX_PART)
                 flow = when (held) {
                     ClipFlow.THUMB -> start.copy(
@@ -313,6 +380,7 @@ class FlowTimelineView(context: Context) : View(context) {
                 }
             }
             MotionEvent.ACTION_UP -> if (dragged) onChange(flow)
+                else if (seeking && !scrolling && downY >= ruler) onSeek(timeAt(event.x))
             MotionEvent.ACTION_CANCEL -> flow = start
         }
         return true

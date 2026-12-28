@@ -50,8 +50,42 @@ class FlowSection(
             show(timeline.selected)
         }
         timeline.onMarks = { saveMarks(it) }
+        timeline.onToggle = { toggle(it) }
         build()
     }
+
+    private var lastHook = ClipFlow.HOOK_TEXT
+
+    /** Titik hijau di trek: hook dan penutup nyala-mati; gambar awal dipilih kalau belum ada. */
+    private fun toggle(kind: Int) {
+        when (kind) {
+            ClipFlow.THUMB -> if (ClipFlowStore.images(activity).isEmpty()) pickImage() else show(kind)
+            ClipFlow.HOOK -> if (flow.hook == ClipFlow.HOOK_OFF) apply(flow.copy(hook = lastHook)) else {
+                lastHook = flow.hook
+                preview.cover = null
+                apply(flow.copy(hook = ClipFlow.HOOK_OFF))
+            }
+            ClipFlow.CLOSING -> {
+                preview.cover = null
+                apply(flow.copy(closing = !flow.closing))
+            }
+        }
+    }
+
+    /** Waktu di dalam isi klip dipindah ke waktu hasil render (sesudah gambar sisipan dan cuplikan). */
+    private fun offset() = flow.insertMs(ClipFlowStore.images(activity).isNotEmpty()) + flow.teaserMs(length())
+
+    fun sampleLength() = length()
+
+    /** Gerakkan garis putar; [inside] waktu di dalam klip. Mengembalikan tulisan waktunya. */
+    fun showPosition(inside: Long): String {
+        val total = offset() + length()
+        val at = if (inside in 0..length()) inside + offset() else -1L
+        timeline.playhead = at
+        return CutList.time(maxOf(0L, at)) + " / " + CutList.time(total)
+    }
+
+    fun insideAt(result: Long) = (result - offset()).coerceIn(0L, length())
 
     /** Baca ulang sesudah urungkan atau ulangi. */
     fun reload() {
