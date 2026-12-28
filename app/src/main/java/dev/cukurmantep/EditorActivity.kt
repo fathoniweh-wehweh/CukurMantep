@@ -143,7 +143,7 @@ class EditorActivity : Activity() {
         monitor.text = "Durasi $time \u00b7 Aset ${(bytes / 1_000_000.0).toInt()} MB\nHasil full render \u00b1${output.toInt()} MB"
     }
 
-    /** Rentang blok yang dipilih di Video 1; klip gabungan dihitung satu blok. */
+    /** Rentang klip yang dipilih di Video 1. */
     private fun blockRange(): LongRange? {
         if (selected !in history.parts.indices) return null
         val block = EditParts.block(history.parts, selected)
@@ -160,7 +160,6 @@ class EditorActivity : Activity() {
     private lateinit var clipsButton: Button
     private lateinit var partButton: Button
     private lateinit var cutButton: Button
-    private var joining = false
     private lateinit var flowButton: Button
     /** Trek yang sedang dipakai fitur Per bagian. */
     private var partRow = Layers.VIDEO
@@ -606,8 +605,7 @@ class EditorActivity : Activity() {
             EditParts.resize(history.parts, i, start, end, timeline.sourceEnds.getOrElse(i) { 0L })?.let { edit(it, "") }
         }
 
-        timeline.onPickClip = pick@{ row, key ->
-            if (joining) return@pick
+        timeline.onPickClip = { row, key ->
             // Satu layar bagi hanya dari satu trek.
             if (row != pickRow) timeline.clipPicks = emptyList()
             pickRow = row
@@ -905,7 +903,8 @@ class EditorActivity : Activity() {
         var parts = emptyList<EditParts.Part>()
         if (video != null) {
             if (prefs.getString(KEY_EDIT_VIDEO, null) == uri.toString()) {
-                parts = EditParts.parse(prefs.getString(KEY_PARTS, "").orEmpty())
+                // Gabungan klip sudah tidak ada; gabungan lama di proyek dilepas.
+                parts = EditParts.parse(prefs.getString(KEY_PARTS, "").orEmpty()).map { it.copy(group = 0) }
                 // Bagian dari video yang sudah tidak bisa dibaca dibuang.
                 val readable = sources.indices.filter { durationOf(sources[it]) > 0 }.toSet()
                 parts = parts.filter { it.source in readable }
@@ -2102,8 +2101,6 @@ class EditorActivity : Activity() {
 
     /** Buka pengaturan di bilah kanan; ketuk tombol yang sama sekali lagi untuk menutupnya. */
     private fun openRight(which: Int) {
-        // Pindah panel membatalkan pemilihan gabung.
-        if (joining) setPicking(false)
         resultsHidden = !resultsHidden && rightTool == which
         rightTool = which
         // Satu fitur aktif: matikan sorotan fitur di sisi kiri.
@@ -2494,7 +2491,6 @@ class EditorActivity : Activity() {
 
     private fun toggleSplit() {
         if (ExportState.running) return
-        if (joining) setPicking(false)
         if (!timeline.picking) {
             // Klip yang sudah dibagi: tekan sekali untuk membuka pengaturannya lagi.
             val open = !resultsHidden && rightTool == SPLIT
@@ -2531,8 +2527,7 @@ class EditorActivity : Activity() {
         if (picks.size < 2) return setPicking(false)
         AlertDialog.Builder(this)
             .setTitle("${picks.size} klip dipilih")
-            .setPositiveButton("Gabung klip") { _, _ -> finishSplit(EditParts.join(history.parts, picks), "Klip tidak bisa digabung.") }
-            .setNeutralButton("Split (layar bagi)") { _, _ ->
+            .setPositiveButton("Split (layar bagi)") { _, _ ->
                 finishSplit(
                     EditParts.splitScreen(history.parts, picks),
                     "Pilih minimal dua klip.",
@@ -2555,34 +2550,10 @@ class EditorActivity : Activity() {
     /** Sambungan panel Potong dengan editor ini. */
     private val cutPanel: CutPanel by lazy {
         CutPanel(this, object : CutPanel.Host {
-            override val joining get() = this@EditorActivity.joining
-            override val picked get() = picks.size
-            override val inGroup get() = (history.parts.getOrNull(selected)?.group ?: 0) != 0
-
             override fun cutAtPlayhead() {
                 if (ExportState.running || cutClip()) return
                 edit(EditParts.split(history.parts, position()), "Terlalu dekat dengan ujung bagian.")
                 timeline.reveal(Layers.VIDEO)
-            }
-
-            override fun startJoin() {
-                if (ExportState.running) return
-                if (history.parts.size < 2) return toast("Butuh minimal dua potongan.")
-                player.pause()
-                setPicking(true, join = true)
-            }
-
-            override fun finishJoin() {
-                if (ExportState.running) return
-                if (picks.size < 2) return toast("Pilih minimal dua potongan.")
-                finishSplit(EditParts.join(history.parts, picks), "Potongan tidak bisa digabung.")
-            }
-
-            override fun cancelJoin() = setPicking(false)
-
-            override fun unjoin() {
-                if (!ExportState.running) edit(EditParts.unjoin(history.parts, selected), "")
-                refreshResults()
             }
 
             override fun cutEvery(seconds: Int) {
@@ -2609,17 +2580,16 @@ class EditorActivity : Activity() {
         toast("$made titik dibelah. Bisa diurungkan.")
     }
 
-    private fun setPicking(on: Boolean, join: Boolean = false) {
-        joining = on && join
+    private fun setPicking(on: Boolean) {
         picks = emptyList()
         timeline.clipPicks = emptyList()
         timeline.picking = on
         timeline.picks = picks
         timeline.invalidate()
-        dark(splitButton, on && !join)
+        dark(splitButton, on)
         splitButton.textSize = if (deckState.free) thumbDp(resources.configuration) / 6f else 9f
         if (on) {
-            rightTool = if (join) CUT_PANEL else SPLIT
+            rightTool = SPLIT
             resultsHidden = false
             timeline.reveal(Layers.VIDEO)
         }
@@ -2641,10 +2611,6 @@ class EditorActivity : Activity() {
         }
         val at = selected
         val part = history.parts.getOrNull(at)
-        if (part != null && part.group != 0) {
-            box.addView(label("Klip ${at + 1} bagian dari gabungan."))
-            box.addView(button("Lepas gabungan") { edit(EditParts.unjoin(history.parts, at), "") })
-        }
         val images = imageGroup()
         val video = part != null && part.cells.isNotEmpty()
         if (video && images.isNotEmpty()) {

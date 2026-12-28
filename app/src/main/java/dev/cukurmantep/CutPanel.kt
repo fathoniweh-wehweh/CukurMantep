@@ -18,16 +18,7 @@ class CutPanel(
     private val button: (String, () -> Unit) -> Button,
 ) {
     interface Host {
-        /** Sedang memilih potongan untuk digabung. */
-        val joining: Boolean
-        val picked: Int
-        /** Potongan terpilih bagian dari gabungan. */
-        val inGroup: Boolean
         fun cutAtPlayhead()
-        fun startJoin()
-        fun finishJoin()
-        fun cancelJoin()
-        fun unjoin()
         fun cutEvery(seconds: Int)
         fun cutByList(text: String)
     }
@@ -37,16 +28,7 @@ class CutPanel(
     private var list = ""
 
     fun fill(box: LinearLayout) {
-        if (host.joining) {
-            box.addView(label("Ketuk potongan di Video 1 sesuai urutan. Ketuk lagi untuk batal pilih."))
-            box.addView(label("Terpilih: ${host.picked}"))
-            box.addView(button("Gabung") { host.finishJoin() })
-            box.addView(button("Batal") { host.cancelJoin() })
-            return
-        }
         box.addView(button("Potong di garis merah") { host.cutAtPlayhead() })
-        box.addView(button("Gabungkan potongan") { host.startJoin() })
-        if (host.inGroup) box.addView(button("Lepas gabungan") { host.unjoin() })
 
         box.addView(label("Auto cutting (rekaman tetap utuh, hanya dibelah)"))
         box.addView(label("Potong rata tiap (detik):"))
