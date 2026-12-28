@@ -39,6 +39,7 @@ import dev.cukurmantep.plan.AudioCut
 import dev.cukurmantep.plan.CameraMotion
 import dev.cukurmantep.plan.EditCanvas
 import dev.cukurmantep.plan.EditDeck
+import dev.cukurmantep.plan.AutoCut
 import dev.cukurmantep.plan.EditParts
 import dev.cukurmantep.plan.FlowPlan
 import dev.cukurmantep.plan.SplitLayout
@@ -158,6 +159,8 @@ class EditorActivity : Activity() {
     private lateinit var exportButton: Button
     private lateinit var clipsButton: Button
     private lateinit var partButton: Button
+    private lateinit var cutButton: Button
+    private var joining = false
     private lateinit var flowButton: Button
     /** Trek yang sedang dipakai fitur Per bagian. */
     private var partRow = Layers.VIDEO
@@ -534,12 +537,7 @@ class EditorActivity : Activity() {
             it.minHeight = 0
             it.minimumHeight = 0
         }
-        val cutButton = act("Potong", R.drawable.ed_scissors) {
-            if (!cutClip()) {
-                edit(EditParts.split(history.parts, position()), "Terlalu dekat dengan ujung bagian.")
-                timeline.reveal(Layers.VIDEO)
-            }
-        }
+        cutButton = act("Potong", R.drawable.ed_scissors) { openRight(CUT) }
         splitButton = act("Split", R.drawable.ed_split) { toggleSplit() }
         colorButton = act("Nuansa", R.drawable.ed_color) { openRight(COLOR) }
         clipsButton = act("Clip render", R.drawable.ed_render_clip) { openRight(CLIP_RENDER) }
@@ -608,7 +606,8 @@ class EditorActivity : Activity() {
             EditParts.resize(history.parts, i, start, end, timeline.sourceEnds.getOrElse(i) { 0L })?.let { edit(it, "") }
         }
 
-        timeline.onPickClip = { row, key ->
+        timeline.onPickClip = pick@{ row, key ->
+            if (joining) return@pick
             // Satu layar bagi hanya dari satu trek.
             if (row != pickRow) timeline.clipPicks = emptyList()
             pickRow = row
@@ -2103,6 +2102,8 @@ class EditorActivity : Activity() {
 
     /** Buka pengaturan di bilah kanan; ketuk tombol yang sama sekali lagi untuk menutupnya. */
     private fun openRight(which: Int) {
+        // Pindah panel membatalkan pemilihan gabung.
+        if (joining) setPicking(false)
         resultsHidden = !resultsHidden && rightTool == which
         rightTool = which
         // Satu fitur aktif: matikan sorotan fitur di sisi kiri.
@@ -2391,7 +2392,7 @@ class EditorActivity : Activity() {
         timeline.invalidate()
         for ((b, which) in listOf(
             colorButton to COLOR, adjustButton to ADJUST, clipsButton to CLIP_RENDER, exportButton to FULL_RENDER,
-            partButton to PART,
+            partButton to PART, cutButton to CUT,
         )) {
             dark(b, !resultsHidden && rightTool == which)
             b.textSize = if (deckState.free) thumbDp(resources.configuration) / 6f else 9f
@@ -2436,6 +2437,7 @@ class EditorActivity : Activity() {
             rightTool == ADJUST -> clipPanel()
             rightTool == PART -> partPanel()
             rightTool == FLOW -> flowPanel()
+            rightTool == CUT -> cutPanel.fill(box)
             rightTool == COLOR -> colorPanel()
             else -> splitSettings(box)
         }
@@ -2492,6 +2494,7 @@ class EditorActivity : Activity() {
 
     private fun toggleSplit() {
         if (ExportState.running) return
+        if (joining) setPicking(false)
         if (!timeline.picking) {
             // Klip yang sudah dibagi: tekan sekali untuk membuka pengaturannya lagi.
             val open = !resultsHidden && rightTool == SPLIT
@@ -2549,16 +2552,74 @@ class EditorActivity : Activity() {
         seek(EditParts.offset(history.parts, at))
     }
 
-    private fun setPicking(on: Boolean) {
+    /** Sambungan panel Potong dengan editor ini. */
+    private val cutPanel: CutPanel by lazy {
+        CutPanel(this, object : CutPanel.Host {
+            override val joining get() = this@EditorActivity.joining
+            override val picked get() = picks.size
+            override val inGroup get() = (history.parts.getOrNull(selected)?.group ?: 0) != 0
+
+            override fun cutAtPlayhead() {
+                if (ExportState.running || cutClip()) return
+                edit(EditParts.split(history.parts, position()), "Terlalu dekat dengan ujung bagian.")
+                timeline.reveal(Layers.VIDEO)
+            }
+
+            override fun startJoin() {
+                if (ExportState.running) return
+                if (history.parts.size < 2) return toast("Butuh minimal dua potongan.")
+                player.pause()
+                setPicking(true, join = true)
+            }
+
+            override fun finishJoin() {
+                if (ExportState.running) return
+                if (picks.size < 2) return toast("Pilih minimal dua potongan.")
+                finishSplit(EditParts.join(history.parts, picks), "Potongan tidak bisa digabung.")
+            }
+
+            override fun cancelJoin() = setPicking(false)
+
+            override fun unjoin() {
+                if (!ExportState.running) edit(EditParts.unjoin(history.parts, selected), "")
+                refreshResults()
+            }
+
+            override fun cutEvery(seconds: Int) {
+                if (seconds < 1) return toast("Isi detiknya, minimal 1.")
+                autoCut(AutoCut.even(EditParts.total(history.parts), seconds * 1000L))
+            }
+
+            override fun cutByList(text: String) {
+                val points = AutoCut.fromList(text, EditParts.total(history.parts))
+                    ?: return toast("Tulis seperti: 00:00-01:00 | judul")
+                autoCut(points)
+            }
+        }, ::label, ::button)
+    }
+
+    private fun autoCut(points: List<Long>) {
+        if (ExportState.running) return
+        if (points.size > AutoCut.MAX_POINTS) return toast("Terlalu banyak potongan. Perbesar jaraknya.")
+        val (next, made) = AutoCut.apply(history.parts, points)
+        if (made == 0) return toast("Tidak ada titik yang bisa dibelah di video ini.")
+        change(next)
+        timeline.reveal(Layers.VIDEO)
+        refreshResults()
+        toast("$made titik dibelah. Bisa diurungkan.")
+    }
+
+    private fun setPicking(on: Boolean, join: Boolean = false) {
+        joining = on && join
         picks = emptyList()
         timeline.clipPicks = emptyList()
         timeline.picking = on
         timeline.picks = picks
         timeline.invalidate()
-        dark(splitButton, on)
+        dark(splitButton, on && !join)
         splitButton.textSize = if (deckState.free) thumbDp(resources.configuration) / 6f else 9f
         if (on) {
-            rightTool = SPLIT
+            rightTool = if (join) CUT else SPLIT
             resultsHidden = false
             timeline.reveal(Layers.VIDEO)
         }
@@ -2932,6 +2993,7 @@ class EditorActivity : Activity() {
         const val CLIP_RENDER = 12
         const val PART = 13
         const val FLOW = 14
+        const val CUT = 15
         const val KEY_PARTS = "edit_parts"
         const val KEY_EDIT_VIDEO = "edit_video"
         const val REQUEST_VIDEO = 2001
