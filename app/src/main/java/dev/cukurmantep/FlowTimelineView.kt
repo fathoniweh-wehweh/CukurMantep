@@ -56,11 +56,11 @@ class FlowTimelineView(context: Context) : View(context) {
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val density = resources.displayMetrics.density
-    private val label = 76 * density
-    private val ruler = 18 * density
+    private val label get() = (if (deck && width >= 500 * density) 128 else 76) * density
+    private val ruler = 20 * density
     private var row = 22 * density
     private val head = 20 * density
-    private val top get() = ruler + if (marks != null) head else 0f
+    private val lanesTop get() = ruler + if (marks != null) head else 0f
     private var mark = -1
     private var markMode = 0
     private var draft: FlowPlan.Mark? = null
@@ -70,14 +70,30 @@ class FlowTimelineView(context: Context) : View(context) {
 
     private class Lane(val name: String, val kind: Int, val color: String)
 
+    // Tiga lajur teratas adalah yang bisa diatur; sisanya digulir, seperti editor video.
     private val lanes = listOf(
         Lane("Gambar", ClipFlow.THUMB, "#2B5C8A"),
         Lane("Hook", ClipFlow.HOOK, "#C2185B"),
+        Lane("Penutup", ClipFlow.CLOSING, "#6A3D7A"),
+        Lane("Video", ClipFlow.VIDEO, "#0F6E66"),
         Lane("Teks wajib", TEXT, "#7A5E1C"),
         Lane("Subtitle", -1, "#8A7A20"),
-        Lane("Video", ClipFlow.VIDEO, "#0F6E66"),
-        Lane("Penutup", ClipFlow.CLOSING, "#6A3D7A"),
     )
+
+    /** true = tinggi lajur sama dengan editor video (tiga terlihat, sisanya digulir). */
+    var deck = false
+    /** Tulisan waktu di pojok kiri atas. */
+    var clock = ""
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    private var scroll = 0f
+    private var downY = 0f
+    private var scrollFrom = 0f
+    private var scrolling = false
 
     private var held = -1
     private var downX = 0f
@@ -92,9 +108,10 @@ class FlowTimelineView(context: Context) : View(context) {
         setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), height)
     }
 
-    /** Tinggi lajur mengikuti ruang yang ada. */
     private fun fitRows() {
-        row = ((height - top) / lanes.size).coerceAtLeast(1f)
+        row = if (deck) maxOf((height - lanesTop) / 3, 28 * density) else (height - lanesTop) / lanes.size
+        row = row.coerceAtLeast(1f)
+        scroll = scroll.coerceIn(0f, maxOf(0f, row * lanes.size - (height - lanesTop)))
     }
 
     private fun total() = flow.total(length, hasImage)
@@ -127,42 +144,52 @@ class FlowTimelineView(context: Context) : View(context) {
             canvas.drawText("${ms / 1000}d", x + 2 * density, ruler - 6 * density, paint)
             ms += step
         }
+        paint.color = Color.parseColor("#DCE7F2")
+        paint.textSize = 11 * density
+        canvas.drawText(clock, 6 * density, 13 * density, paint)
         val blocks = flow.blocks(length, hasImage)
         canvas.save()
-        canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
+        canvas.clipRect(0f, lanesTop, width.toFloat(), height.toFloat())
         lanes.forEachIndexed { i, lane ->
-            val top = this.top + i * row
+            val top = lanesTop + i * row - scroll
+            val middle = top + row / 2 + 4 * density
+            val chosen = lane.kind != -1 && lane.kind == selected && selectedMark < 0
+            paint.color = Color.parseColor(if (chosen) "#0F4F4A" else "#1C2733")
+            canvas.drawRect(0f, top, label, top + row, paint)
             paint.color = Color.parseColor("#2A3947")
             canvas.drawRect(0f, top + row - density, width.toFloat(), top + row, paint)
             paint.color = Color.parseColor("#DCE7F2")
             paint.textSize = 11 * density
-            canvas.drawText(lane.name, 6 * density, top + row / 2 + 4 * density, paint)
+            canvas.drawText(lane.name, 6 * density, middle, paint)
             // Teks wajib dan subtitle mengikuti video (dan cuplikan), tanpa gambar awal.
             val block = if (lane.kind < 0) ClipFlow.Block(lane.kind, flow.insertMs(hasImage), total())
             else blocks.firstOrNull { it.kind == lane.kind } ?: return@forEachIndexed
             if (block.start > window()) return@forEachIndexed
             val (left, right) = edges(block)
             paint.color = Color.parseColor(lane.color)
-            canvas.drawRect(left, top + 3 * density, right, top + row - 4 * density, paint)
-            if (lane.kind != -1 && lane.kind == selected && selectedMark < 0) {
+            canvas.drawRect(left, top + 4 * density, right, top + row - 5 * density, paint)
+            if (chosen) {
                 paint.color = Color.WHITE
-                canvas.drawRect(left, top + 3 * density, right, top + 5 * density, paint)
-                canvas.drawRect(left, top + row - 6 * density, right, top + row - 4 * density, paint)
+                canvas.drawRect(left, top + 4 * density, right, top + 6 * density, paint)
+                canvas.drawRect(left, top + row - 7 * density, right, top + row - 5 * density, paint)
             }
             paint.color = Color.WHITE
-            paint.textSize = 10 * density
+            paint.textSize = 11 * density
             if (lane.kind >= 0) {
                 val name = if (lane.kind == ClipFlow.VIDEO) "isi klip" else time(block.end - block.start)
                 val room = right - left
                 val x = if (room > paint.measureText(name) + 8 * density) left + 4 * density else right + 4 * density
-                canvas.drawText(name, x, top + row / 2 + 3 * density, paint)
+                canvas.drawText(name, x, middle, paint)
             }
             // Gagang tarik.
             if (!locked && lane.kind >= 0 && lane.kind != ClipFlow.VIDEO) {
                 val x = if (lane.kind == ClipFlow.CLOSING) left else right
-                canvas.drawRect(x - 3 * density, top + 2 * density, x + 3 * density, top + row - 3 * density, paint)
+                canvas.drawRect(x - 3 * density, top + 3 * density, x + 3 * density, top + row - 4 * density, paint)
             }
         }
+        canvas.restore()
+        canvas.save()
+        canvas.clipRect(label, 0f, width.toFloat(), height.toFloat())
         drawMarks(canvas)
         canvas.restore()
     }
@@ -240,11 +267,16 @@ class FlowTimelineView(context: Context) : View(context) {
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         fitRows()
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) parent.requestDisallowInterceptTouchEvent(true)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            parent.requestDisallowInterceptTouchEvent(true)
+            downY = event.y
+            scrollFrom = scroll
+            scrolling = false
+        }
         if (!locked && touchMark(event)) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                val lane = if (event.y < top) null else lanes.getOrNull(((event.y - top) / row).toInt())
+                val lane = if (event.y < lanesTop) null else lanes.getOrNull(((event.y - lanesTop + scroll) / row).toInt())
                 held = lane?.kind ?: -1
                 downX = event.x
                 start = flow
@@ -257,8 +289,17 @@ class FlowTimelineView(context: Context) : View(context) {
                 } else held = -1
             }
             MotionEvent.ACTION_MOVE -> {
-                if (locked || held < 0 || held == ClipFlow.VIDEO) return true
                 val dx = event.x - downX
+                val dy = event.y - downY
+                // Geser tegak = menggulir lajur, selama belum sedang menarik blok.
+                if (deck && !dragged && (scrolling || abs(dy) > slop && abs(dy) > abs(dx))) {
+                    scrolling = true
+                    scroll = scrollFrom - dy
+                    fitRows()
+                    invalidate()
+                    return true
+                }
+                if (locked || held < 0 || held == ClipFlow.VIDEO) return true
                 if (!dragged && abs(dx) <= slop) return true
                 dragged = true
                 val delta = (dx / (width - label - 12 * density) * window()).toLong()
