@@ -107,6 +107,13 @@ class LayoutActivity : Activity() {
             setIcon(this, icon, 18)
         }
         playButton = control("Putar", R.drawable.ik_play) { if (player.playWhenReady) player.pause() else player.play() }
+        var volume = 100
+        lateinit var sound: Button
+        sound = control("Suara 100", R.drawable.ik_music) {
+            volume = if (volume == 0) 100 else volume - 25
+            player.volume = volume / 100f
+            sound.text = "Suara $volume"
+        }
         transport = LinearLayout(this).apply {
             setBackgroundColor(PANEL_DARK)
             val items = listOf(
@@ -119,6 +126,7 @@ class LayoutActivity : Activity() {
                 },
                 control("+5 dtk", R.drawable.ik_next_frame) { player.seekTo(player.currentPosition + 5000) },
                 control("Cepat", R.drawable.ik_speed_up) { change(1) },
+                sound,
             )
             val tall = Ui.dp(this@LayoutActivity, 38)
             for (b in items) addView(b, LinearLayout.LayoutParams(0, tall, 1f).apply { setMargins(2, 2, 2, 2) })
@@ -375,8 +383,22 @@ class LayoutActivity : Activity() {
             })
         }
         showMode()
+        val backs = ArrayList<Button>()
+        fun showBack() = backs.forEachIndexed { i, b -> Ui.style(b, main = i == Backdrop.kind(this)); b.textSize = 13f }
+        Backdrop.NAMES.forEachIndexed { i, name ->
+            backs.add(button(name) {
+                Backdrop.setKind(this, i)
+                showBack()
+                if (i == Backdrop.PHOTO) pick(REQUEST_BACKDROP)
+            })
+        }
+        showBack()
+        val backBox = column(
+            label("Latar (hanya untuk 9:16 utuh). Terlihat di hasil render, belum di pratinjau."),
+            *backs.toTypedArray(),
+        )
         sections["Bingkai"] = column(
-            heading("Bingkai"), column(*modes.toTypedArray()), positionBox,
+            heading("Bingkai"), column(*modes.toTypedArray()), positionBox, backBox,
             label("Geser teks atau gambar di video dengan jari untuk mengatur letaknya."),
         )
         sections["Subtitle"] = styleSection("Subtitle", SubtitleStyle.SUBTITLE)
@@ -693,6 +715,11 @@ class LayoutActivity : Activity() {
         val many = data.clipData
         val picked = if (many != null) (0 until many.itemCount).map { many.getItemAt(it).uri }
         else listOfNotNull(data.data)
+        if (requestCode == REQUEST_BACKDROP) {
+            val uri = picked.firstOrNull() ?: return
+            toast(if (Backdrop.savePhoto(this, uri)) "Foto latar tersimpan." else "Foto tidak bisa dibaca.")
+            return
+        }
         if (requestCode == REQUEST_FLOW_IMAGE) {
             val failed = picked.count { ClipFlowStore.addImage(this, it) == null }
             if (failed > 0) toast("$failed file bukan gambar yang bisa dibaca.")
@@ -950,6 +977,7 @@ class LayoutActivity : Activity() {
 
     private companion object {
         const val REQUEST_ASSET = 2002
+        const val REQUEST_BACKDROP = 2010
         const val REQUEST_FLOW_IMAGE = 2003
         const val MAX_CHARS = 60_000
         const val LOST = "(file tidak bisa dibuka)"

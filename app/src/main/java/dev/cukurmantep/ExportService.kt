@@ -733,7 +733,15 @@ class ExportService : Service() {
         val mode = FrameSettings.mode(this)
         if (mode == Framing.ORIGINAL) return emptyList()
         val fit = Presentation.createForWidthAndHeight(Framing.WIDTH, Framing.HEIGHT, Presentation.LAYOUT_SCALE_TO_FIT)
-        if (mode == Framing.FIT) return listOf(fit)
+        if (mode == Framing.FIT) {
+            val shape = videoRatio()
+            if (Backdrop.kind(this) == Backdrop.VIDEO) return listOf(Backdrop.BlurredVideo())
+            val photo = Backdrop.photo(this)
+            if (Backdrop.kind(this) == Backdrop.PHOTO && photo != null && shape > 0f) {
+                return listOf(fit, OverlayEffect(listOf(Backdrop.Photo(photo, shape))))
+            }
+            return listOf(fit)
+        }
         val ratio = videoRatio()
         if (ratio <= 0f) return listOf(fit)
         val area = Framing.cropArea(ratio, FrameSettings.position(this) / 100f)
