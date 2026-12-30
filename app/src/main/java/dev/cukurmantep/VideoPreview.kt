@@ -40,6 +40,11 @@ object FrameSettings {
 
 /** Video dalam bingkai hasil, dengan gambar dan teks tempelan. Dipakai layar tata letak dan potong. */
 class VideoPreview(context: Context) : FrameLayout(context) {
+    private companion object {
+        const val MIN_VIEW = 0.3f
+        const val MAX_VIEW = 4f
+    }
+
     val texture = TextureView(context)
     val extras = LayerPreview(context)
     val cells = SplitPreview(context)
@@ -175,14 +180,93 @@ class VideoPreview(context: Context) : FrameLayout(context) {
 
     /** Putar, balik, dan warna bagian yang sedang tampil (hanya pratinjau). */
     private var form = dev.cukurmantep.plan.EditParts.Look()
-    var shownWidth = 0
-        private set
-    var shownHeight = 0
-        private set
-    val frameWidth get() = stage.width
-    val frameHeight get() = stage.height
-    val centerX get() = stage.left + stage.width / 2f
-    val centerY get() = stage.top + stage.height / 2f
+    private var videoWidthShown = 0
+    private var videoHeightShown = 0
+    // Ukuran dan titik tengah seperti yang terlihat, sesudah tampilan diperbesar atau dikecilkan.
+    val shownWidth get() = (videoWidthShown * viewZoom).toInt()
+    val shownHeight get() = (videoHeightShown * viewZoom).toInt()
+    val frameWidth get() = (stage.width * viewZoom).toInt()
+    val frameHeight get() = (stage.height * viewZoom).toInt()
+    val centerX get() = stage.left + stage.width / 2f + panX
+    val centerY get() = stage.top + stage.height / 2f + panY
+
+    /** Editor: tampilan bisa dikecilkan, diperbesar, dan digeser. Tidak mengubah hasil render. */
+    var zoomable = false
+    /** Dipanggil setelah tampilan berubah, supaya bingkai sentuh di atasnya ikut pindah. */
+    var onViewChanged: (() -> Unit)? = null
+    private var viewZoom = 1f
+    private var panX = 0f
+    private var panY = 0f
+    private var lastX = 0f
+    private var lastY = 0f
+    private var lastSpread = 0f
+    private var forwarding = false
+
+    fun zoomView(factor: Float) {
+        viewZoom = (viewZoom * factor).coerceIn(MIN_VIEW, MAX_VIEW)
+        applyView()
+        render()
+    }
+
+    fun resetView() {
+        viewZoom = 1f
+        panX = 0f
+        panY = 0f
+        applyView()
+        render()
+    }
+
+    private fun applyView() {
+        // Sebagian video selalu tersisa di layar supaya tidak hilang karena digeser.
+        val keep = 48 * resources.displayMetrics.density
+        val limitX = ((stage.width * viewZoom + width) / 2f - keep).coerceAtLeast(0f)
+        val limitY = ((stage.height * viewZoom + height) / 2f - keep).coerceAtLeast(0f)
+        panX = panX.coerceIn(-limitX, limitX)
+        panY = panY.coerceIn(-limitY, limitY)
+        stage.scaleX = viewZoom
+        stage.scaleY = viewZoom
+        stage.translationX = panX
+        stage.translationY = panY
+        onViewChanged?.invoke()
+    }
+
+    /** Area di luar benda: geser dan cubit tampilan. Bila ada benda terpilih, cubitan tetap untuk benda itu. */
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!zoomable) return super.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) forwarding = selected != null && onMoved != null
+        if (forwarding) {
+            // Koordinat layar diubah ke koordinat video.
+            val inverse = android.graphics.Matrix()
+            stage.matrix.invert(inverse)
+            val copy = MotionEvent.obtain(event)
+            copy.offsetLocation(-stage.left.toFloat(), -stage.top.toFloat())
+            copy.transform(inverse)
+            touch(copy)
+            copy.recycle()
+            return true
+        }
+        val count = event.pointerCount
+        // Jari yang sedang diangkat tidak ikut dihitung.
+        val lifted = if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) event.actionIndex else -1
+        val fingers = (0 until count).filter { it != lifted }.take(2)
+        val x = fingers.map { event.getX(it) }.average().toFloat()
+        val y = fingers.map { event.getY(it) }.average().toFloat()
+        val apart = if (fingers.size < 2) 0f else kotlin.math.hypot(
+            event.getX(fingers[1]) - event.getX(fingers[0]), event.getY(fingers[1]) - event.getY(fingers[0]),
+        )
+        if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+            panX += x - lastX
+            panY += y - lastY
+            if (apart > 0 && lastSpread > 0) viewZoom = (viewZoom * apart / lastSpread).coerceIn(MIN_VIEW, MAX_VIEW)
+            applyView()
+        }
+        lastX = x
+        lastY = y
+        lastSpread = apart
+        // Garis kotak pilihan mengikuti ukuran tampilan.
+        if (event.actionMasked == MotionEvent.ACTION_UP) render()
+        return true
+    }
 
     /** Ukuran, sudut, posisi, dan potong tepi bagian yang sedang tampil. */
     fun shape(next: dev.cukurmantep.plan.EditParts.Look) {
@@ -243,7 +327,10 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         stage.addView(extras, LayoutParams(-1, -1))
         stage.addView(layer, LayoutParams(-1, -1))
         addView(stage, LayoutParams(-1, -1, Gravity.CENTER))
+        stage.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyView() }
         addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+            // Tampilan yang diperbesar tidak boleh menutupi tombol di sekitarnya.
+            clipBounds = Rect(0, 0, r - l, b - t)
             if (r - l != or - ol || b - t != ob - ot) post { fit() }
         }
     }
@@ -330,7 +417,8 @@ class VideoPreview(context: Context) : FrameLayout(context) {
     /** Garis bantu tengah dan kotak pilihan; hanya di pratinjau, tidak ikut dirender. */
     private fun drawSelection(canvas: Canvas, w: Int, h: Int) {
         if (onMoved == null) return
-        val d = resources.displayMetrics.density
+        // Tebal garis tetap terlihat sama walau tampilan diperbesar atau dikecilkan.
+        val d = resources.displayMetrics.density / viewZoom
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF10CBB8.toInt() }
         paint.strokeWidth = d
         if (guideX) canvas.drawLine(w / 2f, 0f, w / 2f, h.toFloat(), paint)
@@ -488,8 +576,8 @@ class VideoPreview(context: Context) : FrameLayout(context) {
             val look = form.copy(rotation = rotationStep, flip = flipped)
             placeInCell(texture, bw, bh, videoRatio, look)
             val (cw, ch) = cover(shownRatio, bw.toFloat(), bh.toFloat())
-            shownWidth = cw.toInt()
-            shownHeight = ch.toInt()
+            videoWidthShown = cw.toInt()
+            videoHeightShown = ch.toInt()
             layer.layoutParams = LayoutParams(w, h)
             frameW = w
             frameH = h
@@ -511,8 +599,8 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         texture.scaleX = if (flipped) -1f else 1f
         val position = (choice?.position ?: FrameSettings.position(context)) / 100f
         texture.translationX = if (crop && vw > w) (0.5f - position) * (vw - w) else 0f
-        shownWidth = vw
-        shownHeight = vh
+        videoWidthShown = vw
+        videoHeightShown = vh
         texture.scaleX = (if (flipped) -1f else 1f) * (if (turned) form.scaleY else form.scaleX) / 100f
         texture.scaleY = (if (turned) form.scaleX else form.scaleY) / 100f
         texture.rotation = (rotationStep + form.angle).toFloat()

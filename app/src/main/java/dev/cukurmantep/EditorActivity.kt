@@ -371,6 +371,12 @@ class EditorActivity : Activity() {
         )
         splitTouch.visibility = View.GONE
         screen.addView(splitTouch, ViewGroup.LayoutParams(-1, -1))
+        screen.zoomable = true
+        screen.onViewChanged = {
+            frame.invalidate()
+            splitTouch.invalidate()
+        }
+        addZoomButtons()
         player = ExoPlayer.Builder(this).build()
         player.setVideoTextureView(screen.texture)
         player.addListener(object : Player.Listener {
@@ -441,13 +447,17 @@ class EditorActivity : Activity() {
         iconButton(R.drawable.ic_rumah, "Home") { home() }
         iconButton(R.drawable.ed_settings, "Pengaturan") { settings() }
         // Monitor garis waktu di samping Pengaturan.
+        // Tanpa ini teks dua baris didorong turun mengikuti garis dasar tombol, lalu terpotong.
+        actions.isBaselineAligned = false
+        actions.gravity = android.view.Gravity.CENTER_VERTICAL
         monitor = TextView(this).apply {
-            textSize = 10f
+            textSize = 14f
             maxLines = 2
+            includeFontPadding = false
             gravity = android.view.Gravity.CENTER
             setTextColor(0xFFDCE7F2.toInt())
         }
-        actions.addView(monitor, LinearLayout.LayoutParams(0, tall, 1f))
+        actions.addView(monitor, LinearLayout.LayoutParams(0, -2, 1f))
         val saveButton = button("Simpan") { save(); toast("Proyek tersimpan.") }
         icon(saveButton, R.drawable.ed_save)
         slim(saveButton)
@@ -790,6 +800,25 @@ class EditorActivity : Activity() {
         setContentView(root)
     }
 
+    /** Tombol ukuran tampilan di tepi kanan pratinjau, paling atas supaya selalu bisa ditekan. */
+    private fun addZoomButtons() {
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for ((name, hint, action) in listOf(
+            Triple("+", "Perbesar tampilan") { screen.zoomView(1.25f) },
+            Triple("\u2212", "Kecilkan tampilan") { screen.zoomView(0.8f) },
+            Triple("Awal", "Tampilan awal") { screen.resetView() },
+        )) {
+            val b = button(name) { action() }
+            b.contentDescription = hint
+            slim(b)
+            b.textSize = if (name == "Awal") 11f else 18f
+            b.minWidth = 0
+            b.minimumWidth = 0
+            bar.addView(b, LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 40)).apply { setMargins(2, 2, 2, 2) })
+        }
+        screen.addView(bar, android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL))
+    }
+
     private fun place(on: Boolean) {
         placing = on
         resizing = false
@@ -797,7 +826,7 @@ class EditorActivity : Activity() {
         dark(placeButton, on)
         slim(placeButton)
         if (on) {
-            toast("Ketuk benda lalu geser. Cubit dua jari untuk ukuran.")
+            toast("Ketuk benda lalu geser atau cubit. +/\u2212 untuk ukuran tampilan.")
         }
         arrange(resources.configuration)
         updateRight()
