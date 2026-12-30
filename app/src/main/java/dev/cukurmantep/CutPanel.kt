@@ -18,7 +18,6 @@ class CutPanel(
     private val button: (String, () -> Unit) -> Button,
 ) {
     interface Host {
-        fun cutAtPlayhead()
         fun cutEvery(seconds: Int)
         fun cutByList(text: String)
     }
@@ -28,8 +27,6 @@ class CutPanel(
     private var list = ""
 
     fun fill(box: LinearLayout) {
-        box.addView(button("Potong di garis merah") { host.cutAtPlayhead() })
-
         box.addView(label("Auto cutting (rekaman tetap utuh, hanya dibelah)"))
         box.addView(label("Potong rata tiap (detik):"))
         val every = EditText(context).apply {

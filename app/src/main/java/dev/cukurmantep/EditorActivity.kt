@@ -224,6 +224,13 @@ class EditorActivity : Activity() {
         redraw()
     }
 
+    /** Potong tepat di garis merah: klip aset yang terpilih, atau video bila tidak ada. */
+    private fun cutAtPlayhead() {
+        if (ExportState.running || cutClip()) return
+        edit(EditParts.split(history.parts, position()), "Terlalu dekat dengan ujung bagian.")
+        timeline.reveal(Layers.VIDEO)
+    }
+
     /** Tombol Potong untuk klip yang terpilih; false bila tidak ada, jadi video yang dipotong. */
     private fun cutClip(): Boolean {
         val key = timeline.selectedClip ?: return false
@@ -551,7 +558,10 @@ class EditorActivity : Activity() {
             it.minHeight = 0
             it.minimumHeight = 0
         }
-        cutButton = act("Potong", R.drawable.ed_scissors) { openRight(CUT_PANEL) }
+        // Ketuk langsung memotong; tahan untuk potong otomatis.
+        cutButton = act("Potong", R.drawable.ed_scissors) { cutAtPlayhead() }
+        cutButton.setOnLongClickListener { openRight(CUT_PANEL); true }
+        timeline.onCutHead = { cutAtPlayhead() }
         splitButton = act("Split", R.drawable.ed_split) { toggleSplit() }
         colorButton = act("Nuansa", R.drawable.ed_color) { openRight(COLOR) }
         clipsButton = act("Clip render", R.drawable.ed_render_clip) { openRight(CLIP_RENDER) }
@@ -2524,12 +2534,6 @@ class EditorActivity : Activity() {
     /** Sambungan panel Potong dengan editor ini. */
     private val cutPanel: CutPanel by lazy {
         CutPanel(this, object : CutPanel.Host {
-            override fun cutAtPlayhead() {
-                if (ExportState.running || cutClip()) return
-                edit(EditParts.split(history.parts, position()), "Terlalu dekat dengan ujung bagian.")
-                timeline.reveal(Layers.VIDEO)
-            }
-
             override fun cutEvery(seconds: Int) {
                 if (seconds < 1) return toast("Isi detiknya, minimal 1.")
                 autoCut(AutoCut.even(EditParts.total(history.parts), seconds * 1000L))

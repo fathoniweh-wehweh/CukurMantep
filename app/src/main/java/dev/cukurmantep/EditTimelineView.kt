@@ -99,6 +99,9 @@ class EditTimelineView(context: Context) : View(context) {
     var sourceEnds: List<Long> = emptyList()
 
     var onSeek: (Long) -> Unit = {}
+    /** Kepala garis merah diketuk (tanpa digeser): potong di situ. */
+    var onCutHead: () -> Unit = {}
+    private var onHead = false
     var canUndo = false
     var canRedo = false
     var onUndo: () -> Unit = {}
@@ -520,7 +523,19 @@ class EditTimelineView(context: Context) : View(context) {
             }
             paint.color = Color.RED
             val x = xOf(playhead)
-            if (x >= label - density) canvas.drawRect(x - density, 0f, x + density, height - bin, paint)
+            if (x >= label - density) {
+                canvas.drawRect(x - density, 0f, x + density, height - bin, paint)
+                // Kepala garis: bulatan berikon gunting, ketuk untuk memotong.
+                if (!picking && flow == null) {
+                    canvas.drawCircle(x, 9 * density, 9 * density, paint)
+                    val scissors = context.getDrawable(R.drawable.ed_scissors)!!.mutate()
+                    scissors.setTint(Color.WHITE)
+                    scissors.setBounds(
+                        (x - 6 * density).toInt(), (3 * density).toInt(), (x + 6 * density).toInt(), (15 * density).toInt(),
+                    )
+                    scissors.draw(canvas)
+                }
+            }
         }
         drawStrip(canvas)
         if (dragging && !picking && (held == null || holdMode == 0)) drawTrashBox(canvas)
@@ -891,6 +906,7 @@ class EditTimelineView(context: Context) : View(context) {
                 downY = event.y
                 pressedRow = null
                 scrubbing = false
+                onHead = false
                 dragging = false
                 scrolling = false
                 movingRow = false
@@ -927,7 +943,9 @@ class EditTimelineView(context: Context) : View(context) {
                     postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                 } else if (event.y < header) {
                     scrubbing = true
-                    onSeek(timeAt(event.x))
+                    // Jari di kepala garis merah: tunggu dulu, ketukan memotong dan geseran memindahkan.
+                    onHead = !picking && EditParts.total(parts) > 0 && abs(event.x - xOf(playhead)) <= 18 * density
+                    if (!onHead) onSeek(timeAt(event.x))
                 }
                 invalidate()
             }
@@ -983,13 +1001,15 @@ class EditTimelineView(context: Context) : View(context) {
                     removeCallbacks(longPress)
                     scrubbing = true
                 }
-                if (scrubbing) onSeek(timeAt(event.x))
+                if (abs(event.x - downX) > slop) onHead = false
+                if (scrubbing && !onHead) onSeek(timeAt(event.x))
                 if (dragging) invalidate()
             }
             MotionEvent.ACTION_UP -> {
                 removeCallbacks(longPress)
                 val row = pressedRow
                 val clip = held
+                if (onHead) onCutHead()
                 if (clip != null && !scrolling && !scrubbing) {
                     val next = newSpan
                     // Per bagian: dijatuhkan di atas klip lain pada trek yang sama = bertukar.
