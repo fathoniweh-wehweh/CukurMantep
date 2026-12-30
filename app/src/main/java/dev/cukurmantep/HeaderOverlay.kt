@@ -33,10 +33,11 @@ class HeaderOverlay(
 
     private val style = HeaderText.style(context, textId)
     private val look = HeaderText.look(context, textId)
+    private val zoom = HeaderText.zoom(context, textId)
     private var position = OverlaySettings.Builder().build()
 
     override fun configure(videoSize: Size) {
-        val drawn = render(context, lines, videoSize.width, videoSize.height, preset, look)
+        val drawn = render(context, lines, videoSize.width, videoSize.height, preset, look, zoom)
         bitmap = drawn
         size = videoSize
         val (left, top) = place(style, drawn, videoSize.width, videoSize.height)
@@ -50,7 +51,7 @@ class HeaderOverlay(
         if (step < 0) return full
         val box = checkNotNull(size)
         if (step != lastStep || moving == null) {
-            moving = TextAnim.frame(context, anim, lines, step, full, box.width, box.height, preset, look)
+            moving = TextAnim.frame(context, anim, lines, step, full, box.width, box.height, preset, look, zoom)
             lastStep = step
         }
         return checkNotNull(moving)
@@ -75,16 +76,16 @@ class HeaderOverlay(
 
         /** [look] = pilihan gaya milik teks itu sendiri; kosong = gaya bersama. */
         fun render(
-            context: Context, lines: List<String>, videoWidth: Int, videoHeight: Int, preset: Int = 0, look: String = "",
+            context: Context, lines: List<String>, videoWidth: Int, videoHeight: Int, preset: Int = 0, look: String = "", zoom: Float = 1f,
         ): Bitmap {
             val style = SubtitleStyle.load(context, SubtitleStyle.HEADER).with(look)
             if (preset > 0) {
                 // Headline punya warna sendiri; font dan ukuran tetap bisa dipilih.
-                return if (look.isEmpty()) Headline.render(preset, lines, videoWidth, videoHeight)
-                else Headline.render(preset, lines, videoWidth, videoHeight, style.typeface(context), SubtitleStyle.SIZES[style.size].second)
+                return if (look.isEmpty()) Headline.render(preset, lines, videoWidth, videoHeight, scale = zoom)
+                else Headline.render(preset, lines, videoWidth, videoHeight, style.typeface(context), SubtitleStyle.SIZES[style.size].second * zoom)
             }
             val width = (videoWidth * 0.86f).toInt().coerceAtLeast(1)
-            val textSize = min(videoWidth, videoHeight) * 0.045f
+            val textSize = min(videoWidth, videoHeight) * 0.045f * zoom
             val parts = lines.map { style.draw(context, it, width, textSize) }
             val result = Bitmap.createBitmap(parts.maxOf { it.width }, parts.sumOf { it.height }, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(result)

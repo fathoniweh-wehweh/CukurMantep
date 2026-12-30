@@ -55,13 +55,32 @@ class VideoPreview(context: Context) : FrameLayout(context) {
     private var canvasBitmap: Bitmap? = null
 
     /** Benda yang bisa digeser, dengan cara memindahkan dan menyimpannya. */
-    private class Spot(val box: Rect, val move: (Float, Float) -> Unit, val save: () -> Unit)
+    private class Spot(
+        /** Penanda benda yang tetap sama walau gambarnya dibuat ulang. */
+        val key: String,
+        val box: Rect, val move: (Float, Float) -> Unit, val save: () -> Unit,
+        val zoom: Float = 1f,
+        /** null = ukurannya tidak bisa dicubit. */
+        val resize: ((Float) -> Unit)? = null,
+        val saveZoom: () -> Unit = {},
+    )
 
     private val spots = ArrayList<Spot>()
     private var dragged: Spot? = null
     private var grabX = 0f
     private var grabY = 0f
     private var moved = false
+    /** Benda yang diberi kotak pilihan; tetap terpilih setelah jari diangkat. */
+    private var selected: String? = null
+    private var downX = 0f
+    private var downY = 0f
+    /** Jarak dua jari saat cubitan mulai; 0 = tidak sedang mencubit. */
+    private var pinchFrom = 0f
+    private var zoomFrom = 1f
+    private var resized = false
+    private var pinched = false
+    private var guideX = false
+    private var guideY = false
     private var subtitle = SubtitleStyle.load(context)
     private var header = SubtitleStyle.load(context, SubtitleStyle.HEADER)
 
@@ -229,37 +248,101 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         }
     }
 
+    /** Satu jari memilih dan menggeser; dua jari membesarkan atau mengecilkan benda terpilih. */
     private fun touch(event: MotionEvent): Boolean {
         if (onMoved == null || frameW <= 0) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 // Yang digambar terakhir ada di paling atas.
-                val spot = spots.lastOrNull { it.box.contains(event.x.toInt(), event.y.toInt()) } ?: return false
+                val spot = spots.lastOrNull { it.box.contains(event.x.toInt(), event.y.toInt()) }
+                // Ketukan di luar benda tetap diambil selama ada pilihan, supaya cubitan di mana saja jalan.
+                if (spot == null && selected == null) return false
+                parent?.requestDisallowInterceptTouchEvent(true)
                 dragged = spot
                 moved = false
-                grabX = event.x - spot.box.exactCenterX()
-                grabY = event.y - spot.box.exactCenterY()
+                resized = false
+                pinched = false
+                pinchFrom = 0f
+                downX = event.x
+                downY = event.y
+                if (spot != null) {
+                    selected = spot.key
+                    grabX = event.x - spot.box.exactCenterX()
+                    grabY = event.y - spot.box.exactCenterY()
+                    render()
+                }
             }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (event.pointerCount != 2) return true
+                val spot = dragged ?: spots.lastOrNull { it.key == selected } ?: return true
+                if (spot.resize == null) return true
+                dragged = spot
+                pinched = true
+                pinchFrom = spread(event).coerceAtLeast(1f)
+                // Ukuran terbaru, bukan yang tercatat saat jari pertama menyentuh.
+                zoomFrom = spots.lastOrNull { it.key == spot.key }?.zoom ?: spot.zoom
+                guideX = false
+                guideY = false
+            }
+            MotionEvent.ACTION_POINTER_UP -> pinchFrom = 0f
             MotionEvent.ACTION_MOVE -> {
-                val spot = dragged ?: return false
-                moved = true
-                spot.move(
-                    ((event.x - grabX) / frameW).coerceIn(0f, 1f),
-                    ((event.y - grabY) / frameH).coerceIn(0f, 1f),
-                )
+                val spot = dragged ?: return true
+                if (pinched) {
+                    // Sisa jari setelah cubitan tidak menggeser, supaya benda tidak melompat.
+                    if (pinchFrom <= 0 || event.pointerCount < 2) return true
+                    spot.resize?.invoke(AssetLayout.pinch(zoomFrom, spread(event) / pinchFrom))
+                    resized = true
+                } else {
+                    val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+                    if (!moved && kotlin.math.hypot(event.x - downX, event.y - downY) < slop) return true
+                    moved = true
+                    val x = AssetLayout.snap(((event.x - grabX) / frameW).coerceIn(0f, 1f))
+                    val y = AssetLayout.snap(((event.y - grabY) / frameH).coerceIn(0f, 1f))
+                    guideX = x == 0.5f
+                    guideY = y == 0.5f
+                    spot.move(x, y)
+                }
                 render()
                 // Kotaknya baru, tetapi benda yang dipegang tetap sama.
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                val spot = dragged ?: return false
+                val spot = dragged
+                // Ketukan di tempat kosong melepas pilihan.
+                if (spot == null && event.actionMasked == MotionEvent.ACTION_UP) selected = null
                 dragged = null
-                if (moved) {
-                    spot.save()
-                    onMoved?.invoke()
+                pinchFrom = 0f
+                guideX = false
+                guideY = false
+                if (spot != null) {
+                    if (moved) spot.save()
+                    if (resized) spot.saveZoom()
+                    if (moved || resized) onMoved?.invoke()
                 }
+                render()
             }
         }
         return true
+    }
+
+    private fun spread(event: MotionEvent) =
+        kotlin.math.hypot(event.getX(1) - event.getX(0), event.getY(1) - event.getY(0))
+
+    /** Garis bantu tengah dan kotak pilihan; hanya di pratinjau, tidak ikut dirender. */
+    private fun drawSelection(canvas: Canvas, w: Int, h: Int) {
+        if (onMoved == null) return
+        val d = resources.displayMetrics.density
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF10CBB8.toInt() }
+        paint.strokeWidth = d
+        if (guideX) canvas.drawLine(w / 2f, 0f, w / 2f, h.toFloat(), paint)
+        if (guideY) canvas.drawLine(0f, h / 2f, w.toFloat(), h / 2f, paint)
+        val box = spots.lastOrNull { it.key == selected }?.box ?: return
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 2 * d
+        canvas.drawRect(box, paint)
+        paint.style = Paint.Style.FILL
+        for (x in intArrayOf(box.left, box.right)) for (y in intArrayOf(box.top, box.bottom)) {
+            canvas.drawCircle(x.toFloat(), y.toFloat(), 5 * d, paint)
+        }
     }
 
     private var time = 0L
@@ -269,6 +352,12 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         if (dragged != null) return
         val moved = ms != time
         time = ms
+        // Editor: video berjalan atau dipindah, kotak pilihan disembunyikan.
+        // Bingkai memutar contoh klip terus-menerus, jadi pilihannya dipertahankan.
+        if (moved && total > 0 && selected != null) {
+            selected = null
+            render()
+        }
         if (state() != onScreen || moved && typing() || gif && moved && placed.any { it.movie != null && shows(it) } || moved && fx.isNotEmpty()) render()
     }
 
@@ -475,11 +564,12 @@ class VideoPreview(context: Context) : FrameLayout(context) {
             canvas.restore()
             // Bingkai penuh tidak digeser.
             if (item.corner == Ornaments.CELL || AssetLayout.CORNERS[item.corner] == "Bingkai penuh") return
-            spots.add(Spot(target, { x, y ->
+            spots.add(Spot("gambar:${item.uri}", target, { x, y ->
                 item.corner = AssetLayout.FREE
                 item.x = x
                 item.y = y
-            }, { Ornaments.move(context, item.uri, item.x, item.y) }))
+            }, { Ornaments.move(context, item.uri, item.x, item.y) },
+                item.zoom, { item.zoom = it }, { Ornaments.setZoom(context, item.uri, item.zoom) }))
         }
         // Teks kosong = tidak ada yang tampil, sama seperti hasil render.
         val lines = HeaderLayout.lines(HeaderText.load(context), title)
@@ -494,20 +584,22 @@ class VideoPreview(context: Context) : FrameLayout(context) {
                 // Gaya sendiri: semua teks di editor, dan kutipan wajib di Bingkai.
                 val look = if (total > 0 || id != 0) HeaderText.look(context, id) else ""
                 val style = if (!own && header.position == Placement.FREE) header else HeaderText.style(context, id)
-                val text = HeaderOverlay.render(context, words, w, h, preset, look)
+                val zoom = HeaderText.zoom(context, id)
+                val text = HeaderOverlay.render(context, words, w, h, preset, look, zoom)
                 val (left, top) = HeaderOverlay.place(style, text, w, h)
-                val now = TextAnim.frame(context, HeaderText.anim(context, id), words, animStep(id), text, w, h, preset, look)
+                val now = TextAnim.frame(context, HeaderText.anim(context, id), words, animStep(id), text, w, h, preset, look, zoom)
                 val motion = textFx(id)
                 canvas.save()
                 canvas.translate(0f, motion.down * h)
                 canvas.scale(motion.scale, motion.scale, left + text.width / 2f, top + text.height / 2f)
                 canvas.drawBitmap(now, left.toFloat(), top.toFloat(), Paint().apply { alpha = (motion.alpha * 255).toInt() })
                 canvas.restore()
-                spots.add(Spot(Rect(left, top, left + text.width, top + text.height), { x, y ->
+                spots.add(Spot("teks:$id", Rect(left, top, left + text.width, top + text.height), { x, y ->
                     if (!own) header = header.copy(position = Placement.FREE, x = x, y = y)
                     else HeaderText.setPosition(context, id, x, y)
                     // Gambar teks membaca gaya tersimpan; posisi disimpan saat jari diangkat.
-                }, { if (!own) header.save(context, SubtitleStyle.HEADER) }))
+                }, { if (!own) header.save(context, SubtitleStyle.HEADER) },
+                    zoom, { HeaderText.setZoom(context, id, it) }))
             }
         }
         if (total > 0) {
@@ -527,13 +619,14 @@ class VideoPreview(context: Context) : FrameLayout(context) {
                     position, subtitle.x, subtitle.y, text.width, text.height, w, h, topEdge = 0.125f,
                 )
                 canvas.drawBitmap(text, left.toFloat(), top.toFloat(), null)
-                spots.add(Spot(Rect(left, top, left + text.width, top + text.height), { x, y ->
+                spots.add(Spot("subtitle", Rect(left, top, left + text.width, top + text.height), { x, y ->
                     subtitle = subtitle.copy(position = Placement.FREE, x = x, y = y)
                 }, { subtitle.save(context) }))
             }
             drawText()
         }
         cover?.invoke(canvas, w, h)
+        drawSelection(canvas, w, h)
         layer.setImageBitmap(result)
     }
 }

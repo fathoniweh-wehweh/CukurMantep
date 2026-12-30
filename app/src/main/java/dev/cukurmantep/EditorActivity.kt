@@ -59,6 +59,9 @@ class EditorActivity : Activity() {
     private var deckState = EditDeck()
     /** true = gagang tarik ukuran sedang ditampilkan. */
     private var resizing = false
+    /** Mode "Atur posisi": hanya video dan tombol putar, supaya benda di layar leluasa disentuh. */
+    private var placing = false
+    private lateinit var placeButton: Button
     /** Teks yang sedang diedit di panel Teks. */
     private var activeText = 0
 
@@ -449,6 +452,7 @@ class EditorActivity : Activity() {
         icon(saveButton, R.drawable.ed_save)
         slim(saveButton)
         actions.addView(saveButton, LinearLayout.LayoutParams(Ui.dp(this, 64), tall).apply { setMargins(2, 2, 2, 2) })
+        placeButton = button("Posisi") { place(!placing) }
         fill(
             transport,
             button("Lambat") { changeSpeed(-1) } to R.drawable.ed_speed,
@@ -457,6 +461,7 @@ class EditorActivity : Activity() {
             button("Stop") { player.pause(); seek(0) } to R.drawable.ed_stop,
             button("+5 dtk") { seek(minOf(position() + 5000, EditParts.total(history.parts))) } to R.drawable.ed_next,
             button("Cepat") { changeSpeed(1) } to R.drawable.ed_speed,
+            placeButton to R.drawable.ik_position,
         )
         for (i in 0 until transport.childCount) {
             val b = transport.getChildAt(i) as Button
@@ -663,6 +668,12 @@ class EditorActivity : Activity() {
             else if (config.screenWidthDp < 600) 314 else 164,
         )
         sizeButtons(thumb)
+        if (placing) {
+            root.addView(screen, LinearLayout.LayoutParams(-1, 0, 1f))
+            root.addView(transport)
+            setContentView(root)
+            return
+        }
         root.addView(actions)
         val handle = menuHandle()
         val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -777,6 +788,24 @@ class EditorActivity : Activity() {
             root.addView(rightScroll, LinearLayout.LayoutParams(-1, 0, 2f))
         }
         setContentView(root)
+    }
+
+    private fun place(on: Boolean) {
+        placing = on
+        resizing = false
+        placeButton.text = if (on) "Selesai" else "Posisi"
+        dark(placeButton, on)
+        slim(placeButton)
+        if (on) {
+            toast("Ketuk benda lalu geser. Cubit dua jari untuk ukuran.")
+        }
+        arrange(resources.configuration)
+        updateRight()
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun onBackPressed() {
+        if (placing) place(false) else super.onBackPressed()
     }
 
     private fun dark(button: Button, active: Boolean) {
@@ -2313,10 +2342,10 @@ class EditorActivity : Activity() {
         // Di layar bagi, posisi diatur lewat pengaturan Split.
         val part = history.parts.getOrNull(selected)
         frame.visibility =
-            if (!resultsHidden && rightTool == ADJUST && part != null && part.cells.isEmpty() && !ExportState.running) View.VISIBLE
+            if (!resultsHidden && rightTool == ADJUST && part != null && part.cells.isEmpty() && !ExportState.running && !placing) View.VISIBLE
             else View.GONE
         part?.let { frame.look = it.look }
-        val open = !resultsHidden && rightTool == SPLIT && !timeline.picking && !ExportState.running
+        val open = !resultsHidden && rightTool == SPLIT && !timeline.picking && !ExportState.running && !placing
         val images = imageGroup()
         shownImages = images.map { it.uri }
         val video = part != null && part.cells.isNotEmpty()

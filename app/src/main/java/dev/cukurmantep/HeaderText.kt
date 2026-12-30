@@ -11,6 +11,7 @@ object HeaderText {
     private const val KEY_TIME = "persistent_text_time"
     private const val KEY_ANIM = "persistent_text_anim"
     private const val KEY_POS = "persistent_text_pos"
+    private const val KEY_ZOOM = "persistent_text_zoom"
     private const val KEY_IDS = "persistent_text_ids"
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -34,6 +35,7 @@ object HeaderText {
         prefs(context).edit()
             .putString(KEY_IDS, (ids(context).drop(1) - id).joinToString(","))
             .remove(key("persistent_text_look", id)).remove(key("persistent_text_row", id)).remove(key("persistent_text_preset", id)).remove(key(KEY, id)).remove(key(KEY_TIME, id)).remove(key(KEY_ANIM, id)).remove(key(KEY_POS, id))
+            .remove(key(KEY_ZOOM, id))
             .apply()
     }
 
@@ -87,6 +89,13 @@ object HeaderText {
 
     fun setPosition(context: Context, id: Int, x: Float, y: Float) {
         prefs(context).edit().putString(key(KEY_POS, id), "$x,$y").apply()
+    }
+
+    /** Perbesaran hasil cubitan dua jari, di atas ukuran pada gaya teks. */
+    fun zoom(context: Context, id: Int = 0): Float = prefs(context).getFloat(key(KEY_ZOOM, id), 1f)
+
+    fun setZoom(context: Context, id: Int, zoom: Float) {
+        prefs(context).edit().putFloat(key(KEY_ZOOM, id), zoom).apply()
     }
 
     fun save(context: Context, text: String, id: Int = 0) {

@@ -43,6 +43,8 @@ object Ornaments {
         val look: EditParts.Look = EditParts.Look(),
         /** Trek tambahan; -1 = trek bawaan sesuai jenis file. */
         val row: Int = -1,
+        /** Perbesaran hasil cubitan dua jari. */
+        val zoom: Float = 1f,
     )
     class Placed(
         val uri: String, val bitmap: Bitmap, var corner: Int, val size: Int, var x: Float, var y: Float,
@@ -54,6 +56,7 @@ object Ornaments {
         val boxW: Float = 1f,
         val boxH: Float = 1f,
         val look: EditParts.Look = EditParts.Look(),
+        var zoom: Float = 1f,
     ) {
         private var frame: Bitmap? = null
 
@@ -81,13 +84,14 @@ object Ornaments {
                 Span(p.getOrNull(5)?.toLongOrNull() ?: 0L, p.getOrNull(6)?.toLongOrNull() ?: Span.OPEN),
                 p.getOrNull(7)?.toFloatOrNull() ?: 1f, p.getOrNull(8)?.toFloatOrNull() ?: 1f,
                 readLook(p.getOrNull(9)), p.getOrNull(10)?.toIntOrNull() ?: -1,
+                p.getOrNull(11)?.toFloatOrNull() ?: 1f,
             )
         }
     }
 
     private fun store(context: Context, entries: List<Entry>) {
         ProjectFiles.prefs(context).edit()
-            .putString(KEY, entries.joinToString("\n") { "${it.corner}\t${it.size}\t${it.uri}\t${it.x}\t${it.y}\t${it.span.start}\t${it.span.end}\t${it.boxW}\t${it.boxH}\t${writeLook(it.look)}\t${it.row}" }).apply()
+            .putString(KEY, entries.joinToString("\n") { "${it.corner}\t${it.size}\t${it.uri}\t${it.x}\t${it.y}\t${it.span.start}\t${it.span.end}\t${it.boxW}\t${it.boxH}\t${writeLook(it.look)}\t${it.row}\t${it.zoom}" }).apply()
     }
 
     private fun migrate(context: Context) {
@@ -118,12 +122,17 @@ object Ornaments {
     }.getOrNull()
 
     fun update(context: Context, uri: String, corner: Int, size: Int) {
-        store(context, list(context).map { if (it.uri == uri) it.copy(corner = corner, size = size) else it })
+        store(context, list(context).map { if (it.uri == uri) it.copy(corner = corner, size = size, zoom = if (size == it.size) it.zoom else 1f) else it })
     }
 
     /** Disimpan setelah gambar digeser dengan jari. */
     fun move(context: Context, uri: String, x: Float, y: Float) {
         store(context, list(context).map { if (it.uri == uri) it.copy(corner = AssetLayout.FREE, x = x, y = y) else it })
+    }
+
+    /** Disimpan setelah gambar dicubit; memilih ukuran lagi mengembalikannya ke 1. */
+    fun setZoom(context: Context, uri: String, zoom: Float) {
+        store(context, list(context).map { if (it.uri == uri) it.copy(zoom = zoom) else it })
     }
 
     fun setSpan(context: Context, uri: String, span: Span) {
@@ -179,13 +188,13 @@ object Ornaments {
         return list(context).filter(wanted).mapNotNull { e ->
             val f = file(context, e.uri)
             bitmaps.getOrPut(source(e.uri)) { decode(f) }
-                ?.let { Placed(e.uri, it, e.corner, e.size, e.x, e.y, movie(f), e.span, track(context, e.uri), e.boxW, e.boxH, e.look) }
+                ?.let { Placed(e.uri, it, e.corner, e.size, e.x, e.y, movie(f), e.span, track(context, e.uri), e.boxW, e.boxH, e.look, e.zoom) }
         }
     }
 
     fun box(item: Placed, width: Int, height: Int): AssetLayout.Box {
         if (item.corner != CELL) {
-            return AssetLayout.logo(width, height, item.bitmap.width, item.bitmap.height, item.corner, item.size, item.x, item.y)
+            return AssetLayout.logo(width, height, item.bitmap.width, item.bitmap.height, item.corner, item.size, item.x, item.y, item.zoom)
         }
         val left = (item.x * width).toInt()
         val top = (item.y * height).toInt()
