@@ -28,6 +28,9 @@ class ConverterActivity : Activity() {
     private var height = 0
     private var duration = 0L
     private var limit = 720
+    private var fileBytes = 0L
+    private var codec = ""
+    private var summary = "Belum ada file."
 
     private val ui = Handler(Looper.getMainLooper())
     private lateinit var info: TextView
@@ -93,6 +96,14 @@ class ConverterActivity : Activity() {
 
     private fun refresh() {
         val busy = ConvertState.running
+        info.text = if (input == null || !hasVideo) summary else {
+            val ready = megabytes(ConvertPlan.READY, limit)
+            val small = megabytes(ConvertPlan.SMALL, 480)
+            val note = if (codec == "video/avc" && minOf(width, height) <= limit) {
+                "\nSudah H.264: kalau lancar di editor, tidak perlu dikonversi."
+            } else ""
+            "$summary\nAsli ${fileBytes / 1_000_000} MB. Perkiraan: Siap Edit $ready MB, Kecilkan $small MB.$note"
+        }
         size.text = "Resolusi Siap Edit: ${limit}p (ketuk untuk ganti)"
         actions.forEachIndexed { i, b ->
             // Selain "Siap Edit", pilihan lain hanya untuk video.
@@ -101,6 +112,13 @@ class ConverterActivity : Activity() {
         cancel.isEnabled = busy
         status.text = if (busy && ConvertState.percent >= 0) "${ConvertState.text} ${ConvertState.percent}%" else ConvertState.text
     }
+
+    private fun rate(mode: Int, target: Int) = ConvertPlan.bitrate(
+        mode, target, ConvertPlan.sourceBitrate(fileBytes, duration),
+        codec.isNotEmpty() && codec != "video/avc" && codec != "video/mp4v-es",
+    )
+
+    private fun megabytes(mode: Int, target: Int) = ConvertPlan.bytes(duration, rate(mode, target)) / 1_000_000
 
     private fun pick() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -129,6 +147,10 @@ class ConverterActivity : Activity() {
         height = 0
         duration = 0
         hasVideo = false
+        codec = ""
+        fileBytes = runCatching {
+            contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+        }.getOrNull() ?: 0L
         val reader = MediaMetadataRetriever()
         runCatching {
             reader.setDataSource(this, uri)
@@ -147,21 +169,24 @@ class ConverterActivity : Activity() {
             extractor.setDataSource(this, uri, null)
             for (i in 0 until extractor.trackCount) {
                 val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME).orEmpty()
-                if (mime.startsWith("video/")) hasVideo = true
+                if (mime.startsWith("video/")) {
+                    hasVideo = true
+                    codec = mime
+                }
                 codecs.add(mime)
             }
         }
         extractor.release()
         val detail = if (codecs.isEmpty()) "Format ini tidak terbaca HP; kemungkinan gagal." else codecs.joinToString(", ")
         val picture = if (hasVideo) "${width}x$height, " else ""
-        info.text = "$name\n$picture${duration / 60000} menit ${duration / 1000 % 60} detik\n$detail"
+        summary = "$name\n$picture${duration / 60000} menit ${duration / 1000 % 60} detik\n$detail"
         ConvertState.text = ""
     }
 
     private fun convert(mode: Int, target: Int) {
         val uri = input ?: return
         if (ExportState.running || TranscribeState.running) return toast("Tunggu render atau transkrip selesai dulu.")
-        val rate = if (mode == ConvertPlan.AUDIO) 0 else ConvertPlan.bitrate(target)
+        val rate = if (mode == ConvertPlan.AUDIO) 0 else rate(mode, target)
         // Butuh tempat dua kali: file sementara lalu salinan di galeri.
         if (cacheDir.usableSpace < ConvertPlan.bytes(duration, rate) * 2 + 100_000_000L) {
             return toast("Penyimpanan tidak cukup untuk konversi ini.")
@@ -173,6 +198,7 @@ class ConverterActivity : Activity() {
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 .putExtra(ConvertService.EXTRA_MODE, mode)
                 .putExtra(ConvertService.EXTRA_LIMIT, target)
+                .putExtra(ConvertService.EXTRA_BITRATE, rate)
                 .putExtra(ConvertService.EXTRA_WIDTH, width)
                 .putExtra(ConvertService.EXTRA_HEIGHT, height)
                 .putExtra(ConvertService.EXTRA_NAME, name),

@@ -14,11 +14,24 @@ object ConvertPlan {
         return (height.toLong() * limit / short).toInt() / 2 * 2
     }
 
-    /** Bitrate video hasil (bit per detik). */
-    fun bitrate(limit: Int) = when {
-        limit >= 1080 -> 8_000_000
-        limit >= 720 -> 4_000_000
-        else -> 1_500_000
+    /** Bitrate video file asli, dihitung dari ukuran dan lamanya; 0 bila tidak diketahui. */
+    fun sourceBitrate(fileBytes: Long, durationMs: Long): Int =
+        if (fileBytes <= 0 || durationMs <= 0) 0
+        else (fileBytes * 8000 / durationMs - 128_000).coerceIn(150_000, 100_000_000).toInt()
+
+    /**
+     * Bitrate video hasil (bit per detik). Tidak pernah jauh di atas file asli, karena konversi
+     * tidak menambah ketajaman. [efficient] = asal H.265/VP9/AV1, yang butuh lebih banyak di H.264.
+     */
+    fun bitrate(mode: Int, limit: Int, source: Int, efficient: Boolean): Int {
+        val top = when {
+            limit >= 1080 -> 8_000_000
+            limit >= 720 -> 4_000_000
+            else -> 1_500_000
+        }
+        if (source <= 0) return top
+        val percent = (if (mode == SMALL) 65 else 115) * (if (efficient) 160 else 100) / 100
+        return (source.toLong() * percent / 100).coerceIn(200_000L, top.toLong()).toInt()
     }
 
     /** Perkiraan byte hasil, untuk memeriksa sisa penyimpanan. */

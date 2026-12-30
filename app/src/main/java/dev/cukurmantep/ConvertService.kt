@@ -75,13 +75,14 @@ class ConvertService : Service() {
         ConvertState.running = true
         ConvertState.percent = -1
         ConvertState.text = "Mengonversi..."
+        val bitrate = intent.getIntExtra(EXTRA_BITRATE, 1_500_000)
         runCatching {
-            start(input, mode, limit, intent.getIntExtra(EXTRA_WIDTH, 0), intent.getIntExtra(EXTRA_HEIGHT, 0), name)
+            start(input, mode, limit, bitrate, intent.getIntExtra(EXTRA_WIDTH, 0), intent.getIntExtra(EXTRA_HEIGHT, 0), name)
         }.onFailure { finish("Gagal: ${it.message}") }
         return START_NOT_STICKY
     }
 
-    private fun start(input: Uri, mode: Int, limit: Int, width: Int, height: Int, name: String) {
+    private fun start(input: Uri, mode: Int, limit: Int, bitrate: Int, width: Int, height: Int, name: String) {
         val audioOnly = mode == ConvertPlan.AUDIO
         val extension = if (audioOnly) "m4a" else "mp4"
         val output = File(cacheDir, "konversi.$extension").also { it.delete() }
@@ -111,7 +112,7 @@ class ConvertService : Service() {
             if (mode != ConvertPlan.MUTE) {
                 builder.setEncoderFactory(
                     DefaultEncoderFactory.Builder(this).setRequestedVideoEncoderSettings(
-                        VideoEncoderSettings.Builder().setBitrate(ConvertPlan.bitrate(limit)).build(),
+                        VideoEncoderSettings.Builder().setBitrate(bitrate).build(),
                     ).build(),
                 )
             }
@@ -168,6 +169,7 @@ class ConvertService : Service() {
         const val ACTION_CANCEL = "dev.cukurmantep.CONVERT_CANCEL"
         const val EXTRA_MODE = "mode"
         const val EXTRA_LIMIT = "limit"
+        const val EXTRA_BITRATE = "bitrate"
         const val EXTRA_WIDTH = "width"
         const val EXTRA_HEIGHT = "height"
         const val EXTRA_NAME = "name"
