@@ -2853,6 +2853,7 @@ class EditorActivity : Activity() {
         if (video == null) return toast("Pilih video dulu.")
         // Satu pekerjaan berat saja dalam satu waktu (RAM 4 GB).
         if (TranscribeState.running) return toast("Tunggu transkrip selesai dulu.")
+        if (ConvertState.running) return toast("Tunggu konversi selesai dulu.")
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {

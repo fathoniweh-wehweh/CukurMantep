@@ -265,6 +265,7 @@ class TranscribeActivity : Activity() {
     /** Disimpan sama seperti hasil transkripsi di HP, lalu dibuka untuk diperiksa. */
     private fun saveSubtitles(cut: Cut, segments: List<Segment>) {
         if (TranscribeState.running || ExportState.running) return toast("Tunggu proses yang berjalan selesai dulu.")
+        if (ConvertState.running) return toast("Tunggu konversi selesai dulu.")
         saveInputs()
         val old = RenderPlan.session(this, videoUri.toString())
         val oldText = old?.transcript?.segments.orEmpty()
@@ -342,6 +343,7 @@ class TranscribeActivity : Activity() {
         if (TranscribeState.running) return
         // Satu pekerjaan berat saja dalam satu waktu (RAM 4 GB).
         if (ExportState.running) return toast("Tunggu render selesai dulu.")
+        if (ConvertState.running) return toast("Tunggu konversi selesai dulu.")
         // Android 13+ butuh izin notifikasi agar progres terlihat saat aplikasi ditinggal.
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

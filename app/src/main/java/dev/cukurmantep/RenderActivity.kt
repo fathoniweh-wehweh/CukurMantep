@@ -258,6 +258,7 @@ class RenderActivity : Activity() {
         }
         // Satu pekerjaan berat saja dalam satu waktu (RAM 4 GB).
         if (TranscribeState.running) return toast("Tunggu transkrip selesai dulu.")
+        if (ConvertState.running) return toast("Tunggu konversi selesai dulu.")
         val clip = clips.getOrNull(selected) ?: return
         if (clip.done.isEmpty()) return prepare(clip.file)
         AlertDialog.Builder(this)

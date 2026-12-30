@@ -122,6 +122,12 @@
             android:name=".ExportService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <activity android:name=".ConverterActivity" android:exported="false" />
+        <service
+            android:name=".ConvertService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 
 </manifest>

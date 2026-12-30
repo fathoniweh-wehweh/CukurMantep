@@ -39,7 +39,10 @@ class HomeActivity : Activity() {
                 "Edit foto", "Potong, spidol, cahaya", "#2E7D32", editor = false,
                 target = Intent(this, PhotoActivity::class.java),
             ),
-            soon("Konverter", "#E65100"),
+            tile(
+                "Konverter", "Video dan audio", "#E65100", editor = false,
+                target = Intent(this, ConverterActivity::class.java),
+            ),
         )
         // Tablet dan layar mendatar: 3 kolom. HP tegak: 2 kolom.
         val columns = if (resources.configuration.screenWidthDp >= 600) 3 else 2
@@ -60,15 +63,6 @@ class HomeActivity : Activity() {
             addView(box)
         })
     }
-
-    /** Kotak untuk fitur yang belum dibuat. */
-    private fun soon(name: String, color: String): View =
-        tile(name, "Belum aktif", color, editor = false).apply {
-            alpha = 0.5f
-            setOnClickListener {
-                Toast.makeText(this@HomeActivity, "$name belum dibuat.", Toast.LENGTH_SHORT).show()
-            }
-        }
 
     private fun tile(
         name: String, info: String, color: String, editor: Boolean, target: Intent? = null,

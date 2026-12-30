@@ -502,6 +502,7 @@ class CutActivity : Activity() {
         if (end - start < 1000) return toast("Clip terlalu pendek.")
         // Satu pekerjaan berat saja dalam satu waktu (RAM 4 GB).
         if (TranscribeState.running) return toast("Tunggu transkrip selesai dulu.")
+        if (ConvertState.running) return toast("Tunggu konversi selesai dulu.")
         checkUsed(cut.copy(startMs = start, endMs = end))
     }
 
