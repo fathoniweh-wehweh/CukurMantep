@@ -167,6 +167,8 @@ class EditorActivity : Activity() {
     private lateinit var flowButton: Button
     /** Trek yang sedang dipakai fitur Per bagian. */
     private var partRow = Layers.VIDEO
+    /** Klip dasar selama mode tumpukan. */
+    private var stackBase: String? = null
     private var flowOn = false
     private var shownPiece: String? = null
     /** Klip video tambahan yang sedang diatur di bilah kanan; null = video utama. */
@@ -684,6 +686,11 @@ class EditorActivity : Activity() {
             EditParts.resize(history.parts, i, start, end, timeline.sourceEnds.getOrElse(i) { 0L })?.let { edit(it, "") }
         }
 
+        timeline.onStackPick = { key ->
+            val now = timeline.stackKeys.orEmpty()
+            if (key != stackBase) timeline.stackKeys = if (key in now) now - key else now + key
+            refreshResults()
+        }
         timeline.onPickClip = { row, key ->
             // Satu layar bagi hanya dari satu trek.
             if (row != pickRow) timeline.clipPicks = emptyList()
@@ -2289,23 +2296,24 @@ class EditorActivity : Activity() {
             timeline.invalidate()
             refreshResults()
         }
+        val key = "$LAYER_KEY${layer.id}"
+        if (stackBase != key) timeline.stackKeys = null
+        val picked = timeline.stackKeys
+        if (keys.size > 1) add(button(if (picked == null) "Tumpukan" else "Tumpukan OK") {
+            if (ExportState.running) return@button
+            if (picked == null) {
+                stackBase = key
+                timeline.stackKeys = emptySet()
+                refreshResults()
+            } else {
+                timeline.stackKeys = null
+                stackOn(layer, now.start, picked)
+                done()
+            }
+        })
+        if (picked != null) add(label("Ketuk nomor lain untuk ditumpuk di atas no ${keys.indexOf(key) + 1}."))
         if (stacked.isEmpty()) {
             add(label("Tidak bertumpuk."))
-            // Klip sebelumnya; klip pertama memakai klip sesudahnya.
-            val under = others.filter { it.second.start <= now.start }.maxByOrNull { it.second.start }
-                ?: others.minByOrNull { it.second.start }
-            if (under != null) add(button("Tumpuk di atas no ${number(under.first.id)}") {
-                if (ExportState.running) return@button
-                val (other, range) = under
-                // Diletakkan di sisi seberang supaya keduanya terlihat.
-                val x = if (other.x + other.size / 200f < 0.5f) maxOf(0f, 0.95f - layer.size / 100f) else 0.05f
-                val at = range.start.coerceAtMost(maxOf(0L, total - (now.end - now.start)))
-                val span = Span(at, at + (now.end - now.start))
-                VideoLayers.update(this, layer.copy(piece = layer.piece.copy(span = span), x = x, y = other.y))
-                VideoLayers.raise(this, layer.id, true)
-                seek(at)
-                done()
-            })
         } else {
             add(label("Bertumpuk dengan (ketuk untuk mengaturnya):"))
             for ((other, range) in stacked) {
@@ -2340,6 +2348,23 @@ class EditorActivity : Activity() {
         add(slider("Posisi mendatar", 0, 100, (layer.x * 100).toInt()) { v -> set { it.copy(x = v / 100f) } })
         add(slider("Posisi tegak", 0, 100, (layer.y * 100).toInt()) { v -> set { it.copy(y = v / 100f) } })
         add(slider("Volume bagian (%)", 0, 100, layer.volume) { v -> set { it.copy(volume = v) } })
+    }
+
+    /** Klip terpilih pindah ke waktu klip dasar; yang dipilih terakhir paling depan. */
+    private fun stackOn(base: VideoLayers.Layer, start: Long, picked: Set<String>) {
+        val total = EditParts.total(history.parts)
+        picked.forEachIndexed { i, key ->
+            val layer = layerOf(key) ?: return@forEachIndexed
+            val own = layer.shown(total, VideoLayers.duration(this, layer.uri))
+            val length = own.endIn(total) - own.startIn(total)
+            val at = start.coerceAtMost(maxOf(0L, total - length))
+            // Sisi seberang klip dasar, turun bertahap supaya tidak saling menutupi.
+            val x = if (base.x + base.size / 200f < 0.5f) maxOf(0f, 0.95f - layer.size / 100f) else 0.05f
+            val y = minOf(0.7f, 0.05f + 0.2f * i)
+            VideoLayers.update(this, layer.copy(piece = layer.piece.copy(span = Span(at, at + length)), x = x, y = y))
+            VideoLayers.raise(this, layer.id, true)
+        }
+        if (picked.isNotEmpty()) seek(start)
     }
 
     private fun swapButtons(left: (() -> Unit)?, right: (() -> Unit)?) {
@@ -2544,6 +2569,7 @@ class EditorActivity : Activity() {
     /** Warnai tombol yang pengaturannya terbuka, dan tampilkan bingkai sentuh saat Reposisi. */
     private fun updateRight() {
         timeline.numberRow = if (!resultsHidden && rightTool == PART) partRow else null
+        if (timeline.numberRow == null) timeline.stackKeys = null
         timeline.flow = if (flowOn) flowMarks() else null
         dark(flowButton, flowOn)
         timeline.renderRange = if (!resultsHidden && rightTool == CLIP_RENDER) blockRange() else null

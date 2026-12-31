@@ -33,6 +33,11 @@ class EditTimelineView(context: Context) : View(context) {
     var playhead = 0L
     /** Trek yang potongannya diberi nomor besar (fitur Per bagian). */
     var numberRow: Int? = null
+    /** Mode tumpukan: klip yang dipilih (ungu), berurutan; null = mode mati. */
+    var stackKeys: Set<String>? = null
+        set(value) { field = value; invalidate() }
+    var onStackPick: (key: String) -> Unit = {}
+    private var swallow = false
     /** Dua klip satu trek ditukar (hanya di Per bagian). */
     var onSwap: (first: String, second: String) -> Unit = { _, _ -> }
     var onLocked: () -> Unit = {}
@@ -699,10 +704,12 @@ class EditTimelineView(context: Context) : View(context) {
             clips.filter { it.row == row }.sortedBy { it.span.startIn(total) }
                 .map { xOf((it.span.startIn(total) + it.span.endIn(total)) / 2) to (it.key == clipKey) }
         }
+        val keys = clips.filter { it.row == row }.sortedBy { it.span.startIn(total) }.map { it.key }
         canvas.save()
         canvas.clipRect(label, header, end, height - bin)
         spots.forEachIndexed { n, (x, on) ->
             paint.color = color(if (on) "#FFFBC02D" else "#E60B1218")
+            if (stackKeys?.contains(keys.getOrNull(n)) == true) paint.color = color("#FF8E24AA")
             canvas.drawCircle(x, y, 11 * density, paint)
             paint.color = color(if (on) "#FF0B1218" else "#FFFFFFFF")
             paint.textSize = 11 * density
@@ -848,6 +855,19 @@ class EditTimelineView(context: Context) : View(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            swallow = false
+            val row = rowAt(event.y)
+            if (stackKeys != null && event.x >= label && row != null && row.id == numberRow) {
+                val all = rows()
+                val top = header + rowTop(all, all.indexOfFirst { it.id == row.id }) - scroll
+                clipAt(row.id, event.x, event.y - top)?.let {
+                    swallow = true
+                    onStackPick(it.first.key)
+                }
+            }
+        }
+        if (swallow) return true
         touchX = event.x
         touchY = event.y
         if (event.actionMasked == MotionEvent.ACTION_DOWN) pinched = false
