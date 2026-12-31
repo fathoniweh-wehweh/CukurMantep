@@ -34,6 +34,8 @@ object VideoLayers {
         val volume: Int = 100,
         val rotation: Int = 0, val flip: Boolean = false,
         val brightness: Int = 0, val contrast: Int = 0, val saturation: Int = 0,
+        /** Persen; waktu di [piece] sudah memakai kecepatan ini. */
+        val speed: Int = 100,
     ) {
         val look get() = EditParts.Look(brightness = brightness, contrast = contrast, saturation = saturation)
 
@@ -46,10 +48,10 @@ object VideoLayers {
         when (f.size) {
             // Simpanan lama: satu video dari awal sampai habis.
             5 -> Layer(f[0].toInt(), Uri.parse(f[4]), f[1].toFloat(), f[2].toFloat(), f[3].toInt())
-            15 -> Layer(
+            15, 16 -> Layer(
                 f[0].toInt(), Uri.parse(f[4]), f[1].toFloat(), f[2].toFloat(), f[3].toInt(), f[5].toInt(),
                 AudioPiece(Span(f[6].toLong(), f[7].toLong()), f[8].toLong()),
-                f[9].toInt(), f[10].toInt(), f[11] == "1", f[12].toInt(), f[13].toInt(), f[14].toInt(),
+                f[9].toInt(), f[10].toInt(), f[11] == "1", f[12].toInt(), f[13].toInt(), f[14].toInt(), f.getOrNull(15)?.toInt() ?: 100,
             )
             else -> null
         }
@@ -59,7 +61,7 @@ object VideoLayers {
         .putString("lyr_video", all.joinToString("\n") {
             listOf(
                 it.id, it.x, it.y, it.size, it.uri, it.row, it.piece.span.start, it.piece.span.end, it.piece.offset,
-                it.volume, it.rotation, if (it.flip) 1 else 0, it.brightness, it.contrast, it.saturation,
+                it.volume, it.rotation, if (it.flip) 1 else 0, it.brightness, it.contrast, it.saturation, it.speed,
             ).joinToString("\t")
         })
         .apply()
@@ -94,6 +96,22 @@ object VideoLayers {
 
     fun update(c: Context, layer: Layer) = store(c, list(c).map { if (it.id == layer.id) layer else it })
 
+    /** Lama klip sesudah dipercepat atau diperlambat. */
+    fun length(c: Context, layer: Layer): Long = duration(c, layer.uri) * 100 / layer.speed
+
+    /** Isi klip tetap sama, lamanya yang berubah; tidak menimpa klip sesudahnya. */
+    fun setSpeed(c: Context, layer: Layer, speed: Int, total: Long) {
+        val old = layer.piece
+        val now = range(c, layer, total)
+        val wall = neighbours(c, layer, total).map { it.second }
+            .filter { !it.overlaps(now) && it.start >= now.end }.minOfOrNull { it.start }
+        var end = if (old.span.end < 0) old.span.end
+        else old.span.start + (old.span.end - old.span.start) * layer.speed / speed
+        if (wall != null) end = if (end < 0) wall else minOf(end, wall)
+        val piece = old.copy(span = Span(old.span.start, end), offset = old.offset * layer.speed / speed)
+        update(c, layer.copy(speed = speed, piece = piece))
+    }
+
     /** Buang satu klip. */
     fun remove(c: Context, id: Int) = store(c, list(c).filter { it.id != id })
 
@@ -104,7 +122,7 @@ object VideoLayers {
     fun split(c: Context, id: Int, at: Long, total: Long): Boolean {
         val all = list(c)
         val layer = all.firstOrNull { it.id == id } ?: return false
-        val (first, second) = AudioCut.split(layer.piece, at, total, duration(c, layer.uri), false) ?: return false
+        val (first, second) = AudioCut.split(layer.piece, at, total, length(c, layer), false) ?: return false
         val next = ProjectFiles.prefs(c).getInt("lyr_next", 10)
         ProjectFiles.prefs(c).edit().putInt("lyr_next", next + 1).apply()
         store(c, all.flatMap {
@@ -122,7 +140,7 @@ object VideoLayers {
     }
 
     private fun range(c: Context, layer: Layer, total: Long) =
-        layer.shown(total, duration(c, layer.uri)).let { ClipRoom.Range(it.startIn(total), it.endIn(total)) }
+        layer.shown(total, length(c, layer)).let { ClipRoom.Range(it.startIn(total), it.endIn(total)) }
 
     /** Klip lain di trek yang sama. */
     fun neighbours(c: Context, layer: Layer, total: Long): List<Pair<Layer, ClipRoom.Range>> =
@@ -133,7 +151,7 @@ object VideoLayers {
      * (diatur lewat Per bagian) tidak dihalangi pasangannya.
      */
     fun fit(c: Context, layer: Layer, mode: Int, delta: Long, total: Long): AudioPiece {
-        val length = duration(c, layer.uri)
+        val length = length(c, layer)
         val now = range(c, layer, total)
         val busy = neighbours(c, layer, total).map { it.second }.filter { !it.overlaps(now) }
         val allowed = when (mode) {
@@ -254,7 +272,7 @@ class LayerPreview(context: Context) : FrameLayout(context) {
                         setSurface(surface)
                         prepare()
                         if (videoHeight > 0) item.ratio = videoWidth.toFloat() / videoHeight
-                        seekTo(layer.piece.offset.toInt() + 1)
+                        seekTo((layer.piece.offset * layer.speed / 100).toInt() + 1)
                     }
                 }.getOrNull()
             }
@@ -294,7 +312,7 @@ class LayerPreview(context: Context) : FrameLayout(context) {
     fun sync(playing: Boolean, position: Long, total: Long) {
         // Pemutar hanya dibuat untuk klip yang sedang atau sebentar lagi tampil.
         val near = VideoLayers.stack(context)
-            .map { it to it.shown(total, VideoLayers.duration(context, it.uri)) }
+            .map { it to it.shown(total, VideoLayers.length(context, it)) }
             .filter { (_, s) -> position >= s.start - 2000 && position <= s.end }
         items.keys.filter { id -> near.none { it.first.id == id } }.forEach {
             val gone = items.remove(it)!!
@@ -309,11 +327,12 @@ class LayerPreview(context: Context) : FrameLayout(context) {
             val p = item.player ?: continue
             val v = Layers.volume(context, layer.row) * layer.volume / 10000f
             p.setVolume(v, v)
-            val wanted = (layer.piece.offset + (position - span.start).coerceAtLeast(0)).toInt()
+            val wanted = ((layer.piece.offset + (position - span.start).coerceAtLeast(0)) * layer.speed / 100).toInt()
             if (playing && visible) {
                 if (!p.isPlaying) {
                     p.seekTo(wanted)
                     p.start()
+                    runCatching { p.playbackParams = p.playbackParams.setSpeed(layer.speed / 100f) }
                 } else if (kotlin.math.abs(p.currentPosition - wanted) > 600) p.seekTo(wanted)
             } else {
                 if (p.isPlaying) p.pause()
@@ -406,7 +425,7 @@ class LayerOverlay(
     total: Long,
 ) : BitmapOverlay() {
     private val reader = MediaMetadataRetriever().apply { setDataSource(context, layer.uri) }
-    private val span = layer.shown(total, VideoLayers.duration(context, layer.uri))
+    private val span = layer.shown(total, VideoLayers.length(context, layer))
     private val empty = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
         lookColors(layer.look)?.let { colorFilter = ColorMatrixColorFilter(it) }
@@ -429,7 +448,7 @@ class LayerOverlay(
         if (first < 0) first = presentationTimeUs
         val at = offset + (presentationTimeUs - first) / 1000 * 100 / speed
         if (at < span.start || at >= span.end) return empty
-        val source = layer.piece.offset + at - span.start
+        val source = (layer.piece.offset + at - span.start) * layer.speed / 100
         // 15 bingkai per detik supaya ekspor tidak terlalu lama.
         val wanted = source / 66
         if (wanted != step) {

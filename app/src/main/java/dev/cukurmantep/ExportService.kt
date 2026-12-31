@@ -360,16 +360,22 @@ class ExportService : Service() {
                     if (volume == 0 || !hasAudio(layer.uri)) continue
                     val (lead, pieces) = AudioCut.segments(
                         layer.piece, job.startMs, job.startMs + length, timelineLength,
-                        VideoLayers.duration(this, layer.uri), false,
+                        VideoLayers.length(this, layer), false,
                     ) ?: continue
                     val chain = ArrayList<EditedMediaItem>()
                     if (lead > 0) chain += EditedMediaItem.Builder(MediaItem.fromUri(silence(lead))).build()
                     for ((from, to) in pieces) {
                         val media = MediaItem.Builder().setUri(layer.uri).setClippingConfiguration(
-                            MediaItem.ClippingConfiguration.Builder().setStartPositionMs(from).setEndPositionMs(to).build(),
+                            MediaItem.ClippingConfiguration.Builder().setStartPositionMs(from * layer.speed / 100).setEndPositionMs(to * layer.speed / 100).build(),
                         ).build()
                         chain += EditedMediaItem.Builder(media).setRemoveVideo(true)
-                            .setEffects(Effects(Layers.gain(volume), emptyList())).build()
+                            .setEffects(Effects(
+                                buildList<AudioProcessor> {
+                                    if (layer.speed != 100) add(SonicAudioProcessor().apply { setSpeed(layer.speed / 100f) })
+                                    addAll(Layers.gain(volume))
+                                },
+                                emptyList(),
+                            )).build()
                     }
                     sequences += EditedMediaItemSequence(chain)
                 }
@@ -600,7 +606,7 @@ class ExportService : Service() {
                 // Hanya klip yang kena bagian ini yang dibuka, supaya hemat RAM.
                 val end = offset + (part?.length ?: 0L)
                 VideoLayers.stack(this).forEach {
-                    val span = it.shown(total, VideoLayers.duration(this, it.uri))
+                    val span = it.shown(total, VideoLayers.length(this, it))
                     if (span.start < end && span.end > offset) overlays += LayerOverlay(this, it, offset, look.speed, total)
                 }
                 overlays += timedOverlays(offset, look.speed, part?.length ?: 0L, total)

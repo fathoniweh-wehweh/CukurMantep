@@ -221,7 +221,7 @@ class EditorActivity : Activity() {
         if (!VideoLayers.multi(this)) return emptyList()
         val total = EditParts.total(history.parts)
         return VideoLayers.list(this).map { layer ->
-            val length = VideoLayers.duration(this, layer.uri)
+            val length = VideoLayers.length(this, layer)
             EditTimelineView.Clip(
                 "$LAYER_KEY${layer.id}", layer.row, nameOf(layer.uri), layer.shown(total, length),
                 { mode, delta ->
@@ -1313,7 +1313,7 @@ class EditorActivity : Activity() {
     private fun layerPosition(layer: VideoLayers.Layer) {
         layerTitle(layer)
         val total = EditParts.total(history.parts)
-        val span = layer.shown(total, VideoLayers.duration(this, layer.uri))
+        val span = layer.shown(total, VideoLayers.length(this, layer))
         if (!span.visible(position(), total)) add(button("Tampilkan klip ini") { seek(span.startIn(total)) })
         fun set(edit: (VideoLayers.Layer) -> VideoLayers.Layer) = updateLayer(layer.id, edit)
         add(slider("Ukuran (% lebar)", 10, 100, layer.size) { v -> set { it.copy(size = v) } })
@@ -2293,7 +2293,7 @@ class EditorActivity : Activity() {
     /** Per bagian untuk video tambahan: satu-satunya tempat menumpuk, dengan properti tiap klipnya. */
     private fun stackPanel(layer: VideoLayers.Layer, keys: List<String>) {
         val total = EditParts.total(history.parts)
-        val length = VideoLayers.duration(this, layer.uri)
+        val length = VideoLayers.length(this, layer)
         val own = layer.shown(total, length)
         val now = ClipRoom.Range(own.startIn(total), own.endIn(total))
         fun number(id: Int) = keys.indexOf("$LAYER_KEY$id") + 1
@@ -2357,6 +2357,20 @@ class EditorActivity : Activity() {
         add(slider("Posisi mendatar", 0, 100, (layer.x * 100).toInt()) { v -> set { it.copy(x = v / 100f) } })
         add(slider("Posisi tegak", 0, 100, (layer.y * 100).toInt()) { v -> set { it.copy(y = v / 100f) } })
         add(slider("Volume bagian (%)", 0, 100, layer.volume) { v -> set { it.copy(volume = v) } })
+        add(label("Kecepatan: ${layer.speed / 100f}x"))
+        EditParts.SPEEDS.toList().chunked(3).forEach { group ->
+            val line = LinearLayout(this)
+            for (speed in group) {
+                val b = button("${speed / 100f}x") {
+                    if (!ExportState.running) VideoLayers.setSpeed(this, layer, speed, total)
+                    done()
+                }
+                dark(b, speed == layer.speed)
+                b.textSize = 11f
+                line.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            add(line)
+        }
     }
 
     /** Klip terpilih pindah ke waktu klip dasar; yang dipilih terakhir paling depan. */
@@ -2364,7 +2378,7 @@ class EditorActivity : Activity() {
         val total = EditParts.total(history.parts)
         picked.forEachIndexed { i, key ->
             val layer = layerOf(key) ?: return@forEachIndexed
-            val own = layer.shown(total, VideoLayers.duration(this, layer.uri))
+            val own = layer.shown(total, VideoLayers.length(this, layer))
             val length = own.endIn(total) - own.startIn(total)
             val at = start.coerceAtMost(maxOf(0L, total - length))
             // Sisi seberang klip dasar, turun bertahap supaya tidak saling menutupi.
