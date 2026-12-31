@@ -328,7 +328,7 @@ class LayerPreview(context: Context) : FrameLayout(context) {
             place(item, layer)
             val visible = position >= span.start && (position < span.end || span.end >= total)
             item.view.alpha = if (!visible) 0f
-                else if (layer.fade && playing) ((position - span.start) / FADE_MS.toFloat()).coerceIn(0.05f, 1f) else 1f
+                else if (layer.fade && playing) ((position - span.start) / VideoLayers.FADE_MS.toFloat()).coerceIn(0.05f, 1f) else 1f
             val p = item.player ?: continue
             val v = Layers.volume(context, layer.row) * layer.volume / 10000f
             p.setVolume(v, v)
