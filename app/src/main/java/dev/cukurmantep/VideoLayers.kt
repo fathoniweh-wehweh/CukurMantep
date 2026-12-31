@@ -21,6 +21,7 @@ import dev.cukurmantep.plan.AudioPiece
 import dev.cukurmantep.plan.ClipRoom
 import dev.cukurmantep.plan.EditParts
 import dev.cukurmantep.plan.Span
+import dev.cukurmantep.plan.TrackMove
 
 /**
  * Video di trek tambahan. Tiap klip punya waktu tampil sendiri ([piece]); beberapa klip bisa
@@ -40,6 +41,8 @@ object VideoLayers {
         val speed: Int = 100,
         /** Transisi pudar di awal klip. */
         val fade: Boolean = false,
+        /** Pengaturan asal Video 1, lihat [dev.cukurmantep.plan.TrackMove]; kosong = bukan dari sana. */
+        val kept: String = "",
     ) {
         val look get() = EditParts.Look(brightness = brightness, contrast = contrast, saturation = saturation)
 
@@ -52,10 +55,10 @@ object VideoLayers {
         when (f.size) {
             // Simpanan lama: satu video dari awal sampai habis.
             5 -> Layer(f[0].toInt(), Uri.parse(f[4]), f[1].toFloat(), f[2].toFloat(), f[3].toInt())
-            15, 16, 17 -> Layer(
+            15, 16, 17, 18 -> Layer(
                 f[0].toInt(), Uri.parse(f[4]), f[1].toFloat(), f[2].toFloat(), f[3].toInt(), f[5].toInt(),
                 AudioPiece(Span(f[6].toLong(), f[7].toLong()), f[8].toLong()),
-                f[9].toInt(), f[10].toInt(), f[11] == "1", f[12].toInt(), f[13].toInt(), f[14].toInt(), f.getOrNull(15)?.toInt() ?: 100, f.getOrNull(16) == "1",
+                f[9].toInt(), f[10].toInt(), f[11] == "1", f[12].toInt(), f[13].toInt(), f[14].toInt(), f.getOrNull(15)?.toInt() ?: 100, f.getOrNull(16) == "1", f.getOrNull(17).orEmpty(),
             )
             else -> null
         }
@@ -65,7 +68,7 @@ object VideoLayers {
         .putString("lyr_video", all.joinToString("\n") {
             listOf(
                 it.id, it.x, it.y, it.size, it.uri, it.row, it.piece.span.start, it.piece.span.end, it.piece.offset,
-                it.volume, it.rotation, if (it.flip) 1 else 0, it.brightness, it.contrast, it.saturation, it.speed, if (it.fade) 1 else 0,
+                it.volume, it.rotation, if (it.flip) 1 else 0, it.brightness, it.contrast, it.saturation, it.speed, if (it.fade) 1 else 0, it.kept,
             ).joinToString("\t")
         })
         .apply()
@@ -126,6 +129,24 @@ object VideoLayers {
         val at = ClipRoom.slot(now.start + delta, length, busy, limit) ?: return false
         update(c, layer.copy(row = row, piece = layer.piece.copy(span = Span(at, at + length))))
         return true
+    }
+
+    /** Klip pindahan dari Video 1 ke trek [row]; null bila tidak ada tempat, selain itu nomor klipnya. */
+    fun insert(c: Context, uri: Uri, clip: TrackMove.Clip, row: Int, wanted: Long, total: Long): Int? {
+        val busy = list(c).filter { it.row == row }.map { range(c, it, total) }
+        val at = ClipRoom.slot(wanted, clip.length, busy, total + dev.cukurmantep.plan.TrackLength.HEADROOM) ?: return null
+        val p = ProjectFiles.prefs(c)
+        val id = p.getInt("lyr_next", 10)
+        val order = Layers.order(c)
+        val edit = p.edit().putInt("lyr_next", id + 1)
+        if (row !in order) edit.putString("lyr_order", (listOf(row) + order).joinToString(","))
+        edit.apply()
+        store(c, list(c) + Layer(
+            id, uri, clip.x, clip.y, clip.size, row, AudioPiece(Span(at, at + clip.length), clip.offset),
+            clip.volume, clip.rotation, clip.flip, clip.brightness, clip.contrast, clip.saturation, clip.speed,
+            kept = clip.kept,
+        ))
+        return id
     }
 
     /** Buang satu klip. */

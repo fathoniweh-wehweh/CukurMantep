@@ -45,6 +45,7 @@ import dev.cukurmantep.plan.EditParts
 import dev.cukurmantep.plan.FlowPlan
 import dev.cukurmantep.plan.SplitLayout
 import dev.cukurmantep.plan.TrackLength
+import dev.cukurmantep.plan.TrackMove
 import dev.cukurmantep.plan.Span
 import dev.cukurmantep.plan.HeaderLayout
 
@@ -258,6 +259,67 @@ class EditorActivity : Activity() {
         updateLanes()
         timeline.selectClip("$LAYER_KEY$id")
         timeline.reveal(VideoLayers.list(this).firstOrNull { it.id == id }?.row ?: id)
+        redraw()
+    }
+
+    /** Ukuran bingkai dan video [uri], untuk menghitung posisi saat pindah trek. */
+    private fun frameOf(uri: Uri): TrackMove.Frame {
+        if (ratios[uri] == null) durationOf(uri)
+        val video = ratios[uri] ?: 0f
+        val choice = EditSettings.load(this)
+        val first = sources.getOrNull(history.parts.firstOrNull()?.source ?: 0)
+        val base = ratios[first]?.takeIf { it > 0 } ?: video
+        val ratio = EditCanvas.frameRatio(choice, base).takeIf { it > 0 } ?: 16f / 9
+        return TrackMove.Frame(ratio, video, choice.crop)
+    }
+
+    /** Klip Video 1 ke trek tambahan [row]. */
+    private fun moveToExtra(index: Int, row: Int, delta: Long) {
+        if (ExportState.running) return
+        val part = history.parts.getOrNull(index) ?: return
+        TrackMove.blocker(part)?.let { return toast(it) }
+        val uri = sources.getOrNull(part.source) ?: return
+        val rest = TrackMove.takeOut(history.parts, index) ?: return
+        val empty = row in Layers.extras(this)
+        val clip = TrackMove.toClip(part, frameOf(uri))
+        val wanted = EditParts.offset(history.parts, index) + delta
+        val id = VideoLayers.insert(this, uri, clip, row, wanted, fullLength)
+            ?: return toast("Trek itu tidak punya tempat kosong sepanjang klip ini.")
+        if (empty) Layers.removeTrack(this, row)
+        change(rest)
+        updateLanes()
+        timeline.selectClip("$LAYER_KEY$id")
+        redraw()
+        val hidden = TrackMove.hidden(part)
+        if (hidden.isNotEmpty()) {
+            toast("Disimpan, tapi belum tampil di trek ini: ${hidden.joinToString()}. Muncul lagi di Video 1.")
+        }
+    }
+
+    /** Klip trek tambahan kembali ke Video 1. */
+    private fun moveToMain(layer: VideoLayers.Layer, delta: Long) {
+        if (layer.fade) return toast("Matikan dulu transisi Pudar masuk di klip ini.")
+        val total = fullLength
+        val shown = layer.shown(total, VideoLayers.length(this, layer))
+        val start = shown.startIn(total)
+        val clip = TrackMove.Clip(
+            layer.x, layer.y, layer.size, layer.volume, layer.rotation, layer.flip,
+            layer.brightness, layer.contrast, layer.saturation, layer.speed,
+            shown.endIn(total) - start, layer.piece.offset, layer.kept,
+        )
+        val frame = frameOf(layer.uri)
+        val source = EditSettings.addSource(this, layer.uri)
+        sources = EditSettings.sources(this)
+        val part = TrackMove.toPart(clip, frame, source, VideoLayers.duration(this, layer.uri))
+            ?: return toast("Klip ini terlalu pendek untuk dipindah.")
+        val (next, index) = TrackMove.putIn(history.parts, part, start + delta, total + TrackLength.HEADROOM)
+            ?: return toast("Video 1 tidak punya tempat kosong sepanjang klip ini.")
+        VideoLayers.remove(this, layer.id)
+        timeline.selectClip(null)
+        selected = index
+        change(next)
+        timeline.reveal(Layers.VIDEO)
+        updateLanes()
         redraw()
     }
 
@@ -692,7 +754,9 @@ class EditorActivity : Activity() {
         timeline.onSwap = { first, second -> swapClips(first, second) }
         timeline.onMoveRow = { key, row, delta ->
             val layer = layerOf(key)
-            if (layer != null && !ExportState.running) {
+            if (layer != null && !ExportState.running && row == Layers.VIDEO) {
+                moveToMain(layer, delta)
+            } else if (layer != null && !ExportState.running) {
                 // Trek kosong buatan "Trek baru" dipakai sebagai trek klip ini.
                 val empty = row in Layers.extras(this)
                 if (VideoLayers.moveRow(this, layer.id, row, delta, fullLength)) {
@@ -703,6 +767,7 @@ class EditorActivity : Activity() {
                 } else toast("Trek itu tidak punya tempat kosong sepanjang klip ini.")
             }
         }
+        timeline.onPartMove = { index, row, delta -> moveToExtra(index, row, delta) }
         timeline.onRename = { id, title -> renameTrack(id, title) }
         timeline.onDropAsset = { item, slot, ms, row -> drop(item, slot, ms, row) }
         timeline.onSpan = { key, span ->

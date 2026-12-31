@@ -90,14 +90,26 @@ class EditTimelineView(context: Context) : View(context) {
     private var heldDelta = 0L
     var onMoveRow: (key: String, row: Int, delta: Long) -> Unit = { _, _, _ -> }
 
-    /** Trek video tambahan lain yang sedang dituju klip yang ditahan; null bila bukan. */
+    /** Trek video lain (termasuk Video 1) yang sedang dituju klip yang ditahan; null bila bukan. */
     private fun moveTarget(y: Float): Int? {
         val clip = held ?: return null
         if (!dragging || movingRow || holdMode != 0 || !clip.key.startsWith("layer:")) return null
         val row = rowAt(y)?.id ?: return null
-        val video = row in VideoLayers.rows(context) || (row in Layers.extras(context) && Layers.kind(row) == Layers.VIDEO)
-        return row.takeIf { it != clip.row && video }
+        return row.takeIf { it != clip.row && (it == Layers.VIDEO || extraVideo(it)) }
     }
+
+    private fun extraVideo(row: Int) =
+        row in VideoLayers.rows(context) || (row in Layers.extras(context) && Layers.kind(row) == Layers.VIDEO)
+
+    /** Trek tambahan yang sedang dituju klip Video 1 yang diseret; null bila bukan. */
+    private fun partTarget(y: Float): Int? {
+        if (!dragging || movingRow || picking || held != null) return null
+        if (pressedRow != Layers.VIDEO || pressedPart !in parts.indices || !VideoLayers.multi(context)) return null
+        return rowAt(y)?.id?.takeIf { extraVideo(it) }
+    }
+
+    /** Klip Video 1 dijatuhkan ke trek tambahan. */
+    var onPartMove: (part: Int, row: Int, delta: Long) -> Unit = { _, _, _ -> }
     /** Urutan trek tempelan baru saja ditukar. */
     var onTracksMoved: () -> Unit = {}
     private var clipKey: String? = null
@@ -275,7 +287,9 @@ class EditTimelineView(context: Context) : View(context) {
         if (VideoLayers.multi(context)) {
             Layers.extras(context).filter { Layers.kind(it) == Layers.VIDEO }.forEach { list += Row(it, "Video baru") }
         }
-        if (parts.isNotEmpty()) list += Row(Layers.VIDEO, "Video 1")
+        // Video 1 yang kosong tetap muncul selagi klip trek lain diseret, supaya bisa dikembalikan.
+        val returning = dragging && !movingRow && held?.key?.startsWith("layer:") == true
+        if (parts.isNotEmpty() || returning) list += Row(Layers.VIDEO, "Video 1")
         Layers.rows(context).sortedBy { rank(it) }.forEach { list += Row(it, Layers.name(context, it)) }
         list.forEach { row -> Layers.custom(context, row.id)?.let { row.title = it } }
         return list
@@ -549,7 +563,7 @@ class EditTimelineView(context: Context) : View(context) {
             canvas.drawRect(0f, y, end, y + rowHeight(rows[i].id), paint)
         }
         // Trek tujuan saat klip dipindah antar trek.
-        moveTarget(touchY)?.let { id ->
+        (moveTarget(touchY) ?: partTarget(touchY))?.let { id ->
             val y = header + rowTop(rows, rows.indexOfFirst { it.id == id }) - scroll
             paint.color = color("#44FBC02D")
             canvas.drawRect(0f, y, end, y + rowHeight(id), paint)
@@ -1137,7 +1151,9 @@ class EditTimelineView(context: Context) : View(context) {
                         }
                     }
                 } else if (dragging && row != null) {
+                    val other = partTarget(event.y)
                     if (overTrash(event.x, event.y)) onDelete(row, pressedPart)
+                    else if (other != null) onPartMove(pressedPart, other, dragDelta(event.x))
                     else if (row == Layers.VIDEO && event.y < height - bin) {
                         if (numberRow == Layers.VIDEO) onReorder(pressedPart, EditParts.slotAt(parts, timeAt(event.x)))
                         else if (abs(event.x - downX) > slop) onShift(pressedPart, dragDelta(event.x))
