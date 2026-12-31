@@ -145,4 +145,11 @@ class EditPartsTest {
         assertEquals(0.5f, seen.w, 0.001f)
         assertEquals(1f, seen.h, 0.001f)
     }
+
+    @Test fun waktuMulaiDisimpanDanCelahDihitung() {
+        val parts = listOf(EditParts.Part(0, 1_000), EditParts.Part(1_000, 2_000, at = 3_000))
+        assertEquals(3_000L, EditParts.offset(parts, 1))
+        assertEquals(4_000L, EditParts.total(parts))
+        assertEquals(parts, EditParts.parse(EditParts.format(parts)))
+    }
 }

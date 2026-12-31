@@ -53,6 +53,8 @@ object EditParts {
         val layout: Int = 0,
         /** Potongan ke-2 dan ke-3 yang tampil bersamaan; lamanya mengikuti bagian ini. */
         val cells: List<Part> = emptyList(),
+        /** Waktu mulai di garis waktu; -1 = menyambung bagian sebelumnya. */
+        val at: Long = -1,
     ) {
         /** Lama di garis waktu (sudah memperhitungkan kecepatan). */
         val length get() = (endMs - startMs) * 100 / look.speed
@@ -62,16 +64,20 @@ object EditParts {
         fun toSource(timeline: Long) = timeline * look.speed / 100
     }
 
-    fun total(parts: List<Part>): Long = parts.sumOf { it.length }
+    fun total(parts: List<Part>): Long = offset(parts, parts.size)
 
-    /** Awal bagian [index] di garis waktu. */
-    fun offset(parts: List<Part>, index: Int): Long = parts.take(index).sumOf { it.length }
+    /** Awal bagian [index] di garis waktu; [index] = jumlah bagian berarti akhir video. */
+    fun offset(parts: List<Part>, index: Int): Long {
+        var end = 0L
+        for (i in 0 until minOf(index, parts.size)) end = maxOf(end, parts[i].at) + parts[i].length
+        return if (index < parts.size) maxOf(end, parts[index].at) else end
+    }
 
-    /** Bagian yang berada di posisi [ms] garis waktu; -1 bila kosong. */
+    /** Bagian yang berada di posisi [ms] garis waktu (celah ikut bagian sesudahnya); -1 bila kosong. */
     fun indexAt(parts: List<Part>, ms: Long): Int {
         var end = 0L
         parts.forEachIndexed { i, p ->
-            end += p.length
+            end = maxOf(end, p.at) + p.length
             if (ms < end) return i
         }
         return parts.lastIndex
@@ -257,7 +263,8 @@ object EditParts {
     /** "awal-akhir" dan, bila diubah, "@kecepatan,volume,putar,balik,terang,kontras,warna". */
     fun format(parts: List<Part>): String = parts.joinToString(";") { p ->
         // Potongan layar bagi ditulis sesudah "|"; gabungan dan susunan sesudah "^".
-        val mark = if (p.group == 0 && p.layout == 0) "" else "^${p.group},${p.layout}"
+        val time = if (p.at < 0) "" else ",${p.at}"
+        val mark = if (p.group == 0 && p.layout == 0 && time.isEmpty()) "" else "^${p.group},${p.layout}$time"
         item(p) + mark + p.cells.joinToString("") { "|" + item(it) }
     }
 
@@ -277,10 +284,10 @@ object EditParts {
         val pieces = all.split('|')
         val head = pieces[0]
         val host = parseItem(head.substringBefore('^')) ?: return emptyList()
-        val mark = head.substringAfter('^', "0,0").split(',').map { it.toIntOrNull() ?: return emptyList() }
-        if (mark.size != 2) return emptyList()
+        val mark = head.substringAfter('^', "0,0").split(',').map { it.toLongOrNull() ?: return emptyList() }
+        if (mark.size !in 2..3) return emptyList()
         val cells = pieces.drop(1).map { parseItem(it) ?: return emptyList() }
-        host.copy(group = mark[0], layout = mark[1], cells = cells)
+        host.copy(group = mark[0].toInt(), layout = mark[1].toInt(), cells = cells, at = mark.getOrElse(2) { -1L })
     }
 
     private fun parseItem(whole: String): Part? {
