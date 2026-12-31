@@ -2409,19 +2409,9 @@ class EditorActivity : Activity() {
             add(slider("Volume bagian (%)", 0, 100, part.look.volume) { v ->
                 change(history.parts.mapIndexed { i, p -> if (i == index) p.copy(look = p.look.copy(volume = v)) else p })
             })
-            add(label("Kecepatan: ${part.look.speed / 100f}x"))
-            EditParts.SPEEDS.toList().chunked(3).forEach { group ->
-                val line = LinearLayout(this)
-                for (speed in group) {
-                    val b = button("${speed / 100f}x") {
-                        change(history.parts.mapIndexed { i, p -> if (i == index) p.copy(look = p.look.copy(speed = speed)) else p })
-                        refreshResults()
-                    }
-                    dark(b, speed == part.look.speed)
-                    b.textSize = 11f
-                    line.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
-                }
-                add(line)
+            speedButtons(part.look.speed) { speed ->
+                change(history.parts.mapIndexed { i, p -> if (i == index) p.copy(look = p.look.copy(speed = speed)) else p })
+                refreshResults()
             }
             // Sama dengan Video 2: ukuran dan posisi diatur langsung dari Per bagian.
             fun look(edit: (EditParts.Look) -> EditParts.Look) =
@@ -2482,21 +2472,10 @@ class EditorActivity : Activity() {
             refreshResults()
         }
         val key = "$LAYER_KEY${layer.id}"
-        if (stackBase != key) timeline.stackKeys = null
-        val picked = timeline.stackKeys
-        if (keys.size > 1) add(button(if (picked == null) "Tumpukan" else "Tumpukan OK") {
-            if (ExportState.running) return@button
-            if (picked == null) {
-                stackBase = key
-                timeline.stackKeys = emptySet()
-                refreshResults()
-            } else {
-                timeline.stackKeys = null
-                stackOn(layer, now.start, picked)
-                done()
-            }
-        })
-        if (picked != null) add(label("Ketuk nomor lain untuk ditumpuk di atas no ${keys.indexOf(key) + 1}."))
+        stackButton(key, keys.indexOf(key) + 1, keys.size > 1) { picked ->
+            stackOn(layer, now.start, picked)
+            done()
+        }
         if (stacked.isEmpty()) {
             add(label("Tidak bertumpuk."))
         } else {
@@ -2533,20 +2512,43 @@ class EditorActivity : Activity() {
         add(slider("Posisi mendatar", 0, 100, (layer.x * 100).toInt()) { v -> set { it.copy(x = v / 100f) } })
         add(slider("Posisi tegak", 0, 100, (layer.y * 100).toInt()) { v -> set { it.copy(y = v / 100f) } })
         add(slider("Volume bagian (%)", 0, 100, layer.volume) { v -> set { it.copy(volume = v) } })
-        add(label("Kecepatan: ${layer.speed / 100f}x"))
+        speedButtons(layer.speed) { speed ->
+            if (!ExportState.running) VideoLayers.setSpeed(this, layer, speed, total)
+            done()
+        }
+    }
+
+    /** Pilihan kecepatan, dipakai Per bagian semua trek video. */
+    private fun speedButtons(current: Int, pick: (Int) -> Unit) {
+        add(label("Kecepatan: ${current / 100f}x"))
         EditParts.SPEEDS.toList().chunked(3).forEach { group ->
             val line = LinearLayout(this)
             for (speed in group) {
-                val b = button("${speed / 100f}x") {
-                    if (!ExportState.running) VideoLayers.setSpeed(this, layer, speed, total)
-                    done()
-                }
-                dark(b, speed == layer.speed)
+                val b = button("${speed / 100f}x") { pick(speed) }
+                dark(b, speed == current)
                 b.textSize = 11f
                 line.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
             }
             add(line)
         }
+    }
+
+    /** Tombol "Tumpukan" lalu "Tumpukan OK", dipakai Per bagian semua trek video. */
+    private fun stackButton(key: String, number: Int, show: Boolean, apply: (Set<String>) -> Unit) {
+        if (stackBase != key) timeline.stackKeys = null
+        val picked = timeline.stackKeys
+        if (show) add(button(if (picked == null) "Tumpukan" else "Tumpukan OK") {
+            if (ExportState.running) return@button
+            if (picked == null) {
+                stackBase = key
+                timeline.stackKeys = emptySet()
+                refreshResults()
+            } else {
+                timeline.stackKeys = null
+                apply(picked)
+            }
+        })
+        if (picked != null) add(label("Ketuk nomor lain untuk ditumpuk di atas no $number."))
     }
 
     /** Klip terpilih pindah ke waktu klip dasar; yang dipilih terakhir paling depan. */
@@ -2568,28 +2570,17 @@ class EditorActivity : Activity() {
 
     /** Tumpukan untuk Video 1: nomor yang dipilih naik ke trek video tambahan, di atas klip dasar. */
     private fun mainStackPanel(index: Int) {
-        val key = "$PART_KEY$index"
-        if (stackBase != key) timeline.stackKeys = null
-        val picked = timeline.stackKeys
         val start = EditParts.offset(history.parts, index)
         val end = start + history.parts[index].length
         if (!VideoLayers.multi(this)) {
             add(label("Nyalakan Multi trek video untuk memakai Tumpukan."))
             return
         }
-        if (history.parts.size > 1) add(button(if (picked == null) "Tumpukan" else "Tumpukan OK") {
-            if (ExportState.running) return@button
-            if (picked == null) {
-                stackBase = key
-                timeline.stackKeys = emptySet()
-            } else {
-                timeline.stackKeys = null
-                stackOnMain(index, picked.mapNotNull { it.removePrefix(PART_KEY).toIntOrNull() })
-            }
+        stackButton("$PART_KEY$index", index + 1, history.parts.size > 1) { picked ->
+            stackOnMain(index, picked.mapNotNull { it.removePrefix(PART_KEY).toIntOrNull() })
             timeline.invalidate()
             refreshResults()
-        })
-        if (picked != null) add(label("Ketuk nomor lain untuk ditumpuk di atas no ${index + 1}."))
+        }
         val total = fullLength
         val above = VideoLayers.stack(this).mapNotNull { layer ->
             val shown = layer.shown(total, VideoLayers.length(this, layer))
