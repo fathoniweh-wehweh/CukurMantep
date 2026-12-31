@@ -690,6 +690,19 @@ class EditorActivity : Activity() {
             }
         }
         timeline.onSwap = { first, second -> swapClips(first, second) }
+        timeline.onMoveRow = { key, row, delta ->
+            val layer = layerOf(key)
+            if (layer != null && !ExportState.running) {
+                // Trek kosong buatan "Trek baru" dipakai sebagai trek klip ini.
+                val empty = row in Layers.extras(this)
+                if (VideoLayers.moveRow(this, layer.id, row, delta, fullLength)) {
+                    if (empty) Layers.removeTrack(this, row)
+                    updateLanes()
+                    timeline.selectClip(key)
+                    redraw()
+                } else toast("Trek itu tidak punya tempat kosong sepanjang klip ini.")
+            }
+        }
         timeline.onRename = { id, title -> renameTrack(id, title) }
         timeline.onDropAsset = { item, slot, ms, row -> drop(item, slot, ms, row) }
         timeline.onSpan = { key, span ->

@@ -116,6 +116,18 @@ object VideoLayers {
         update(c, layer.copy(speed = speed, piece = piece))
     }
 
+    /** Pindah ke trek video tambahan lain; false bila trek tujuan tidak punya tempat sepanjang klip ini. */
+    fun moveRow(c: Context, id: Int, row: Int, delta: Long, total: Long): Boolean {
+        val layer = list(c).firstOrNull { it.id == id } ?: return false
+        val now = range(c, layer, total)
+        val length = now.end - now.start
+        val busy = list(c).filter { it.row == row && it.id != id }.map { range(c, it, total) }
+        val limit = total + dev.cukurmantep.plan.TrackLength.HEADROOM
+        val at = ClipRoom.slot(now.start + delta, length, busy, limit) ?: return false
+        update(c, layer.copy(row = row, piece = layer.piece.copy(span = Span(at, at + length))))
+        return true
+    }
+
     /** Buang satu klip. */
     fun remove(c: Context, id: Int) = store(c, list(c).filter { it.id != id })
 

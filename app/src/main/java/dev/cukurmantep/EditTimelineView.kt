@@ -88,6 +88,16 @@ class EditTimelineView(context: Context) : View(context) {
     /** Klip yang punya [Clip.adjust] selesai digeser ([mode] 0) atau ditarik tepinya. */
     var onAdjust: (key: String, mode: Int, delta: Long) -> Unit = { _, _, _ -> }
     private var heldDelta = 0L
+    var onMoveRow: (key: String, row: Int, delta: Long) -> Unit = { _, _, _ -> }
+
+    /** Trek video tambahan lain yang sedang dituju klip yang ditahan; null bila bukan. */
+    private fun moveTarget(y: Float): Int? {
+        val clip = held ?: return null
+        if (!dragging || movingRow || holdMode != 0 || !clip.key.startsWith("layer:")) return null
+        val row = rowAt(y)?.id ?: return null
+        val video = row in VideoLayers.rows(context) || (row in Layers.extras(context) && Layers.kind(row) == Layers.VIDEO)
+        return row.takeIf { it != clip.row && video }
+    }
     /** Urutan trek tempelan baru saja ditukar. */
     var onTracksMoved: () -> Unit = {}
     private var clipKey: String? = null
@@ -537,6 +547,12 @@ class EditTimelineView(context: Context) : View(context) {
             val y = header + rowTop(rows, i) - scroll
             paint.color = color("#3310CBB8")
             canvas.drawRect(0f, y, end, y + rowHeight(rows[i].id), paint)
+        }
+        // Trek tujuan saat klip dipindah antar trek.
+        moveTarget(touchY)?.let { id ->
+            val y = header + rowTop(rows, rows.indexOfFirst { it.id == id }) - scroll
+            paint.color = color("#44FBC02D")
+            canvas.drawRect(0f, y, end, y + rowHeight(id), paint)
         }
         // Trek tujuan saat trek sedang ditukar.
         if (dragging && movingRow) rowAt(touchY)?.takeIf { Layers.isOverlay(it.id) }?.let { target ->
@@ -1086,6 +1102,7 @@ class EditTimelineView(context: Context) : View(context) {
                         }
                     } else null
                     if (dragging && holdMode == 0 && overTrash(event.x, event.y)) onDeleteClip(clip.key)
+                    else if (moveTarget(event.y) != null) onMoveRow(clip.key, moveTarget(event.y)!!, heldDelta)
                     else if (other != null) onSwap(clip.key, other.key)
                     else if (clipDrag || dragging) {
                         if (next != null && !ExportState.running) {
