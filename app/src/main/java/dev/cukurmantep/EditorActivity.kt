@@ -168,6 +168,8 @@ class EditorActivity : Activity() {
     private var partRow = Layers.VIDEO
     private var flowOn = false
     private var shownPiece: String? = null
+    /** Klip video tambahan yang sedang diatur di bilah kanan; null = video utama. */
+    private var shownLayer: Int? = null
     private lateinit var frame: FrameEditor
     private var history = EditParts.History(emptyList())
     private var video: Uri? = null
@@ -194,7 +196,7 @@ class EditorActivity : Activity() {
             HeaderLayout.lines(HeaderText.load(this, id), "").firstOrNull()?.let {
                 EditTimelineView.Clip(textKey(id), HeaderText.row(this, id), it, HeaderText.span(this, id))
             }
-        } + audioClips()
+        } + audioClips() + layerClips()
     }
 
     private fun audioClips(): List<EditTimelineView.Clip> {
@@ -209,6 +211,43 @@ class EditorActivity : Activity() {
                 if (a.music) "#80452F" else "#563B7A",
             )
         }
+    }
+
+    /** Klip video tambahan: digeser, ditarik tepinya, dan dipotong seperti klip lain. */
+    private fun layerClips(): List<EditTimelineView.Clip> {
+        if (!VideoLayers.multi(this)) return emptyList()
+        val total = EditParts.total(history.parts)
+        return VideoLayers.list(this).map { layer ->
+            val length = VideoLayers.duration(this, layer.uri)
+            EditTimelineView.Clip(
+                "$LAYER_KEY${layer.id}", layer.row, nameOf(layer.uri), layer.shown(total, length),
+                { mode, delta ->
+                    AudioCut.shown(AudioCut.edit(layer.piece, mode, delta, total, length, false), total, length, false)
+                },
+                "#0F5F58",
+            )
+        }
+    }
+
+    private fun layerId(key: String) = if (key.startsWith(LAYER_KEY)) key.removePrefix(LAYER_KEY).toIntOrNull() else null
+
+    private fun layerOf(key: String) = layerId(key)?.let { id -> VideoLayers.list(this).firstOrNull { it.id == id } }
+
+    private fun selectedLayer() = timeline.selectedClip?.let { layerOf(it) }
+
+    /** Klip video tambahan baru di [ms]; langsung terpilih. [row] = trek tempat dijatuhkan. */
+    private fun addLayer(uri: Uri, ms: Long, row: Int?) {
+        keep(uri)
+        val total = EditParts.total(history.parts)
+        val empty = Layers.extras(this).filter { Layers.kind(it) == Layers.VIDEO }
+        // Jatuh di trek video tambahan memakai trek itu; di tempat lain mengisi trek kosong atau membuat baru.
+        val track = row?.takeIf { it in VideoLayers.rows(this) || it in empty } ?: empty.firstOrNull()
+        if (track != null) Layers.removeTrack(this, track)
+        val id = VideoLayers.add(this, uri, Span.at(ms, total).start, track)
+        updateLanes()
+        timeline.selectClip("$LAYER_KEY$id")
+        timeline.reveal(track ?: id)
+        redraw()
     }
 
     private fun audioId(key: String) = if (key.startsWith(AUDIO_KEY)) key.removePrefix(AUDIO_KEY).toIntOrNull() else null
@@ -241,7 +280,9 @@ class EditorActivity : Activity() {
         }
         val total = EditParts.total(history.parts)
         val audio = audioId(key)
+        val layer = layerId(key)
         val done = if (audio != null) Layers.split(this, audio, position(), total)
+        else if (layer != null) VideoLayers.split(this, layer, position(), total)
         else Ornaments.split(this, key, position(), total)
         if (!done) toast("Ketuk klip tepat di titik yang mau dipotong, lalu tekan Potong.")
         else {
@@ -270,10 +311,12 @@ class EditorActivity : Activity() {
                 Layers.on(this@EditorActivity, Layers.ANIM),
             )
             screen.animate(position())
-            screen.extras.sync(player.isPlaying && speeds[speed] == 1f, position())
+            screen.extras.sync(player.isPlaying && speeds[speed] == 1f, position(), EditParts.total(history.parts))
             screen.refreshStyle()
             // Per bagian: potongan suara lain diketuk, panelnya ikut.
             if (!resultsHidden && rightTool == PART && partRow != Layers.VIDEO && timeline.selectedClip != shownPiece) refreshResults()
+            // Reposisi dan Nuansa mengikuti klip video tambahan yang diketuk.
+            if (!resultsHidden && (rightTool == ADJUST || rightTool == COLOR) && selectedLayer()?.id != shownLayer) refreshResults()
             syncCells()
             // Posisi putar pindah ke layar bagi gambar lain: bingkai sentuhnya ikut.
             if (!resultsHidden && rightTool == SPLIT && imageGroup().map { it.uri } != shownImages) refreshResults()
@@ -605,6 +648,14 @@ class EditorActivity : Activity() {
         }
         timeline.onDeleteClip = { key -> removeClip(key) }
         timeline.onAdjust = { key, mode, delta ->
+            val layer = layerOf(key)
+            if (layer != null) {
+                val total = EditParts.total(history.parts)
+                val length = VideoLayers.duration(this, layer.uri)
+                VideoLayers.update(this, layer.copy(piece = AudioCut.edit(layer.piece, mode, delta, total, length, false)))
+                updateLanes()
+                timeline.invalidate()
+            }
             val a = Layers.audio(this).firstOrNull { it.id == audioId(key) }
             if (a != null) {
                 val total = EditParts.total(history.parts)
@@ -614,16 +665,9 @@ class EditorActivity : Activity() {
             }
         }
         timeline.onTracksMoved = { screen.show("") }
-        timeline.onDropLayer = { item ->
+        timeline.onDropLayer = { item, ms, row ->
             // Multi trek mati: video masuk ke trek utama.
-            if (!VideoLayers.multi(this)) {
-                addVideos(listOf(item.uri))
-            } else {
-                keep(item.uri)
-                Layers.extras(this).firstOrNull { Layers.kind(it) == Layers.VIDEO }?.let { Layers.removeTrack(this, it) }
-                VideoLayers.add(this, item.uri)
-                redraw()
-            }
+            if (!VideoLayers.multi(this)) addVideos(listOf(item.uri)) else addLayer(item.uri, ms, row)
         }
         timeline.onVolume = { id -> volumeDialog(id) }
         timeline.onTrim = { i, start, end ->
@@ -1238,7 +1282,51 @@ class EditorActivity : Activity() {
         add(row)
     }
 
+    private fun updateLayer(id: Int, edit: (VideoLayers.Layer) -> VideoLayers.Layer) {
+        if (ExportState.running) return
+        VideoLayers.list(this).firstOrNull { it.id == id }?.let { VideoLayers.update(this, edit(it)) }
+    }
+
+    /** Judul panel klip video tambahan, supaya jelas yang diatur bukan Video 1. */
+    private fun layerTitle(layer: VideoLayers.Layer) {
+        add(label("Mengatur ${Layers.custom(this, layer.row) ?: VideoLayers.name(this, layer.row)}: ${nameOf(layer.uri)}"))
+        add(label("Untuk mengatur video utama, ketuk klip di Video 1."))
+    }
+
+    private fun layerPosition(layer: VideoLayers.Layer) {
+        layerTitle(layer)
+        fun set(edit: (VideoLayers.Layer) -> VideoLayers.Layer) = updateLayer(layer.id, edit)
+        add(slider("Ukuran (% lebar)", 10, 100, layer.size) { v -> set { it.copy(size = v) } })
+        add(slider("Posisi mendatar", 0, 100, (layer.x * 100).toInt()) { v -> set { it.copy(x = v / 100f) } })
+        add(slider("Posisi tegak", 0, 100, (layer.y * 100).toInt()) { v -> set { it.copy(y = v / 100f) } })
+        add(button("Putar 90\u00b0") { set { it.copy(rotation = (it.rotation + 90) % 360) }; refreshResults() })
+        add(button("Balik arah") { set { it.copy(flip = !it.flip) }; refreshResults() })
+        add(label("Di pratinjau, video ini juga bisa digeser dengan jari."))
+        add(button("Kembalikan posisi") {
+            set { it.copy(x = 0.05f, y = 0.05f, size = 40, rotation = 0, flip = false) }
+            refreshResults()
+        })
+    }
+
+    private fun layerColor(layer: VideoLayers.Layer) {
+        layerTitle(layer)
+        fun set(edit: (VideoLayers.Layer) -> VideoLayers.Layer) = updateLayer(layer.id, edit)
+        add(slider("Terang", -50, 50, layer.brightness) { v -> set { it.copy(brightness = v) } })
+        add(slider("Kontras", -50, 50, layer.contrast) { v -> set { it.copy(contrast = v) } })
+        add(slider("Saturasi warna", -100, 100, layer.saturation) { v -> set { it.copy(saturation = v) } })
+        add(label("Permainan warna"))
+        for ((name, v) in COLOR_PLAYS) {
+            add(button(name) {
+                set { it.copy(brightness = v.first, contrast = v.second, saturation = v.third) }
+                refreshResults()
+            })
+        }
+    }
+
     private fun clipPanel() {
+        val layer = selectedLayer()
+        shownLayer = layer?.id
+        if (layer != null) return layerPosition(layer)
         val look = history.parts.getOrNull(selected)?.look ?: return add(label("Pilih video dulu."))
         add(label("Bagian ${selected + 1}"))
         add(label("Animasi kamera (tekan Putar untuk melihat):"))
@@ -1283,6 +1371,9 @@ class EditorActivity : Activity() {
     }
 
     private fun colorPanel() {
+        val layer = selectedLayer()
+        shownLayer = layer?.id
+        if (layer != null) return layerColor(layer)
         val look = history.parts.getOrNull(selected)?.look ?: return add(label("Pilih video dulu."))
         fun strip(vararg colors: Int) = View(this).also {
             it.background = android.graphics.drawable.GradientDrawable(
@@ -1311,10 +1402,7 @@ class EditorActivity : Activity() {
         add(slider("Saturasi warna", -100, 100, look.saturation) { v -> adjust { it.copy(saturation = v) } })
         strip(0xFF808080.toInt(), 0xFFB06060.toInt(), 0xFFFF0000.toInt())
         add(label("Permainan warna"))
-        for ((name, v) in listOf(
-            "Asli" to Triple(0, 0, 0), "Hitam putih" to Triple(0, 10, -100), "Cerah" to Triple(8, 10, 25),
-            "Pudar" to Triple(8, -15, -35), "Tegas" to Triple(-3, 25, 15),
-        )) {
+        for ((name, v) in COLOR_PLAYS) {
             add(button(name) { adjust { it.copy(brightness = v.first, contrast = v.second, saturation = v.third) } })
         }
         add(button("Pakai untuk semua bagian") {
@@ -1603,10 +1691,10 @@ class EditorActivity : Activity() {
                     }
                     Layers.TEXT -> HeaderText.ids(this).filter { HeaderText.row(this, it) == id }.forEach { HeaderText.remove(this, it) }
                     else -> {
-                        VideoLayers.list(this).filter { it.id == id }.forEach {
+                        VideoLayers.list(this).filter { it.row == id }.forEach {
                             MediaLibrary.add(this, MediaLibrary.Item(MediaLibrary.VIDEO, it.uri))
                         }
-                        VideoLayers.remove(this, id)
+                        VideoLayers.removeRow(this, id)
                         Layers.audio(this).filter { it.row == id }.forEach {
                             MediaLibrary.add(this, MediaLibrary.Item(MediaLibrary.AUDIO, it.uri))
                         }
@@ -1649,7 +1737,11 @@ class EditorActivity : Activity() {
             .setPositiveButton("Buang") { _, _ ->
                 val id = textId(key)
                 val audio = audioId(key)
-                if (audio != null) {
+                val layer = layerOf(key)
+                if (layer != null) {
+                    MediaLibrary.add(this, MediaLibrary.Item(MediaLibrary.VIDEO, layer.uri))
+                    VideoLayers.remove(this, layer.id)
+                } else if (audio != null) {
                     Layers.audio(this).firstOrNull { it.id == audio }?.let {
                         MediaLibrary.add(this, MediaLibrary.Item(MediaLibrary.AUDIO, it.uri))
                     }
@@ -2009,9 +2101,9 @@ class EditorActivity : Activity() {
             .setView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(control)
-                VideoLayers.list(context).firstOrNull { it.id == id }?.let { found ->
+                VideoLayers.list(context).firstOrNull { it.row == id }?.let { found ->
                     addView(slider("Ukuran (% lebar)", 10, 100, found.size) { size ->
-                        VideoLayers.list(context).firstOrNull { it.id == id }?.let {
+                        VideoLayers.list(context).filter { it.row == id }.forEach {
                             VideoLayers.update(context, it.copy(size = size))
                         }
                     })
@@ -2165,6 +2257,9 @@ class EditorActivity : Activity() {
         if (audio != null) {
             add(slider("Volume bagian (%)", 0, 100, audio.volume) { v -> Layers.setPieceVolume(this, audio.id, v) })
         }
+        layerOf(clip.key)?.let { layer ->
+            add(slider("Volume bagian (%)", 0, 100, layer.volume) { v -> updateLayer(layer.id) { it.copy(volume = v) } })
+        }
         add(label("Tahan lalu seret ke klip lain di trek ini untuk bertukar posisi."))
     }
 
@@ -2203,7 +2298,10 @@ class EditorActivity : Activity() {
     private fun placeClip(key: String, span: Span) {
         val text = textId(key)
         val sound = audioId(key)
-        if (sound != null) {
+        val layer = layerOf(key)
+        if (layer != null) {
+            VideoLayers.update(this, layer.copy(piece = layer.piece.copy(span = span)))
+        } else if (sound != null) {
             Layers.audio(this).firstOrNull { it.id == sound }?.let { Layers.edit(this, sound, it.piece.copy(span = span)) }
         } else if (text != null) {
             HeaderText.setSpan(this, span, text)
@@ -2381,7 +2479,7 @@ class EditorActivity : Activity() {
         // Di layar bagi, posisi diatur lewat pengaturan Split.
         val part = history.parts.getOrNull(selected)
         frame.visibility =
-            if (!resultsHidden && rightTool == ADJUST && part != null && part.cells.isEmpty() && !ExportState.running && !placing) View.VISIBLE
+            if (!resultsHidden && rightTool == ADJUST && part != null && part.cells.isEmpty() && !ExportState.running && !placing && selectedLayer() == null) View.VISIBLE
             else View.GONE
         part?.let { frame.look = it.look }
         val open = !resultsHidden && rightTool == SPLIT && !timeline.picking && !ExportState.running && !placing
@@ -2937,6 +3035,11 @@ class EditorActivity : Activity() {
     private companion object {
         /** Awalan kunci klip audio di garis waktu. */
         const val AUDIO_KEY = "audio:"
+        const val LAYER_KEY = "layer:"
+        val COLOR_PLAYS = listOf(
+            "Asli" to Triple(0, 0, 0), "Hitam putih" to Triple(0, 10, -100), "Cerah" to Triple(8, 10, 25),
+            "Pudar" to Triple(8, -15, -35), "Tegas" to Triple(-3, 25, 15),
+        )
         const val SPLIT = 10
         const val FULL_RENDER = 11
         const val CLIP_RENDER = 12

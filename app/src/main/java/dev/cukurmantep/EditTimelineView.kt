@@ -158,7 +158,7 @@ class EditTimelineView(context: Context) : View(context) {
     /** Aset pustaka dijatuhkan; [slot] posisi sisip bila berupa video. */
     var onDropAsset: (MediaLibrary.Item, Int, Long, Int?) -> Unit = { _, _, _, _ -> }
 
-    var onDropLayer: (MediaLibrary.Item) -> Unit = {}
+    var onDropLayer: (MediaLibrary.Item, Long, Int?) -> Unit = { _, _, _ -> }
     /** Tepi klip selesai digeser; waktu dalam video sumber. */
     var onTrim: (part: Int, startMs: Long, endMs: Long) -> Unit = { _, _, _ -> }
     /** Mode split: ketuk klip untuk memilih, seret klip ke klip lain untuk menumpuk. */
@@ -237,7 +237,7 @@ class EditTimelineView(context: Context) : View(context) {
         val order = Layers.order(context)
         fun rank(id: Int) = order.indexOf(id).let { if (it < 0) Int.MAX_VALUE else it }
         if (VideoLayers.multi(context)) {
-            VideoLayers.list(context).sortedBy { rank(it.id) }.forEach { list += Row(it.id, VideoLayers.name(context, it.id)) }
+            VideoLayers.rows(context).sortedBy { rank(it) }.forEach { list += Row(it, VideoLayers.name(context, it)) }
         }
         // Trek video kosong menunggu video ditarik ke sana.
         if (VideoLayers.multi(context)) {
@@ -450,7 +450,7 @@ class EditTimelineView(context: Context) : View(context) {
                         )
                     }
                 }
-                else -> if (row.name.startsWith("Video")) bar(label, end, "#0F5F58", if (row.name == "Video baru") "Tarik video ke sini" else "Layer")
+                else -> if (row.id in Layers.extras(context) && Layers.kind(row.id) == Layers.VIDEO) bar(label, end, "#0F5F58", "Tarik video ke sini")
                     else drawClips(canvas, row.id, y, on)
             }
         }
@@ -1107,8 +1107,11 @@ class EditTimelineView(context: Context) : View(context) {
 
     /** Aset sedang ditarik dengan jari: tampilkan garis tempat sisip. */
     fun dragOver(item: MediaLibrary.Item, rawX: Float, rawY: Float) {
-        dropX = local(rawX, rawY)?.first
-        dropVideo = item.kind == MediaLibrary.VIDEO
+        val at = local(rawX, rawY)
+        dropX = at?.first
+        // Di trek tambahan videonya jatuh tepat di jari, bukan di antara potongan Video 1.
+        dropVideo = item.kind == MediaLibrary.VIDEO &&
+            (!VideoLayers.multi(context) || at?.let { rowAt(it.second)?.id } == Layers.VIDEO)
         invalidate()
     }
 
@@ -1122,7 +1125,7 @@ class EditTimelineView(context: Context) : View(context) {
         dragCancel()
         val (x, y) = local(rawX, rawY) ?: return
         if (ExportState.running) return
-        if (item.kind == MediaLibrary.VIDEO && parts.isNotEmpty() && rowAt(y)?.id != Layers.VIDEO) onDropLayer(item)
+        if (item.kind == MediaLibrary.VIDEO && parts.isNotEmpty() && rowAt(y)?.id != Layers.VIDEO) onDropLayer(item, timeAt(x), rowAt(y)?.id)
         else onDropAsset(item, EditParts.slotAt(parts, timeAt(x)), timeAt(x), rowAt(y)?.id)
     }
 

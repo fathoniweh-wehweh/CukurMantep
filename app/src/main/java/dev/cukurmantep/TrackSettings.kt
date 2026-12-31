@@ -19,7 +19,7 @@ object TrackSettings {
 
     private fun count(c: Context, kind: Int) = when (kind) {
         Layers.SOUND -> maxOf(1, Layers.rows(c).size)
-        Layers.VIDEO -> 1 + VideoLayers.list(c).size + extras(c, kind).size
+        Layers.VIDEO -> 1 + VideoLayers.rows(c).size + extras(c, kind).size
         else -> 1 + extras(c, kind).size
     }
 

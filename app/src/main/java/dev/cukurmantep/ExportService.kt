@@ -354,17 +354,24 @@ class ExportService : Service() {
                     }
                     sequences += EditedMediaItemSequence(chain)
                 }
+                // Suara video tambahan: hening sampai klipnya mulai, lalu bagian file yang dipakai.
                 for (layer in VideoLayers.stack(this)) {
-                    if (Layers.volume(this, layer.id) == 0 || !hasAudio(layer.uri)) continue
-                    val media = MediaItem.Builder().setUri(layer.uri)
-                        .setClippingConfiguration(window(layer.uri, job.startMs, length) ?: continue)
-                        .build()
-                    sequences += EditedMediaItemSequence(
-                        listOf(
-                            EditedMediaItem.Builder(media).setRemoveVideo(true)
-                                .setEffects(Effects(Layers.gain(Layers.volume(this, layer.id)), emptyList())).build(),
-                        ),
-                    )
+                    val volume = Layers.volume(this, layer.row) * layer.volume / 100
+                    if (volume == 0 || !hasAudio(layer.uri)) continue
+                    val (lead, pieces) = AudioCut.segments(
+                        layer.piece, job.startMs, job.startMs + length, timelineLength,
+                        VideoLayers.duration(this, layer.uri), false,
+                    ) ?: continue
+                    val chain = ArrayList<EditedMediaItem>()
+                    if (lead > 0) chain += EditedMediaItem.Builder(MediaItem.fromUri(silence(lead))).build()
+                    for ((from, to) in pieces) {
+                        val media = MediaItem.Builder().setUri(layer.uri).setClippingConfiguration(
+                            MediaItem.ClippingConfiguration.Builder().setStartPositionMs(from).setEndPositionMs(to).build(),
+                        ).build()
+                        chain += EditedMediaItem.Builder(media).setRemoveVideo(true)
+                            .setEffects(Effects(Layers.gain(volume), emptyList())).build()
+                    }
+                    sequences += EditedMediaItemSequence(chain)
                 }
                 // Suara potongan layar bagi: tiap potongan satu trek, didahului hening sampai bagiannya mulai.
                 if (Layers.on(this, Layers.VIDEO)) parts.forEachIndexed { index, part ->
@@ -590,7 +597,12 @@ class ExportService : Service() {
                     }
                 }
             } else {
-                VideoLayers.stack(this).forEach { overlays += LayerOverlay(this, it, offset, look.speed) }
+                // Hanya klip yang kena bagian ini yang dibuka, supaya hemat RAM.
+                val end = offset + (part?.length ?: 0L)
+                VideoLayers.stack(this).forEach {
+                    val span = it.shown(total, VideoLayers.duration(this, it.uri))
+                    if (span.start < end && span.end > offset) overlays += LayerOverlay(this, it, offset, look.speed, total)
+                }
                 overlays += timedOverlays(offset, look.speed, part?.length ?: 0L, total)
             }
         } else {

@@ -2,6 +2,8 @@ package dev.cukurmantep
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.graphics.SurfaceTexture
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
@@ -14,32 +16,115 @@ import android.widget.FrameLayout
 import androidx.media3.common.util.Size
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlaySettings
+import dev.cukurmantep.plan.AudioCut
+import dev.cukurmantep.plan.AudioPiece
+import dev.cukurmantep.plan.EditParts
+import dev.cukurmantep.plan.Span
 
-/** Trek video tambahan. x, y = sudut kiri atas (0..1); size = persen lebar bingkai. */
+/**
+ * Video di trek tambahan. Tiap klip punya waktu tampil sendiri ([piece]); beberapa klip bisa
+ * berbagi satu trek ([row]). x, y = sudut kiri atas (0..1); size = persen lebar bingkai.
+ */
 object VideoLayers {
-    data class Layer(val id: Int, val uri: Uri, val x: Float, val y: Float, val size: Int)
+    data class Layer(
+        val id: Int, val uri: Uri, val x: Float, val y: Float, val size: Int,
+        val row: Int = id, val piece: AudioPiece = AudioPiece(Span()),
+        /** Volume klip ini saja, persen dari volume treknya. */
+        val volume: Int = 100,
+        val rotation: Int = 0, val flip: Boolean = false,
+        val brightness: Int = 0, val contrast: Int = 0, val saturation: Int = 0,
+    ) {
+        val look get() = EditParts.Look(brightness = brightness, contrast = contrast, saturation = saturation)
+
+        /** Rentang klip di garis waktu; berhenti saat filenya habis. */
+        fun shown(total: Long, length: Long) = AudioCut.shown(piece, total, length, false)
+    }
 
     fun list(c: Context): List<Layer> = ProjectFiles.prefs(c).getString("lyr_video", "")!!.lines().mapNotNull {
         val f = it.split("\t")
-        if (f.size == 5) Layer(f[0].toInt(), Uri.parse(f[4]), f[1].toFloat(), f[2].toFloat(), f[3].toInt()) else null
+        when (f.size) {
+            // Simpanan lama: satu video dari awal sampai habis.
+            5 -> Layer(f[0].toInt(), Uri.parse(f[4]), f[1].toFloat(), f[2].toFloat(), f[3].toInt())
+            15 -> Layer(
+                f[0].toInt(), Uri.parse(f[4]), f[1].toFloat(), f[2].toFloat(), f[3].toInt(), f[5].toInt(),
+                AudioPiece(Span(f[6].toLong(), f[7].toLong()), f[8].toLong()),
+                f[9].toInt(), f[10].toInt(), f[11] == "1", f[12].toInt(), f[13].toInt(), f[14].toInt(),
+            )
+            else -> null
+        }
     }
 
     private fun store(c: Context, all: List<Layer>) = ProjectFiles.prefs(c).edit()
-        .putString("lyr_video", all.joinToString("\n") { "${it.id}\t${it.x}\t${it.y}\t${it.size}\t${it.uri}" })
+        .putString("lyr_video", all.joinToString("\n") {
+            listOf(
+                it.id, it.x, it.y, it.size, it.uri, it.row, it.piece.span.start, it.piece.span.end, it.piece.offset,
+                it.volume, it.rotation, if (it.flip) 1 else 0, it.brightness, it.contrast, it.saturation,
+            ).joinToString("\t")
+        })
         .apply()
 
-    /** Trek baru ditaruh paling atas (paling depan). */
-    fun add(c: Context, uri: Uri) {
+    /**
+     * Klip baru mulai di [at]. [row] null = trek baru, ditaruh paling atas (paling depan).
+     * Mengembalikan nomor klipnya.
+     */
+    fun add(c: Context, uri: Uri, at: Long, row: Int? = null): Int {
         val p = ProjectFiles.prefs(c)
         val id = p.getInt("lyr_next", 10)
-        val order = listOf(id) + Layers.order(c)
-        p.edit().putInt("lyr_next", id + 1).putString("lyr_order", order.joinToString(",")).apply()
-        store(c, list(c) + Layer(id, uri, 0.05f, 0.05f, 40))
+        val track = row ?: id
+        val order = Layers.order(c)
+        val edit = p.edit().putInt("lyr_next", id + 1)
+        if (track !in order) edit.putString("lyr_order", (listOf(track) + order).joinToString(","))
+        edit.apply()
+        // Klip lain di trek yang sama menentukan letak awalnya di layar.
+        val near = list(c).lastOrNull { it.row == track }
+        val length = duration(c, uri)
+        val end = if (length > 0) at + length else Span.OPEN
+        store(c, list(c) + Layer(
+            id, uri, near?.x ?: 0.05f, near?.y ?: 0.05f, near?.size ?: 40, track, AudioPiece(Span(at, end)),
+        ))
+        return id
     }
 
     fun update(c: Context, layer: Layer) = store(c, list(c).map { if (it.id == layer.id) layer else it })
+
+    /** Buang satu klip. */
     fun remove(c: Context, id: Int) = store(c, list(c).filter { it.id != id })
-    fun name(c: Context, id: Int) = "Video " + (list(c).indexOfFirst { it.id == id } + 2)
+
+    /** Buang satu trek beserta semua klipnya. */
+    fun removeRow(c: Context, row: Int) = store(c, list(c).filter { it.row != row })
+
+    /** Belah klip di posisi [at]; false bila posisinya di luar klip atau terlalu dekat tepi. */
+    fun split(c: Context, id: Int, at: Long, total: Long): Boolean {
+        val all = list(c)
+        val layer = all.firstOrNull { it.id == id } ?: return false
+        val (first, second) = AudioCut.split(layer.piece, at, total, duration(c, layer.uri), false) ?: return false
+        val next = ProjectFiles.prefs(c).getInt("lyr_next", 10)
+        ProjectFiles.prefs(c).edit().putInt("lyr_next", next + 1).apply()
+        store(c, all.flatMap {
+            if (it.id != id) listOf(it) else listOf(it.copy(piece = first), it.copy(id = next, piece = second))
+        })
+        return true
+    }
+
+    fun rows(c: Context): List<Int> = list(c).map { it.row }.distinct()
+    fun name(c: Context, row: Int) = "Video " + (rows(c).indexOf(row) + 2)
+
+    private val lengths = HashMap<Uri, Long>()
+
+    /** Lama file video; 0 bila tidak terbaca. */
+    fun duration(c: Context, uri: Uri): Long = lengths[uri] ?: run {
+        val reader = MediaMetadataRetriever()
+        val ms = try {
+            reader.setDataSource(c, uri)
+            reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (_: Exception) {
+            0L
+        } finally {
+            reader.release()
+        }
+        if (ms > 0) lengths[uri] = ms
+        ms
+    }
 
     /** Pengaturan "Multi trek video", bawaannya mati (proyek yang sudah berlapis tetap aktif). Bila mati, trek tambahan disimpan tetapi tidak dipakai. */
     fun multi(c: Context) = ProjectFiles.prefs(c).getBoolean("lyr_multi", list(c).isNotEmpty())
@@ -49,7 +134,7 @@ object VideoLayers {
     fun stack(c: Context): List<Layer> {
         if (!multi(c)) return emptyList()
         val order = Layers.order(c)
-        return list(c).filter { Layers.on(c, it.id) }.sortedByDescending { order.indexOf(it.id) }
+        return list(c).filter { Layers.on(c, it.row) }.sortedByDescending { order.indexOf(it.row) }
     }
 }
 
@@ -58,6 +143,9 @@ class LayerPreview(context: Context) : FrameLayout(context) {
         var player: MediaPlayer? = null
         var surface: Surface? = null
         var ratio = 16f / 9
+        var colors: EditParts.Look? = null
+        /** Kotak yang terlihat di layar (sesudah diputar). */
+        val box = android.graphics.RectF()
         fun release() {
             player?.release()
             surface?.release()
@@ -86,7 +174,7 @@ class LayerPreview(context: Context) : FrameLayout(context) {
                         setSurface(surface)
                         prepare()
                         if (videoHeight > 0) item.ratio = videoWidth.toFloat() / videoHeight
-                        seekTo(1)
+                        seekTo(layer.piece.offset.toInt() + 1)
                     }
                 }.getOrNull()
             }
@@ -101,37 +189,58 @@ class LayerPreview(context: Context) : FrameLayout(context) {
         return item
     }
 
-    fun sync(playing: Boolean, position: Long) {
-        val stack = VideoLayers.stack(context)
-        items.keys.filter { id -> stack.none { it.id == id } }.forEach {
+    /** Letakkan bingkai video: ukuran, posisi, putaran, balik, dan warna klipnya. */
+    private fun place(item: Item, layer: VideoLayers.Layer) {
+        val turned = layer.rotation % 180 != 0
+        val wide = (width * layer.size / 100).coerceAtLeast(1)
+        val tall = (if (turned) wide * item.ratio else wide / item.ratio).toInt().coerceAtLeast(1)
+        item.box.set(layer.x * width, layer.y * height, layer.x * width + wide, layer.y * height + tall)
+        val w = if (turned) tall else wide
+        val h = if (turned) wide else tall
+        val params = item.view.layoutParams
+        if (params.width != w || params.height != h) item.view.layoutParams = LayoutParams(w, h)
+        item.view.rotation = layer.rotation.toFloat()
+        item.view.scaleX = if (layer.flip) -1f else 1f
+        item.view.translationX = item.box.centerX() - w / 2f
+        item.view.translationY = item.box.centerY() - h / 2f
+        if (item.colors != layer.look) {
+            item.colors = layer.look
+            item.view.setLayerPaint(lookColors(layer.look)?.let { matrix ->
+                Paint().apply { colorFilter = ColorMatrixColorFilter(matrix) }
+            })
+        }
+    }
+
+    fun sync(playing: Boolean, position: Long, total: Long) {
+        // Pemutar hanya dibuat untuk klip yang sedang atau sebentar lagi tampil.
+        val near = VideoLayers.stack(context)
+            .map { it to it.shown(total, VideoLayers.duration(context, it.uri)) }
+            .filter { (_, s) -> position >= s.start - 2000 && position <= s.end }
+        items.keys.filter { id -> near.none { it.first.id == id } }.forEach {
             val gone = items.remove(it)!!
             gone.release()
             removeView(gone.view)
         }
-        for (layer in stack) {
+        for ((layer, span) in near) {
             val item = items.getOrPut(layer.id) { create(layer) }
-            val w = (width * layer.size / 100).coerceAtLeast(1)
-            val h = (w / item.ratio).toInt().coerceAtLeast(1)
-            val box = item.view.layoutParams
-            if (box.width != w || box.height != h) item.view.layoutParams = LayoutParams(w, h)
-            item.view.translationX = layer.x * width
-            item.view.translationY = layer.y * height
-            val p = item.player ?: continue
-            val visible = position < p.duration
+            place(item, layer)
+            val visible = position >= span.start && (position < span.end || span.end >= total)
             item.view.alpha = if (visible) 1f else 0f
-            val v = Layers.volume(context, layer.id) / 100f
+            val p = item.player ?: continue
+            val v = Layers.volume(context, layer.row) * layer.volume / 10000f
             p.setVolume(v, v)
+            val wanted = (layer.piece.offset + (position - span.start).coerceAtLeast(0)).toInt()
             if (playing && visible) {
                 if (!p.isPlaying) {
-                    p.seekTo(position.toInt())
+                    p.seekTo(wanted)
                     p.start()
-                } else if (kotlin.math.abs(p.currentPosition - position) > 600) p.seekTo(position.toInt())
+                } else if (kotlin.math.abs(p.currentPosition - wanted) > 600) p.seekTo(wanted)
             } else {
                 if (p.isPlaying) p.pause()
-                if (visible && kotlin.math.abs(p.currentPosition - position) > 300) p.seekTo(position.toInt())
+                if (kotlin.math.abs(p.currentPosition - wanted) > 300) p.seekTo(wanted)
             }
         }
-        val next = stack.map { it.id }
+        val next = near.map { it.first.id }
         if (next != order) {
             order = next
             next.forEach { items[it]?.view?.bringToFront() }
@@ -142,9 +251,8 @@ class LayerPreview(context: Context) : FrameLayout(context) {
     fun drag(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             held = VideoLayers.stack(context).lastOrNull {
-                val v: View = items[it.id]?.view ?: return@lastOrNull false
-                v.alpha > 0f && event.x >= v.translationX && event.x <= v.translationX + v.width &&
-                    event.y >= v.translationY && event.y <= v.translationY + v.height
+                val item = items[it.id] ?: return@lastOrNull false
+                item.view.alpha > 0f && item.box.contains(event.x, event.y)
             }
             held?.let {
                 grabX = event.x - it.x * width
@@ -155,11 +263,9 @@ class LayerPreview(context: Context) : FrameLayout(context) {
         if (event.actionMasked == MotionEvent.ACTION_MOVE && !ExportState.running) {
             val x = ((event.x - grabX) / width).coerceIn(0f, 1f)
             val y = ((event.y - grabY) / height).coerceIn(0f, 1f)
-            VideoLayers.update(context, layer.copy(x = x, y = y))
-            items[layer.id]?.view?.let {
-                it.translationX = x * width
-                it.translationY = y * height
-            }
+            val moved = layer.copy(x = x, y = y)
+            VideoLayers.update(context, moved)
+            items[layer.id]?.let { place(it, moved) }
         }
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) held = null
         return true
@@ -181,10 +287,14 @@ class LayerOverlay(
     private val layer: VideoLayers.Layer,
     private val offset: Long,
     private val speed: Int,
+    total: Long,
 ) : BitmapOverlay() {
     private val reader = MediaMetadataRetriever().apply { setDataSource(context, layer.uri) }
-    private val length = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+    private val span = layer.shown(total, VideoLayers.duration(context, layer.uri))
     private val empty = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+        lookColors(layer.look)?.let { colorFilter = ColorMatrixColorFilter(it) }
+    }
     private var width = 1
     private var first = -1L
     private var step = -1L
@@ -202,17 +312,29 @@ class LayerOverlay(
     override fun getBitmap(presentationTimeUs: Long): Bitmap {
         if (first < 0) first = presentationTimeUs
         val at = offset + (presentationTimeUs - first) / 1000 * 100 / speed
-        if (at >= length) return empty
+        if (at < span.start || at >= span.end) return empty
+        val source = layer.piece.offset + at - span.start
         // 15 bingkai per detik supaya ekspor tidak terlalu lama.
-        val wanted = at / 66
+        val wanted = source / 66
         if (wanted != step) {
             step = wanted
-            reader.getFrameAtTime(at * 1000, MediaMetadataRetriever.OPTION_CLOSEST)?.let {
-                val h = (width * it.height / it.width).coerceAtLeast(1)
-                bitmap = Bitmap.createScaledBitmap(it, width, h, true)
-            }
+            reader.getFrameAtTime(source * 1000, MediaMetadataRetriever.OPTION_CLOSEST)?.let { bitmap = shape(it) }
         }
         return bitmap
+    }
+
+    /** Ukuran, balik, putaran, dan warna sama dengan pratinjau. */
+    private fun shape(frame: Bitmap): Bitmap {
+        val turned = layer.rotation % 180 != 0
+        val scale = width.toFloat() / if (turned) frame.height else frame.width
+        val matrix = android.graphics.Matrix()
+        matrix.setScale(if (layer.flip) -scale else scale, scale)
+        matrix.postRotate(layer.rotation.toFloat())
+        val shaped = Bitmap.createBitmap(frame, 0, 0, frame.width, frame.height, matrix, true)
+        if (paint.colorFilter == null) return shaped
+        val tinted = Bitmap.createBitmap(shaped.width, shaped.height, Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(tinted).drawBitmap(shaped, 0f, 0f, paint)
+        return tinted
     }
 
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = position
