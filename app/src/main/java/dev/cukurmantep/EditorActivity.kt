@@ -2442,6 +2442,7 @@ class EditorActivity : Activity() {
                 if (block.first > 0) ({ move(EditParts.block(history.parts, block.first - 1).first) }) else null,
                 if (block.last < history.parts.lastIndex) ({ move(EditParts.block(history.parts, block.last + 1).last + 1) }) else null,
             )
+            mainStackPanel(index)
             add(label("Ketuk nomor lain untuk ganti bagian. Tahan lalu seret untuk pindah posisi."))
             return
         }
@@ -2563,6 +2564,99 @@ class EditorActivity : Activity() {
             VideoLayers.raise(this, layer.id, true)
         }
         if (picked.isNotEmpty()) seek(start)
+    }
+
+    /** Tumpukan untuk Video 1: nomor yang dipilih naik ke trek video tambahan, di atas klip dasar. */
+    private fun mainStackPanel(index: Int) {
+        val key = "$PART_KEY$index"
+        if (stackBase != key) timeline.stackKeys = null
+        val picked = timeline.stackKeys
+        val start = EditParts.offset(history.parts, index)
+        val end = start + history.parts[index].length
+        if (!VideoLayers.multi(this)) {
+            add(label("Nyalakan Multi trek video untuk memakai Tumpukan."))
+            return
+        }
+        if (history.parts.size > 1) add(button(if (picked == null) "Tumpukan" else "Tumpukan OK") {
+            if (ExportState.running) return@button
+            if (picked == null) {
+                stackBase = key
+                timeline.stackKeys = emptySet()
+            } else {
+                timeline.stackKeys = null
+                stackOnMain(index, picked.mapNotNull { it.removePrefix(PART_KEY).toIntOrNull() })
+            }
+            timeline.invalidate()
+            refreshResults()
+        })
+        if (picked != null) add(label("Ketuk nomor lain untuk ditumpuk di atas no ${index + 1}."))
+        val total = fullLength
+        val above = VideoLayers.stack(this).mapNotNull { layer ->
+            val shown = layer.shown(total, VideoLayers.length(this, layer))
+            val from = shown.startIn(total)
+            val to = shown.endIn(total)
+            if (from < end && to > start) Triple(layer, from, to) else null
+        }
+        if (above.isEmpty()) return add(label("Tidak bertumpuk."))
+        add(label("Bertumpuk dengan (ketuk untuk mengaturnya):"))
+        for ((layer, from, to) in above) {
+            add(button("${VideoLayers.name(this, layer.row)}  ${flowTime(from)} - ${flowTime(to)}") {
+                partRow = layer.row
+                timeline.selectClip("$LAYER_KEY${layer.id}")
+                timeline.reveal(layer.row)
+                seek(maxOf(start, from))
+                refreshResults()
+            })
+        }
+    }
+
+    /** Yang dipilih terakhir paling depan. Tempat asalnya di Video 1 menjadi celah. */
+    private fun stackOnMain(base: Int, picked: List<Int>) {
+        val parts = history.parts
+        val chosen = picked.filter { it != base && it in parts.indices }
+        if (base !in parts.indices || chosen.isEmpty()) return
+        // Periksa semua dulu supaya tidak ada yang pindah setengah jalan.
+        for (i in chosen) {
+            TrackMove.blocker(parts[i])?.let { return toast("No ${i + 1}: $it") }
+            if (parts[i].source !in sources.indices) return toast("No ${i + 1}: file videonya tidak ditemukan.")
+        }
+        val total = fullLength
+        val start = EditParts.offset(parts, base)
+        val longest = chosen.maxOf { parts[it].length }
+        // Pakai trek video yang kosong di waktu itu; bila tidak ada, buat trek baru.
+        val layers = VideoLayers.list(this)
+        var row = VideoLayers.rows(this).firstOrNull { r ->
+            Layers.on(this, r) && layers.filter { it.row == r }.none {
+                val shown = it.shown(total, VideoLayers.length(this, it))
+                shown.startIn(total) < start + longest && shown.endIn(total) > start
+            }
+        } ?: ProjectFiles.prefs(this).getInt("lyr_next", 10)
+        var hidden = emptyList<String>()
+        val moved = ArrayList<Int>()
+        chosen.forEachIndexed { n, i ->
+            val part = parts[i]
+            val uri = sources[part.source]
+            val full = TrackMove.toClip(part, frameOf(uri))
+            val size = minOf(full.size, 40)
+            val clip = full.copy(size = size, x = 0.95f - size / 100f, y = minOf(0.7f, 0.05f + 0.2f * n))
+            val id = VideoLayers.insert(this, uri, clip, row, start, total) ?: return@forEachIndexed
+            val at = start.coerceAtMost(maxOf(0L, total - part.length))
+            VideoLayers.list(this).firstOrNull { it.id == id }?.let {
+                VideoLayers.update(this, it.copy(piece = it.piece.copy(span = Span(at, at + part.length))))
+                VideoLayers.raise(this, id, true)
+            }
+            moved.add(i)
+            hidden = (hidden + TrackMove.hidden(part)).distinct()
+        }
+        if (moved.isEmpty()) return toast("Tidak ada tempat untuk menumpuk klip itu.")
+        var rest = parts
+        for (i in moved.sortedDescending()) rest = TrackMove.takeOut(rest, i) ?: rest
+        selected = base - moved.count { it < base }
+        change(rest)
+        updateLanes()
+        seek(start)
+        redraw()
+        if (hidden.isNotEmpty()) toast("Disimpan, tapi belum tampil di trek atas: ${hidden.joinToString()}.")
     }
 
     private fun swapButtons(left: (() -> Unit)?, right: (() -> Unit)?) {
@@ -3339,6 +3433,7 @@ class EditorActivity : Activity() {
         /** Awalan kunci klip audio di garis waktu. */
         const val AUDIO_KEY = "audio:"
         const val LAYER_KEY = "layer:"
+        const val PART_KEY = "part:"
         val COLOR_PLAYS = listOf(
             "Asli" to Triple(0, 0, 0), "Hitam putih" to Triple(0, 10, -100), "Cerah" to Triple(8, 10, 25),
             "Pudar" to Triple(8, -15, -35), "Tegas" to Triple(-3, 25, 15),

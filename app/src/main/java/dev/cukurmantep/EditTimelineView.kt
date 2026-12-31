@@ -781,7 +781,9 @@ class EditTimelineView(context: Context) : View(context) {
             clips.filter { it.row == row }.sortedBy { it.span.startIn(total) }
                 .map { xOf((it.span.startIn(total) + it.span.endIn(total)) / 2) to (it.key == clipKey) }
         }
-        val keys = clips.filter { it.row == row }.sortedBy { it.span.startIn(total) }.map { it.key }
+        // Video 1 tidak punya kunci klip; dipakai nomor urutnya.
+        val keys = if (row == Layers.VIDEO) parts.indices.map { "part:$it" }
+        else clips.filter { it.row == row }.sortedBy { it.span.startIn(total) }.map { it.key }
         canvas.save()
         canvas.clipRect(label, header, end, height - bin)
         spots.forEachIndexed { n, (x, on) ->
@@ -938,7 +940,15 @@ class EditTimelineView(context: Context) : View(context) {
             if (stackKeys != null && event.x >= label && row != null && row.id == numberRow) {
                 val all = rows()
                 val top = header + rowTop(all, all.indexOfFirst { it.id == row.id }) - scroll
-                clipAt(row.id, event.x, event.y - top)?.let {
+                if (row.id == Layers.VIDEO) {
+                    val at = timeAt(event.x)
+                    val n = EditParts.indexAt(parts, at)
+                    val from = if (n in parts.indices) EditParts.offset(parts, n) else 0L
+                    if (n in parts.indices && at >= from && at < from + parts[n].length) {
+                        swallow = true
+                        onStackPick("part:$n")
+                    }
+                } else clipAt(row.id, event.x, event.y - top)?.let {
                     swallow = true
                     onStackPick(it.first.key)
                 }
