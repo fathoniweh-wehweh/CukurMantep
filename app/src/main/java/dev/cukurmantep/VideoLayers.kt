@@ -27,6 +27,8 @@ import dev.cukurmantep.plan.Span
  * berbagi satu trek ([row]). x, y = sudut kiri atas (0..1); size = persen lebar bingkai.
  */
 object VideoLayers {
+    const val FADE_MS = 500L
+
     data class Layer(
         val id: Int, val uri: Uri, val x: Float, val y: Float, val size: Int,
         val row: Int = id, val piece: AudioPiece = AudioPiece(Span()),
@@ -36,6 +38,8 @@ object VideoLayers {
         val brightness: Int = 0, val contrast: Int = 0, val saturation: Int = 0,
         /** Persen; waktu di [piece] sudah memakai kecepatan ini. */
         val speed: Int = 100,
+        /** Transisi pudar di awal klip. */
+        val fade: Boolean = false,
     ) {
         val look get() = EditParts.Look(brightness = brightness, contrast = contrast, saturation = saturation)
 
@@ -48,10 +52,10 @@ object VideoLayers {
         when (f.size) {
             // Simpanan lama: satu video dari awal sampai habis.
             5 -> Layer(f[0].toInt(), Uri.parse(f[4]), f[1].toFloat(), f[2].toFloat(), f[3].toInt())
-            15, 16 -> Layer(
+            15, 16, 17 -> Layer(
                 f[0].toInt(), Uri.parse(f[4]), f[1].toFloat(), f[2].toFloat(), f[3].toInt(), f[5].toInt(),
                 AudioPiece(Span(f[6].toLong(), f[7].toLong()), f[8].toLong()),
-                f[9].toInt(), f[10].toInt(), f[11] == "1", f[12].toInt(), f[13].toInt(), f[14].toInt(), f.getOrNull(15)?.toInt() ?: 100,
+                f[9].toInt(), f[10].toInt(), f[11] == "1", f[12].toInt(), f[13].toInt(), f[14].toInt(), f.getOrNull(15)?.toInt() ?: 100, f.getOrNull(16) == "1",
             )
             else -> null
         }
@@ -61,7 +65,7 @@ object VideoLayers {
         .putString("lyr_video", all.joinToString("\n") {
             listOf(
                 it.id, it.x, it.y, it.size, it.uri, it.row, it.piece.span.start, it.piece.span.end, it.piece.offset,
-                it.volume, it.rotation, if (it.flip) 1 else 0, it.brightness, it.contrast, it.saturation, it.speed,
+                it.volume, it.rotation, if (it.flip) 1 else 0, it.brightness, it.contrast, it.saturation, it.speed, if (it.fade) 1 else 0,
             ).joinToString("\t")
         })
         .apply()
@@ -126,7 +130,7 @@ object VideoLayers {
         val next = ProjectFiles.prefs(c).getInt("lyr_next", 10)
         ProjectFiles.prefs(c).edit().putInt("lyr_next", next + 1).apply()
         store(c, all.flatMap {
-            if (it.id != id) listOf(it) else listOf(it.copy(piece = first), it.copy(id = next, piece = second))
+            if (it.id != id) listOf(it) else listOf(it.copy(piece = first), it.copy(id = next, piece = second, fade = false))
         })
         return true
     }
@@ -323,7 +327,8 @@ class LayerPreview(context: Context) : FrameLayout(context) {
             val item = items.getOrPut(layer.id) { create(layer) }
             place(item, layer)
             val visible = position >= span.start && (position < span.end || span.end >= total)
-            item.view.alpha = if (visible) 1f else 0f
+            item.view.alpha = if (!visible) 0f
+                else if (layer.fade && playing) ((position - span.start) / FADE_MS.toFloat()).coerceIn(0.05f, 1f) else 1f
             val p = item.player ?: continue
             val v = Layers.volume(context, layer.row) * layer.volume / 10000f
             p.setVolume(v, v)
@@ -472,7 +477,16 @@ class LayerOverlay(
         return tinted
     }
 
-    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = position
+    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+        if (!layer.fade) return position
+        if (first < 0) first = presentationTimeUs
+        val at = offset + (presentationTimeUs - first) / 1000 * 100 / speed
+        return OverlaySettings.Builder()
+            .setBackgroundFrameAnchor(layer.x * 2f - 1f, 1f - layer.y * 2f)
+            .setOverlayFrameAnchor(-1f, 1f)
+            .setAlphaScale(((at - span.start) / VideoLayers.FADE_MS.toFloat()).coerceIn(0f, 1f))
+            .build()
+    }
 
     override fun release() {
         super.release()

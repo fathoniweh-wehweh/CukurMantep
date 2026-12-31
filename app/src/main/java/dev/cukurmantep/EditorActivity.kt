@@ -169,6 +169,8 @@ class EditorActivity : Activity() {
     private var partRow = Layers.VIDEO
     /** Klip dasar selama mode tumpukan. */
     private var stackBase: String? = null
+    /** Klip video tambahan yang sedang diatur transisinya; null = Video 1. */
+    private var fadeKey: String? = null
     private var flowOn = false
     private var shownPiece: String? = null
     /** Klip video tambahan yang sedang diatur di bilah kanan; null = video utama. */
@@ -470,7 +472,14 @@ class EditorActivity : Activity() {
                 player.play()
             }
         }
+        timeline.onLayerTransition = { key ->
+            fadeKey = key
+            timeline.selectClip(key)
+            revealMenu()
+            showPanel(TRANSITION)
+        }
         timeline.onTransition = { i ->
+            fadeKey = null
             joint = i
             revealMenu()
             showPanel(TRANSITION)
@@ -1186,6 +1195,19 @@ class EditorActivity : Activity() {
     }
 
     private fun transitionPanel() {
+        fadeKey?.let { layerOf(it) }?.let { layer ->
+            add(label("Transisi awal klip ${VideoLayers.name(this, layer.row)}"))
+            for ((name, fade) in listOf("Tanpa transisi" to false, "Pudar masuk" to true)) {
+                add(button(if (fade == layer.fade) "\u2713 $name" else name) {
+                    if (!ExportState.running) VideoLayers.update(this, layer.copy(fade = fade))
+                    timeline.invalidate()
+                    showPanel(TRANSITION)
+                    seek(maxOf(0L, layer.piece.span.start - 1000))
+                    player.play()
+                })
+            }
+            return
+        }
         val part = history.parts.getOrNull(joint) ?: return add(label("Potong video dulu."))
         add(label("Transisi klip $joint ke ${joint + 1}"))
         Transitions.NAMES.forEachIndexed { type, name ->

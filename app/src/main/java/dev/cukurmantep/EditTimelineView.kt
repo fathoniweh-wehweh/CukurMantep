@@ -112,6 +112,15 @@ class EditTimelineView(context: Context) : View(context) {
     var onUndo: () -> Unit = {}
     /** Kotak transisi di awal bagian [index] diketuk. */
     var onTransition: (index: Int) -> Unit = {}
+    var onLayerTransition: (key: String) -> Unit = {}
+
+    /** Klip video tambahan yang kotak transisinya (di awal klip) ada di titik sentuh. */
+    private fun layerJointAt(x: Float, y: Float): String? {
+        val row = rowAt(y)?.id ?: return null
+        if (x < label || row !in VideoLayers.rows(context)) return null
+        val total = EditParts.total(parts)
+        return clips.firstOrNull { it.row == row && abs(x - xOf(it.span.startIn(total)) - 12 * density) < 14 * density }?.key
+    }
     private var zoom = 1f
     private var pan = 0f
     private var pinched = false
@@ -457,6 +466,23 @@ class EditTimelineView(context: Context) : View(context) {
                 }
                 else -> if (row.id in Layers.extras(context) && Layers.kind(row.id) == Layers.VIDEO) bar(label, end, "#0F5F58", "Tarik video ke sini")
                     else drawClips(canvas, row.id, y, on)
+            }
+        }
+        // Kotak transisi di awal tiap klip video tambahan.
+        val extra = VideoLayers.list(context)
+        rows.forEachIndexed { i, r ->
+            clips.filter { it.row == r.id && r.id in extra.map { l -> l.row } }.forEach { c ->
+                val x = xOf(c.span.startIn(EditParts.total(parts))) + 12 * density
+                if (x < label) return@forEach
+                val y = header + rowTop(rows, i) - scroll + rowHeight(r.id) / 2
+                val s = 7 * density
+                paint.color = color(if (extra.any { c.key.endsWith(":${it.id}") && it.fade }) "#D910CBB8" else "#99FFFFFF")
+                canvas.drawRoundRect(x - s * 1.6f, y - s * 1.6f, x + s * 1.6f, y + s * 1.6f, 6 * density, 6 * density, paint)
+                paint.color = color("#0B1218")
+                val bow = Path()
+                bow.moveTo(x - s, y - s); bow.lineTo(x, y); bow.lineTo(x - s, y + s); bow.close()
+                bow.moveTo(x + s, y - s); bow.lineTo(x, y); bow.lineTo(x + s, y + s); bow.close()
+                canvas.drawPath(bow, paint)
             }
         }
         // Kotak transisi transparan di tiap potongan.
@@ -1087,6 +1113,8 @@ class EditTimelineView(context: Context) : View(context) {
                     val at = rowAt(downY)!!
                     val top = header + rowTop(all, all.indexOfFirst { it.id == at.id }) - scroll
                     clipAt(at.id, downX, downY - top)?.let { onPickClip(at.id, it.first.key) }
+                } else if (!scrubbing && !scrolling && !picking && layerJointAt(downX, downY) != null) {
+                    onLayerTransition(layerJointAt(downX, downY)!!)
                 } else if (!scrubbing && !scrolling && !picking && jointAt(downX, downY) > 0) {
                     onTransition(jointAt(downX, downY))
                 } else if (!scrubbing && !scrolling && row != null) {
