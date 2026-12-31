@@ -460,7 +460,12 @@ class LayerOverlay(
         val wanted = source / 66
         if (wanted != step) {
             step = wanted
-            reader.getFrameAtTime(source * 1000, MediaMetadataRetriever.OPTION_CLOSEST)?.let { bitmap = shape(it) }
+            // Minta bingkai sudah seukuran tampil: video sumber yang besar tidak disalin utuh tiap kali.
+            val turned = layer.rotation % 180 != 0
+            reader.getScaledFrameAtTime(
+                source * 1000, MediaMetadataRetriever.OPTION_CLOSEST,
+                if (turned) width * 4 else width, if (turned) width else width * 4,
+            )?.let { bitmap = shape(it) }
         }
         return bitmap
     }
