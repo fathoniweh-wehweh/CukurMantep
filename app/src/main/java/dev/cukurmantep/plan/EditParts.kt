@@ -83,6 +83,32 @@ object EditParts {
         return parts.lastIndex
     }
 
+    /** Rentang kosong di antara bagian, urut dari awal; akhir rentang tidak ikut. */
+    fun gaps(parts: List<Part>): List<LongRange> = parts.indices.mapNotNull { i ->
+        val before = if (i == 0) 0L else offset(parts, i - 1) + parts[i - 1].length
+        val start = offset(parts, i)
+        if (start > before) before until start else null
+    }
+
+    /**
+     * Geser bagian [index] supaya mulai di [at] tanpa mengubah urutan. Tidak menimpa tetangganya,
+     * dan bagian sesudahnya tetap di tempatnya.
+     */
+    fun move(parts: List<Part>, index: Int, at: Long): List<Part> {
+        val part = parts.getOrNull(index) ?: return parts
+        val before = if (index == 0) 0L else offset(parts, index - 1) + parts[index - 1].length
+        val next = if (index < parts.lastIndex) offset(parts, index + 1) else null
+        val latest = if (next == null) Long.MAX_VALUE else maxOf(before, next - part.length)
+        val start = at.coerceIn(before, latest)
+        return parts.mapIndexed { i, p ->
+            when (i) {
+                index -> p.copy(at = if (start == before) -1 else start)
+                index + 1 -> p.copy(at = next!!)
+                else -> p
+            }
+        }
+    }
+
     /** Titik potong di video sumber untuk posisi [ms]; null bila terlalu dekat dengan tepi bagian. */
     private fun cutPoint(parts: List<Part>, ms: Long): Pair<Int, Long>? {
         val i = indexAt(parts, ms)

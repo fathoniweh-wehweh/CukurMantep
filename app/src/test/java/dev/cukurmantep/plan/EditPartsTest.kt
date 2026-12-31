@@ -152,4 +152,14 @@ class EditPartsTest {
         assertEquals(4_000L, EditParts.total(parts))
         assertEquals(parts, EditParts.parse(EditParts.format(parts)))
     }
+
+    @Test fun geserMembuatCelahTanpaMenggeserBagianLain() {
+        val parts = listOf(Part(0, 1_000), Part(1_000, 2_000), Part(2_000, 3_000))
+        val moved = EditParts.move(EditParts.move(parts, 2, 5_000), 1, 2_500)
+        assertEquals(2_500L, EditParts.offset(moved, 1))
+        assertEquals(5_000L, EditParts.offset(moved, 2))
+        assertEquals(listOf(1_000L until 2_500L, 3_500L until 5_000L), EditParts.gaps(moved))
+        assertEquals(4_000L, EditParts.offset(EditParts.move(moved, 1, 9_000), 1))
+        assertEquals(1_000L, EditParts.offset(EditParts.move(moved, 1, 0), 1))
+    }
 }
