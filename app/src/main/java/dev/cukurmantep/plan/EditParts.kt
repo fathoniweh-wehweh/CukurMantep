@@ -92,20 +92,37 @@ object EditParts {
 
     /**
      * Geser bagian [index] supaya mulai di [at] tanpa mengubah urutan. Tidak menimpa tetangganya,
-     * dan bagian sesudahnya tetap di tempatnya.
+     * dan bagian sesudahnya tetap di tempatnya. Klip gabungan bergeser sebagai satu blok.
      */
     fun moveTo(parts: List<Part>, index: Int, at: Long): List<Part> {
-        val part = parts.getOrNull(index) ?: return parts
-        val before = if (index == 0) 0L else offset(parts, index - 1) + parts[index - 1].length
-        val next = if (index < parts.lastIndex) offset(parts, index + 1) else null
-        val latest = if (next == null) Long.MAX_VALUE else maxOf(before, next - part.length)
+        if (index !in parts.indices) return parts
+        val block = block(parts, index)
+        val before = if (block.first == 0) 0L else offset(parts, block.first - 1) + parts[block.first - 1].length
+        val length = offset(parts, block.last) + parts[block.last].length - offset(parts, block.first)
+        val next = if (block.last < parts.lastIndex) offset(parts, block.last + 1) else null
+        val latest = if (next == null) Long.MAX_VALUE else maxOf(before, next - length)
         val start = at.coerceIn(before, latest)
         return parts.mapIndexed { i, p ->
-            when (i) {
-                index -> p.copy(at = if (start == before) -1 else start)
-                index + 1 -> p.copy(at = next!!)
+            when {
+                i == block.first -> p.copy(at = if (start == before) -1 else start)
+                i in block -> p.copy(at = -1)
+                i == block.last + 1 -> p.copy(at = next!!)
                 else -> p
             }
+        }
+    }
+
+    /** Sesudah urutan ditukar, celah tetap di nomor urutnya; klipnya yang berpindah. */
+    private fun keepGaps(old: List<Part>, new: List<Part>): List<Part> {
+        var oldEnd = 0L
+        var end = 0L
+        return new.mapIndexed { i, p ->
+            val oldStart = offset(old, i)
+            val gap = oldStart - oldEnd
+            oldEnd = oldStart + old[i].length
+            val start = end + gap
+            end = start + p.length
+            p.copy(at = if (gap > 0) start else -1)
         }
     }
 
@@ -142,14 +159,14 @@ object EditParts {
 
     fun duplicate(parts: List<Part>, index: Int): List<Part>? {
         val p = parts.getOrNull(index) ?: return null
-        return parts.subList(0, index + 1) + p + parts.subList(index + 1, parts.size)
+        return parts.subList(0, index + 1) + p.copy(at = -1) + parts.subList(index + 1, parts.size)
     }
 
     /** Tukar dengan tetangganya; [step] -1 ke kiri, 1 ke kanan. */
     fun move(parts: List<Part>, index: Int, step: Int): List<Part>? {
         val other = index + step
         if (index !in parts.indices || other !in parts.indices) return null
-        return parts.toMutableList().apply { this[index] = parts[other]; this[other] = parts[index] }
+        return keepGaps(parts, parts.toMutableList().apply { this[index] = parts[other]; this[other] = parts[index] })
     }
 
     /** Posisi sisip (0..jumlah) untuk titik [ms]: sesudah semua bagian yang titik tengahnya di kiri. */
@@ -170,7 +187,7 @@ object EditParts {
         val moving = parts.subList(block.first, block.last + 1).toList()
         val rest = parts.toMutableList().apply { subList(block.first, block.last + 1).clear() }
         rest.addAll(if (at > block.last) at - moving.size else at, moving)
-        return rest
+        return keepGaps(parts, rest)
     }
 
     /** Nomor-nomor klip gabungan tempat [index] berada. */
@@ -189,7 +206,9 @@ object EditParts {
         val at = picks.minOrNull()!!
         val before = parts.indices.filter { it < at }.map { parts[it] }
         val after = parts.indices.filter { it > at && it !in picks }.map { parts[it] }
-        return before + items + after
+        // Celah di depan blok dipertahankan; di dalam blok, klip menempel.
+        val placed = items.mapIndexed { n, p -> p.copy(at = if (n == 0) parts[at].at else -1) }
+        return before + placed + after
     }
 
     /** Gabung klip pilihan menjadi satu blok, urut sesuai urutan memilih. */
@@ -266,7 +285,7 @@ object EditParts {
         val cells = p.cells.map {
             it.copy(startMs = minOf(it.startMs + it.toSource(passed), maxOf(it.startMs, it.endMs - 100)))
         }
-        return parts.subList(0, i) + p.copy(endMs = at) + p.copy(startMs = at, transition = 0, cells = cells) +
+        return parts.subList(0, i) + p.copy(endMs = at) + p.copy(startMs = at, transition = 0, cells = cells, at = -1) +
             parts.subList(i + 1, parts.size)
     }
 
@@ -283,6 +302,8 @@ object EditParts {
         val b = parts.getOrNull(index + 1) ?: return null
         if (a.source != b.source || a.endMs != b.startMs || a.look != b.look) return null
         if (a.group != b.group || a.cells.isNotEmpty() || b.cells.isNotEmpty()) return null
+        // Ada celah di antaranya: jangan disatukan, nanti celahnya hilang.
+        if (offset(parts, index + 1) > offset(parts, index) + a.length) return null
         return parts.subList(0, index) + a.copy(endMs = b.endMs) + parts.subList(index + 2, parts.size)
     }
 

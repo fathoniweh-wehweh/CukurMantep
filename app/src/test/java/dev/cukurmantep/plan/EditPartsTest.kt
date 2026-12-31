@@ -162,4 +162,38 @@ class EditPartsTest {
         assertEquals(4_000L, EditParts.offset(EditParts.moveTo(moved, 1, 9_000), 1))
         assertEquals(1_000L, EditParts.offset(EditParts.moveTo(moved, 1, 0), 1))
     }
+
+    // Tiga klip 1 detik dengan celah 2 detik sebelum klip ke-2: mulai di 0, 3000, 4000.
+    private val gapped = listOf(Part(0, 1_000), Part(1_000, 2_000, at = 3_000), Part(2_000, 3_000))
+
+    private fun starts(parts: List<Part>) = parts.indices.map { EditParts.offset(parts, it) }
+
+    @Test fun tukarUrutanTidakMerusakCelah() {
+        val swapped = EditParts.move(gapped, 1, -1)!!
+        assertEquals(listOf(1_000L, 0L, 2_000L), swapped.map { it.startMs })
+        assertEquals(listOf(0L, 3_000L, 4_000L), starts(swapped))
+        assertEquals(listOf(0L, 3_000L, 4_000L), starts(EditParts.reorder(gapped, 2, 0)!!))
+    }
+
+    @Test fun belahDanDuplikatTidakMembawaWaktuMulai() {
+        val cut = EditParts.split(gapped, 3_500)!!
+        assertEquals(listOf(0L, 3_000L, 3_500L, 4_000L), starts(cut))
+        assertEquals(-1L, cut[2].at)
+        assertEquals(-1L, EditParts.duplicate(gapped, 1)!![2].at)
+    }
+
+    @Test fun tidakMembelahDiDalamCelah() {
+        assertNull(EditParts.split(gapped, 2_000))
+    }
+
+    @Test fun satukanDitolakBilaAdaCelah() {
+        assertNull(EditParts.merge(gapped, 0))
+        assertEquals(2, EditParts.merge(gapped, 1)!!.size)
+    }
+
+    @Test fun klipGabunganBergeserBersama() {
+        val joined = EditParts.join(gapped, listOf(1, 2))!!
+        assertEquals(listOf(0L, 3_000L, 4_000L), starts(joined))
+        assertEquals(listOf(0L, 6_000L, 7_000L), starts(EditParts.moveTo(joined, 2, 6_000)))
+    }
 }
