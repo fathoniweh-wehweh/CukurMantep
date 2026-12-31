@@ -2248,6 +2248,15 @@ class EditorActivity : Activity() {
                 }
                 add(line)
             }
+            // Sama dengan Video 2: ukuran dan posisi diatur langsung dari Per bagian.
+            fun look(edit: (EditParts.Look) -> EditParts.Look) =
+                change(history.parts.mapIndexed { i, p -> if (i == index) p.copy(look = edit(p.look)) else p })
+            add(slider("Ukuran (%)", 20, 400, part.look.scaleX) { v ->
+                look { it.copy(scaleX = v, scaleY = (it.scaleY * v / it.scaleX.coerceAtLeast(1)).coerceIn(20, 400)) }
+                refreshResults()
+            })
+            add(slider("Posisi mendatar", -100, 100, part.look.moveX) { v -> look { it.copy(moveX = v) } })
+            add(slider("Posisi tegak", -100, 100, part.look.moveY) { v -> look { it.copy(moveY = v) } })
             val block = EditParts.block(history.parts, index)
             fun move(slot: Int) {
                 timeline.onReorder(index, slot)
