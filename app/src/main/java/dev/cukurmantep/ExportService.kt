@@ -205,14 +205,14 @@ class ExportService : Service() {
             listOf(
                 Job(
                     source, EditParts.offset(parts, block.first), null,
-                    parts = parts.subList(block.first, block.last + 1), label = "klip${block.first + 1}",
+                    parts = EditParts.alone(parts, block), label = "klip${block.first + 1}",
                 ),
             )
         } else if (perClip) {
             // Klip gabungan dirender sebagai satu file.
             parts.indices.filter { EditParts.block(parts, it).first == it }.map { i ->
                 val block = EditParts.block(parts, i)
-                Job(source, EditParts.offset(parts, i), null, parts = parts.subList(block.first, block.last + 1))
+                Job(source, EditParts.offset(parts, i), null, parts = EditParts.alone(parts, block))
             }
         } else {
             listOf(Job(source, 0L, null, parts = parts))
@@ -322,14 +322,32 @@ class ExportService : Service() {
                 val output = outputSize(parts)
                 // Lama seluruh garis waktu, juga saat hanya satu klip yang dirender.
                 val timelineLength = EditParts.total(timeline)
-                val items = parts.mapIndexed { index, it ->
-                    val item = MediaItem.Builder().setUri(sources[it.source]).setClippingConfiguration(
-                        MediaItem.ClippingConfiguration.Builder()
-                            .setStartPositionMs(it.startMs)
-                            .setEndPositionMs(it.endMs)
-                            .build(),
-                    ).build()
-                    editedItem(item, job, it.look, output, sources[it.source], job.startMs + EditParts.offset(parts, index), Transitions.effects(parts, index), it, timelineLength)
+                val segments = EditParts.segments(parts)
+                val gapped = segments.any { it.part < 0 }
+                // Ukuran gambar pengisi celah harus sama dengan ukuran video hasil.
+                val frame = output ?: sourceSize(sources[parts.first().source]).let {
+                    if (it.first > 0 && it.second > 0) it else 720 to 1280
+                }
+                val items = segments.map { segment ->
+                    val index = segment.part
+                    if (index < 0) {
+                        val image = black(frame)
+                        val item = MediaItem.Builder().setUri(image).setImageDurationMs(segment.length).build()
+                        // Teks, gambar, dan trek lain tetap tampil di atas celah.
+                        editedItem(
+                            item, job, EditParts.Look(), frame, image, job.startMs + segment.start,
+                            part = EditParts.Part(0, segment.length), total = timelineLength, gap = true,
+                        )
+                    } else {
+                        val it = parts[index]
+                        val item = MediaItem.Builder().setUri(sources[it.source]).setClippingConfiguration(
+                            MediaItem.ClippingConfiguration.Builder()
+                                .setStartPositionMs(it.startMs)
+                                .setEndPositionMs(it.endMs)
+                                .build(),
+                        ).build()
+                        editedItem(item, job, it.look, output, sources[it.source], job.startMs + segment.start, Transitions.effects(parts, index), it, timelineLength)
+                    }
                 }
                 val sequences = mutableListOf(EditedMediaItemSequence(items))
                 val length = EditParts.total(parts)
@@ -404,7 +422,7 @@ class ExportService : Service() {
                 val composition = Composition.Builder(sequences)
                 // Video tambahan bisa saja tidak bersuara, jadi trek suara dipaksa ada.
                 val mixed = parts.map { it.source }.distinct().size > 1
-                if (mixed || sequences.size > 1 || !Layers.on(this, Layers.VIDEO)) composition.experimentalSetForceAudioTrack(true)
+                if (gapped || mixed || sequences.size > 1 || !Layers.on(this, Layers.VIDEO)) composition.experimentalSetForceAudioTrack(true)
                 t.start(composition.build(), temp.absolutePath)
             }
         } catch (e: Exception) {
@@ -518,20 +536,16 @@ class ExportService : Service() {
     }
 
     /** File WAV hening (48 kHz stereo) sepanjang [ms]. */
-    private fun silence(ms: Long): Uri {
-        val file = File(cacheDir, "hening_$ms.wav")
-        val bytes = ms * 48 * 4
-        if (file.length() != dev.cukurmantep.audio.WavWriter.HEADER_SIZE + bytes) {
-            file.outputStream().use { out ->
-                out.write(dev.cukurmantep.audio.WavWriter.header(bytes, 48_000, 2))
-                val zero = ByteArray(64 * 1024)
-                var left = bytes
-                while (left > 0) {
-                    val n = minOf(left, zero.size.toLong()).toInt()
-                    out.write(zero, 0, n)
-                    left -= n
-                }
-            }
+    private fun silence(ms: Long): Uri = Uri.fromFile(silenceFile(cacheDir, ms))
+
+    /** Gambar hitam seukuran hasil, pengisi celah di Video 1. */
+    private fun black(size: Pair<Int, Int>): Uri {
+        val file = File(cacheDir, "hitam_${size.first}x${size.second}.png")
+        if (!file.exists()) {
+            val bitmap = android.graphics.Bitmap.createBitmap(size.first, size.second, android.graphics.Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(android.graphics.Color.BLACK)
+            file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
         }
         return Uri.fromFile(file)
     }
@@ -560,8 +574,11 @@ class ExportService : Service() {
         total: Long = 0,
         extra: List<TextureOverlay> = emptyList(),
         subtitleFrom: Long = 0,
+        /** Celah: [media] berupa gambar hitam tanpa suara. */
+        gap: Boolean = false,
     ): EditedMediaItem {
         val edited = EditedMediaItem.Builder(media)
+        if (gap) edited.setDurationUs((part?.length ?: 0L) * 1000).setFrameRate(30)
         val effects = ArrayList<Effect>()
         val overlays = ArrayList<TextureOverlay>()
         val clip = job.clip
@@ -640,7 +657,7 @@ class ExportService : Service() {
         overlays.chunked(8).forEach { effects += OverlayEffect(it) }
         // Volume dan bisu suara asli hanya berlaku untuk ekspor editor.
         effects.addAll(transition)
-        val editing = job.parts != null
+        val editing = job.parts != null && !gap
         val audio = ArrayList<AudioProcessor>()
         if (editing) {
             if (look.speed != 100) {

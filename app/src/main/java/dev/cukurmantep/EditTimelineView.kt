@@ -40,7 +40,6 @@ class EditTimelineView(context: Context) : View(context) {
     private var swallow = false
     /** Dua klip satu trek ditukar (hanya di Per bagian). */
     var onSwap: (first: String, second: String) -> Unit = { _, _ -> }
-    var onLocked: () -> Unit = {}
     var onRename: (row: Int, title: String) -> Unit = { _, _ -> }
     /** Trek yang punya bagian untuk disusun. */
     fun tracks(): List<Pair<Int, String>> = rows()
@@ -167,6 +166,8 @@ class EditTimelineView(context: Context) : View(context) {
     var onVolume: (Int) -> Unit = {}
     /** Bagian [from] dipindah ke posisi sisip [slot]. */
     var onReorder: (from: Int, slot: Int) -> Unit = { _, _ -> }
+    /** Bagian [part] digeser sejauh [delta] ms tanpa mengubah urutan. */
+    var onShift: (part: Int, delta: Long) -> Unit = { _, _ -> }
     /** Buang trek [row]; untuk trek video, bagian nomor [part]. */
     var onDelete: (row: Int, part: Int) -> Unit = { _, _ -> }
     /** Aset pustaka dijatuhkan; [slot] posisi sisip bila berupa video. */
@@ -337,6 +338,17 @@ class EditTimelineView(context: Context) : View(context) {
         return (fraction * total).toLong().coerceIn(0L, total)
     }
 
+    /** Jarak geser jari dari titik sentuh, dalam waktu garis waktu. */
+    private fun dragDelta(x: Float) = ((x - downX) / (span * zoom) * EditParts.total(parts)).toLong()
+
+    /** Susunan Video 1 bila klip yang sedang diseret dilepas sekarang. */
+    private fun shifted(): List<EditParts.Part> {
+        val free = dragging && !movingRow && !picking && numberRow != Layers.VIDEO && pressedRow == Layers.VIDEO
+        if (!free || pressedPart !in parts.indices) return parts
+        val start = EditParts.offset(parts, EditParts.block(parts, pressedPart).first)
+        return EditParts.moveTo(parts, pressedPart, start + dragDelta(touchX))
+    }
+
     private fun xOf(ms: Long) = label - pan + ms.toFloat() / EditParts.total(parts).coerceAtLeast(1) * span * zoom
 
     private fun fit(text: String, room: Float): String {
@@ -443,9 +455,10 @@ class EditTimelineView(context: Context) : View(context) {
                 canvas.restore()
             }
             if (Layers.isOverlay(row.id)) drawClips(canvas, row.id, y, on) else when (row.id) {
-                Layers.VIDEO -> parts.forEachIndexed { n, p ->
-                    val left = xOf(EditParts.offset(parts, n))
-                    val right = xOf(EditParts.offset(parts, n) + p.length)
+                Layers.VIDEO -> shifted().let { drawn -> drawn.forEachIndexed { n, p ->
+                    // Posisi mengikuti seretan; skala tetap memakai susunan sebelum dilepas.
+                    val left = xOf(EditParts.offset(drawn, n))
+                    val right = xOf(EditParts.offset(drawn, n) + p.length)
                     val moving = dragging && !movingRow && pressedRow == Layers.VIDEO && n == pressedPart
                     val order = if (picking) picks.indexOf(n) else -1
                     val fill = if (moving) "#FBC02D" else if (order >= 0) PICK_COLORS[order % PICK_COLORS.size]
@@ -463,7 +476,7 @@ class EditTimelineView(context: Context) : View(context) {
                             if (n == block.last) right - 2 * density else right + 2 * density, y + 4 * density, paint,
                         )
                     }
-                }
+                } }
                 else -> if (row.id in Layers.extras(context) && Layers.kind(row.id) == Layers.VIDEO) bar(label, end, "#0F5F58", "Tarik video ke sini")
                     else drawClips(canvas, row.id, y, on)
             }
@@ -1104,7 +1117,7 @@ class EditTimelineView(context: Context) : View(context) {
                     if (overTrash(event.x, event.y)) onDelete(row, pressedPart)
                     else if (row == Layers.VIDEO && event.y < height - bin) {
                         if (numberRow == Layers.VIDEO) onReorder(pressedPart, EditParts.slotAt(parts, timeAt(event.x)))
-                        else onLocked()
+                        else if (abs(event.x - downX) > slop) onShift(pressedPart, dragDelta(event.x))
                     }
                 } else if (picking && !scrubbing && !scrolling && downX >= label &&
                     rowAt(downY)?.let { Layers.isOverlay(it.id) && Layers.kind(it.id) != Layers.TEXT } == true

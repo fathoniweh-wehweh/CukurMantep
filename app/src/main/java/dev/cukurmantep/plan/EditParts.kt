@@ -73,6 +73,29 @@ object EditParts {
         return if (index < parts.size) maxOf(end, parts[index].at) else end
     }
 
+    /** Celah yang lebih pendek dari satu frame diabaikan (sisa pembulatan kecepatan). */
+    const val MIN_GAP_MS = 40L
+
+    /** Satu ruas yang diputar atau dirender berurutan; [part] = -1 berarti celah hitam. */
+    data class Segment(val part: Int, val start: Long, val length: Long)
+
+    /** Garis waktu sebagai ruas berurutan: bagian video, dengan celah di antaranya. */
+    fun segments(parts: List<Part>): List<Segment> {
+        val result = ArrayList<Segment>()
+        var end = 0L
+        parts.forEachIndexed { i, p ->
+            val start = offset(parts, i)
+            if (start - end >= MIN_GAP_MS) result.add(Segment(-1, end, start - end))
+            result.add(Segment(i, start, p.length))
+            end = start + p.length
+        }
+        return result
+    }
+
+    /** Potongan sebagian garis waktu untuk dirender sendiri: waktu mulainya dilepas. */
+    fun alone(parts: List<Part>, range: IntRange): List<Part> =
+        parts.subList(range.first, range.last + 1).map { it.copy(at = -1) }
+
     /** Bagian yang berada di posisi [ms] garis waktu (celah ikut bagian sesudahnya); -1 bila kosong. */
     fun indexAt(parts: List<Part>, ms: Long): Int {
         var end = 0L
@@ -102,11 +125,13 @@ object EditParts {
         val next = if (block.last < parts.lastIndex) offset(parts, block.last + 1) else null
         val latest = if (next == null) Long.MAX_VALUE else maxOf(before, next - length)
         val start = at.coerceIn(before, latest)
+        if (start == offset(parts, block.first)) return parts
         return parts.mapIndexed { i, p ->
             when {
                 i == block.first -> p.copy(at = if (start == before) -1 else start)
                 i in block -> p.copy(at = -1)
-                i == block.last + 1 -> p.copy(at = next!!)
+                // Bila jadi menempel, bagian sesudahnya kembali ikut menyambung.
+                i == block.last + 1 -> p.copy(at = if (next!! > start + length) next else -1)
                 else -> p
             }
         }
@@ -289,9 +314,24 @@ object EditParts {
             parts.subList(i + 1, parts.size)
     }
 
-    /** null bila [index] salah atau hanya tersisa satu bagian. */
-    fun delete(parts: List<Part>, index: Int): List<Part>? =
-        if (parts.size < 2 || index !in parts.indices) null else parts.filterIndexed { i, _ -> i != index }
+    /**
+     * Hapus bagian [index] dan tinggalkan celah: bagian sesudahnya tetap di tempatnya.
+     * Di dalam klip gabungan, anggota lain tetap menempel dan celahnya pindah ke belakang blok.
+     * null bila [index] salah atau hanya tersisa satu bagian.
+     */
+    fun delete(parts: List<Part>, index: Int): List<Part>? {
+        if (parts.size < 2 || index !in parts.indices) return null
+        val rest = parts.filterIndexed { i, _ -> i != index }
+        if (index == parts.lastIndex) return rest
+        val block = block(parts, index)
+        // Yang ditahan posisinya: bagian sesudahnya, atau sesudah blok bila yang dihapus di tengah blok.
+        val keep = if (index > block.first) block.last + 1 else index + 1
+        if (keep > parts.lastIndex) return rest
+        val old = offset(parts, keep)
+        val at = keep - 1
+        val free = rest.mapIndexed { i, p -> if (i == at) p.copy(at = -1) else p }
+        return if (old <= offset(free, at)) free else free.mapIndexed { i, p -> if (i == at) p.copy(at = old) else p }
+    }
 
     /**
      * Satukan [index] dengan bagian sesudahnya. Hanya bila keduanya bersambung di video sumber,

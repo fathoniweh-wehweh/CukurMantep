@@ -14,10 +14,11 @@ class EditPartsTest {
         val three = EditParts.split(EditParts.split(whole, 3_000)!!, 6_000)!!
         assertEquals(listOf(Part(0, 3_000), Part(3_000, 6_000), Part(6_000, 10_000)), three)
         val two = EditParts.delete(three, 1)!!
-        assertEquals(7_000, EditParts.total(two))
+        // Bagian yang dihapus meninggalkan celah, jadi durasinya tetap.
+        assertEquals(10_000, EditParts.total(two))
         assertEquals(1, EditParts.indexAt(two, 3_000))
         // Belah memakai posisi garis waktu, bukan posisi video sumber.
-        assertEquals(Part(6_000, 7_000), EditParts.split(two, 4_000)!![1])
+        assertEquals(7_000, EditParts.split(two, 7_000)!![1].endMs)
     }
 
     @Test
@@ -195,5 +196,42 @@ class EditPartsTest {
         val joined = EditParts.join(gapped, listOf(1, 2))!!
         assertEquals(listOf(0L, 3_000L, 4_000L), starts(joined))
         assertEquals(listOf(0L, 6_000L, 7_000L), starts(EditParts.moveTo(joined, 2, 6_000)))
+    }
+
+    @Test fun hapusMeninggalkanCelah() {
+        val parts = listOf(Part(0, 1_000), Part(1_000, 2_000), Part(2_000, 3_000))
+        val middle = EditParts.delete(parts, 1)!!
+        assertEquals(listOf(0L, 2_000L), starts(middle))
+        assertEquals(3_000L, EditParts.total(middle))
+        assertEquals(listOf(1_000L, 2_000L), starts(EditParts.delete(parts, 0)!!))
+        assertEquals(2_000L, EditParts.total(EditParts.delete(parts, 2)!!))
+        // Celah yang sudah ada tidak bergeser.
+        assertEquals(listOf(0L, 4_000L), starts(EditParts.delete(gapped, 1)!!))
+    }
+
+    @Test fun hapusAnggotaGabunganTidakMembukaCelahDiDalamBlok() {
+        val parts = listOf(Part(0, 1_000, group = 1), Part(1_000, 2_000, group = 1), Part(2_000, 3_000, group = 1), Part(3_000, 4_000))
+        val cut = EditParts.delete(parts, 1)!!
+        assertEquals(listOf(0L, 1_000L, 3_000L), starts(cut))
+    }
+
+    @Test fun ruasBerisiCelah() {
+        assertEquals(
+            listOf(
+                EditParts.Segment(0, 0, 1_000), EditParts.Segment(-1, 1_000, 2_000),
+                EditParts.Segment(1, 3_000, 1_000), EditParts.Segment(2, 4_000, 1_000),
+            ),
+            EditParts.segments(gapped),
+        )
+        // Render satu klip tidak membawa celah di depannya.
+        assertEquals(listOf(0L), starts(EditParts.alone(gapped, 1..1)))
+    }
+
+    @Test fun geserKembaliMenempelIkutMenyambungLagi() {
+        val parts = listOf(Part(0, 1_000), Part(1_000, 2_000))
+        val back = EditParts.moveTo(EditParts.moveTo(parts, 0, 500), 0, 0)
+        assertEquals(parts, back)
+        val open = EditParts.delete(listOf(Part(0, 1_000), Part(1_000, 2_000), Part(2_000, 3_000)), 1)!!
+        assertEquals(-1L, EditParts.moveTo(open, 0, 1_000)[1].at)
     }
 }

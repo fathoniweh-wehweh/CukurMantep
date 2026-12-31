@@ -337,6 +337,8 @@ class EditorActivity : Activity() {
     private var shown: EditParts.Look? = null
     private val ratios = HashMap<Uri?, Float>()
     private var loaded = emptyList<Triple<Int, Long, Long>>()
+    /** Ruas yang sedang dimuat di pemutar; urutannya sama dengan daftar putarnya. */
+    private var segments = emptyList<EditParts.Segment>()
     private var sources = emptyList<Uri>()
     private val lengths = HashMap<Uri, Long>()
 
@@ -364,20 +366,29 @@ class EditorActivity : Activity() {
     /** Pengaturan potongan yang sedang diseret, belum disimpan. */
     private var draft: EditParts.Part? = null
 
+    /** Nomor bagian video yang sedang diputar; -1 di celah. */
+    private fun playingIndex() = segments.getOrNull(player.currentMediaItemIndex)?.part ?: -1
+
     private fun playingPart(): EditParts.Part? {
-        val at = player.currentMediaItemIndex
+        val at = playingIndex()
         return draft?.takeIf { at == selected } ?: history.parts.getOrNull(at)
     }
 
     private fun syncCells() = screen.cells.sync(
         playingPart(), sources, player.isPlaying,
-        position() - EditParts.offset(history.parts, player.currentMediaItemIndex), speeds[speed],
+        position() - EditParts.offset(history.parts, maxOf(0, playingIndex())), speeds[speed],
         if (Layers.on(this, Layers.VIDEO)) Layers.volume(this, Layers.VIDEO) / 100f else 0f,
     )
 
     /** Samakan pratinjau dengan pengaturan bagian yang sedang diputar. */
     private fun applyPart() {
-        val part = playingPart() ?: return
+        val part = playingPart()
+        screen.blank = part == null && segments.isNotEmpty()
+        if (part == null) {
+            screen.split = null
+            if (player.playbackParameters.speed != speeds[speed]) player.setPlaybackSpeed(speeds[speed])
+            return
+        }
         val look = part.look
         val base = if (Layers.on(this, Layers.VIDEO)) Layers.volume(this, Layers.VIDEO) / 100f else 0f
         player.volume = base * look.volume / 100f
@@ -445,6 +456,11 @@ class EditorActivity : Activity() {
         player = ExoPlayer.Builder(this).build()
         player.setVideoTextureView(screen.texture)
         player.addListener(object : Player.Listener {
+            // Masuk atau keluar celah langsung terlihat, tidak menunggu putaran berikutnya.
+            override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                applyPart()
+            }
+
             override fun onVideoSizeChanged(size: VideoSize) {
                 if (size.width == 0 || size.height == 0) return
                 screen.videoRatio = size.width * size.pixelWidthHeightRatio / size.height
@@ -657,8 +673,14 @@ class EditorActivity : Activity() {
                 change(next)
             }
         }
+        timeline.onShift = { index, delta ->
+            if (!ExportState.running && index in history.parts.indices) {
+                val start = EditParts.offset(history.parts, EditParts.block(history.parts, index).first)
+                selected = index
+                change(EditParts.moveTo(history.parts, index, start + delta))
+            }
+        }
         timeline.onSwap = { first, second -> swapClips(first, second) }
-        timeline.onLocked = { toast("Menyusun urutan hanya lewat Per bagian.") }
         timeline.onRename = { id, title -> renameTrack(id, title) }
         timeline.onDropAsset = { item, slot, ms, row -> drop(item, slot, ms, row) }
         timeline.onSpan = { key, span ->
@@ -1081,23 +1103,36 @@ class EditorActivity : Activity() {
     /** Pasang ulang pemutar bila potongan berubah, lalu simpan otomatis. */
     private fun refresh() {
         val uri = video
-        val ranges = if (uri == null) emptyList()
-        else history.parts.map { Triple(it.source, it.startMs, it.endMs) }
+        val next = if (uri == null) emptyList() else EditParts.segments(history.parts)
+        // Celah ditandai sumber -1, supaya perubahan panjangnya juga memuat ulang pemutar.
+        val ranges = next.map { s ->
+            if (s.part < 0) Triple(-1, 0L, s.length)
+            else history.parts[s.part].let { Triple(it.source, it.startMs, it.endMs) }
+        }
         if (uri == null) {
             player.clearMediaItems()
+            segments = next
         } else if (ranges != loaded || player.mediaItemCount != ranges.size) {
+            // Posisi dibaca dengan daftar lama, sebelum diganti.
             val at = if (player.mediaItemCount > 0) position() else 0L
             player.pause()
-            player.setMediaItems(history.parts.map {
-                MediaItem.Builder().setUri(sources[it.source]).setClippingConfiguration(
-                    MediaItem.ClippingConfiguration.Builder()
-                        .setStartPositionMs(it.startMs)
-                        .setEndPositionMs(it.endMs)
-                        .build(),
-                ).build()
+            segments = next
+            player.setMediaItems(next.map { s ->
+                // Celah diputar sebagai file hening kecil; layarnya dihitamkan di applyPart.
+                if (s.part < 0) MediaItem.fromUri(Uri.fromFile(silenceFile(cacheDir, s.length, 8_000, 1)))
+                else history.parts[s.part].let {
+                    MediaItem.Builder().setUri(sources[it.source]).setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(it.startMs)
+                            .setEndPositionMs(it.endMs)
+                            .build(),
+                    ).build()
+                }
             })
             player.prepare()
             seek(at.coerceAtMost(EditParts.total(history.parts)))
+        } else {
+            segments = next
         }
         loaded = ranges
         screen.baseRatio = history.parts.firstOrNull()?.let { ratios[sources.getOrNull(it.source)] } ?: 0f
@@ -1121,15 +1156,20 @@ class EditorActivity : Activity() {
     }
 
     private fun position(): Long {
-        val i = player.currentMediaItemIndex
-        val part = history.parts.getOrNull(i) ?: return 0L
-        return EditParts.offset(history.parts, i) + part.toTimeline(player.currentPosition)
+        val segment = segments.getOrNull(player.currentMediaItemIndex) ?: return 0L
+        if (segment.part < 0) return segment.start + player.currentPosition
+        val part = history.parts.getOrNull(segment.part) ?: return 0L
+        return segment.start + part.toTimeline(player.currentPosition)
     }
 
     private fun seek(ms: Long) {
-        val i = EditParts.indexAt(history.parts, ms)
-        if (i < 0 || i >= player.mediaItemCount) return
-        player.seekTo(i, history.parts[i].toSource(ms - EditParts.offset(history.parts, i)))
+        if (segments.isEmpty()) return
+        val i = segments.indexOfFirst { ms < it.start + it.length }.let { if (it < 0) segments.lastIndex else it }
+        if (i >= player.mediaItemCount) return
+        val segment = segments[i]
+        val inside = maxOf(0L, ms - segment.start)
+        val part = history.parts.getOrNull(segment.part)
+        player.seekTo(i, part?.toSource(inside) ?: inside)
         timeline.playhead = ms
         timeline.invalidate()
     }
@@ -1222,7 +1262,7 @@ class EditorActivity : Activity() {
 
     /** Perkiraan transisi di pratinjau, hanya saat diputar. */
     private fun transitionPreview() {
-        val i = player.currentMediaItemIndex
+        val i = playingIndex()
         val part = history.parts.getOrNull(i)
         var type = 0
         var a = 0f

@@ -166,7 +166,8 @@ class VideoPreview(context: Context) : FrameLayout(context) {
 
     /** Trek yang dimatikan di editor tidak ditampilkan. */
     fun visible(video: Boolean, images: Boolean, text: Boolean, anim: Boolean = images) {
-        texture.alpha = if (video) 1f else 0f
+        showVideo = video
+        texture.alpha = if (video && !blank) 1f else 0f
         cells.alpha = texture.alpha
         if (images == showImages && text == showText && anim == showAnim) return
         showAnim = anim
@@ -174,6 +175,16 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         showText = text
         render()
     }
+
+    private var showVideo = true
+    /** Posisi putar ada di celah: video utama disembunyikan, latarnya hitam. */
+    var blank = false
+        set(value) {
+            if (field == value) return
+            field = value
+            texture.alpha = if (showVideo && !value) 1f else 0f
+            cells.alpha = texture.alpha
+        }
 
     private var rotationStep = 0
     private var flipped = false
