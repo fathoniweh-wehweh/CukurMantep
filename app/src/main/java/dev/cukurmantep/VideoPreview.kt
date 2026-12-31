@@ -230,6 +230,15 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         onViewChanged?.invoke()
     }
 
+    /** Ada video tambahan di titik ini? [x], [y] dalam koordinat tampilan ini. */
+    fun layerAt(x: Float, y: Float): Boolean {
+        val inverse = android.graphics.Matrix()
+        stage.matrix.invert(inverse)
+        val point = floatArrayOf(x - stage.left, y - stage.top)
+        inverse.mapPoints(point)
+        return extras.hit(point[0], point[1]) != null
+    }
+
     /** Area di luar benda: geser dan cubit tampilan. Bila ada benda terpilih, cubitan tetap untuk benda itu. */
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!zoomable) return super.onTouchEvent(event)

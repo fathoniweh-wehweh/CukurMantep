@@ -36,6 +36,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import dev.cukurmantep.plan.ProjectFolder
 import dev.cukurmantep.plan.AssetLayout
 import dev.cukurmantep.plan.AudioCut
+import dev.cukurmantep.plan.ClipRoom
 import dev.cukurmantep.plan.CameraMotion
 import dev.cukurmantep.plan.EditCanvas
 import dev.cukurmantep.plan.EditDeck
@@ -222,7 +223,7 @@ class EditorActivity : Activity() {
             EditTimelineView.Clip(
                 "$LAYER_KEY${layer.id}", layer.row, nameOf(layer.uri), layer.shown(total, length),
                 { mode, delta ->
-                    AudioCut.shown(AudioCut.edit(layer.piece, mode, delta, total, length, false), total, length, false)
+                    AudioCut.shown(VideoLayers.fit(this, layer, mode, delta, total), total, length, false)
                 },
                 "#0F5F58",
             )
@@ -243,10 +244,10 @@ class EditorActivity : Activity() {
         // Jatuh di trek video tambahan memakai trek itu; di tempat lain mengisi trek kosong atau membuat baru.
         val track = row?.takeIf { it in VideoLayers.rows(this) || it in empty } ?: empty.firstOrNull()
         if (track != null) Layers.removeTrack(this, track)
-        val id = VideoLayers.add(this, uri, Span.at(ms, total).start, track)
+        val id = VideoLayers.add(this, uri, Span.at(ms, total).start, total, track)
         updateLanes()
         timeline.selectClip("$LAYER_KEY$id")
-        timeline.reveal(track ?: id)
+        timeline.reveal(VideoLayers.list(this).firstOrNull { it.id == id }?.row ?: id)
         redraw()
     }
 
@@ -313,6 +314,10 @@ class EditorActivity : Activity() {
             screen.animate(position())
             screen.extras.sync(player.isPlaying && speeds[speed] == 1f, position(), EditParts.total(history.parts))
             screen.refreshStyle()
+            // Garis tepi di pratinjau menunjukkan video tambahan mana yang sedang diatur.
+            val editing = !resultsHidden && (rightTool == ADJUST || rightTool == COLOR || rightTool == PART)
+            screen.extras.focus = if (editing) selectedLayer()?.id else null
+            screen.extras.grabAll = !resultsHidden && rightTool == ADJUST
             // Per bagian: potongan suara lain diketuk, panelnya ikut.
             if (!resultsHidden && rightTool == PART && partRow != Layers.VIDEO && timeline.selectedClip != shownPiece) refreshResults()
             // Reposisi dan Nuansa mengikuti klip video tambahan yang diketuk.
@@ -390,6 +395,12 @@ class EditorActivity : Activity() {
         super.onCreate(savedInstanceState)
         screen = VideoPreview(this)
         screen.onMoved = {}
+        screen.extras.onPick = { id ->
+            timeline.selectClip("$LAYER_KEY$id")
+            timeline.invalidate()
+            refreshResults()
+        }
+        screen.extras.onDropped = { refreshResults() }
         Ornaments.purge(this)
         ProjectFiles.prefs(this).registerOnSharedPreferenceChangeListener(watcher)
         frame = FrameEditor(this, screen) { next -> adjust { next } }
@@ -651,8 +662,7 @@ class EditorActivity : Activity() {
             val layer = layerOf(key)
             if (layer != null) {
                 val total = EditParts.total(history.parts)
-                val length = VideoLayers.duration(this, layer.uri)
-                VideoLayers.update(this, layer.copy(piece = AudioCut.edit(layer.piece, mode, delta, total, length, false)))
+                VideoLayers.update(this, layer.copy(piece = VideoLayers.fit(this, layer, mode, delta, total)))
                 updateLanes()
                 timeline.invalidate()
             }
@@ -1295,13 +1305,16 @@ class EditorActivity : Activity() {
 
     private fun layerPosition(layer: VideoLayers.Layer) {
         layerTitle(layer)
+        val total = EditParts.total(history.parts)
+        val span = layer.shown(total, VideoLayers.duration(this, layer.uri))
+        if (!span.visible(position(), total)) add(button("Tampilkan klip ini") { seek(span.startIn(total)) })
         fun set(edit: (VideoLayers.Layer) -> VideoLayers.Layer) = updateLayer(layer.id, edit)
         add(slider("Ukuran (% lebar)", 10, 100, layer.size) { v -> set { it.copy(size = v) } })
         add(slider("Posisi mendatar", 0, 100, (layer.x * 100).toInt()) { v -> set { it.copy(x = v / 100f) } })
         add(slider("Posisi tegak", 0, 100, (layer.y * 100).toInt()) { v -> set { it.copy(y = v / 100f) } })
         add(button("Putar 90\u00b0") { set { it.copy(rotation = (it.rotation + 90) % 360) }; refreshResults() })
         add(button("Balik arah") { set { it.copy(flip = !it.flip) }; refreshResults() })
-        add(label("Di pratinjau, video ini juga bisa digeser dengan jari."))
+        add(label("Di pratinjau: geser dengan satu jari, cubit dua jari untuk ukuran."))
         add(button("Kembalikan posisi") {
             set { it.copy(x = 0.05f, y = 0.05f, size = 40, rotation = 0, flip = false) }
             refreshResults()
@@ -2257,10 +2270,76 @@ class EditorActivity : Activity() {
         if (audio != null) {
             add(slider("Volume bagian (%)", 0, 100, audio.volume) { v -> Layers.setPieceVolume(this, audio.id, v) })
         }
-        layerOf(clip.key)?.let { layer ->
-            add(slider("Volume bagian (%)", 0, 100, layer.volume) { v -> updateLayer(layer.id) { it.copy(volume = v) } })
-        }
+        layerOf(clip.key)?.let { stackPanel(it, list.map { c -> c.key }) }
         add(label("Tahan lalu seret ke klip lain di trek ini untuk bertukar posisi."))
+    }
+
+    /** Per bagian untuk video tambahan: satu-satunya tempat menumpuk, dengan properti tiap klipnya. */
+    private fun stackPanel(layer: VideoLayers.Layer, keys: List<String>) {
+        val total = EditParts.total(history.parts)
+        val length = VideoLayers.duration(this, layer.uri)
+        val own = layer.shown(total, length)
+        val now = ClipRoom.Range(own.startIn(total), own.endIn(total))
+        fun number(id: Int) = keys.indexOf("$LAYER_KEY$id") + 1
+        add(label("Waktu ${flowTime(now.start)} - ${flowTime(now.end)}"))
+        val others = VideoLayers.neighbours(this, layer, total)
+        val stacked = others.filter { it.second.overlaps(now) }
+        fun done() {
+            updateLanes()
+            timeline.invalidate()
+            refreshResults()
+        }
+        if (stacked.isEmpty()) {
+            add(label("Tidak bertumpuk."))
+            // Klip sebelumnya; klip pertama memakai klip sesudahnya.
+            val under = others.filter { it.second.start <= now.start }.maxByOrNull { it.second.start }
+                ?: others.minByOrNull { it.second.start }
+            if (under != null) add(button("Tumpuk di atas no ${number(under.first.id)}") {
+                if (ExportState.running) return@button
+                val (other, range) = under
+                // Diletakkan di sisi seberang supaya keduanya terlihat.
+                val x = if (other.x + other.size / 200f < 0.5f) maxOf(0f, 0.95f - layer.size / 100f) else 0.05f
+                val at = range.start.coerceAtMost(maxOf(0L, total - (now.end - now.start)))
+                val span = Span(at, at + (now.end - now.start))
+                VideoLayers.update(this, layer.copy(piece = layer.piece.copy(span = span), x = x, y = other.y))
+                VideoLayers.raise(this, layer.id, true)
+                seek(at)
+                done()
+            })
+        } else {
+            add(label("Bertumpuk dengan (ketuk untuk mengaturnya):"))
+            for ((other, range) in stacked) {
+                add(button("no ${number(other.id)}  ${flowTime(range.start)} - ${flowTime(range.end)}") {
+                    timeline.selectClip("$LAYER_KEY${other.id}")
+                    seek(maxOf(now.start, range.start))
+                    done()
+                })
+            }
+            val line = LinearLayout(this)
+            for ((title, front) in listOf("Ke depan" to true, "Ke belakang" to false)) {
+                val b = button(title) {
+                    if (!ExportState.running) VideoLayers.raise(this, layer.id, front)
+                    done()
+                }
+                b.textSize = 11f
+                line.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            add(line)
+            add(button("Lepas tumpukan") {
+                if (ExportState.running) return@button
+                val at = ClipRoom.slot(now.start, now.end - now.start, others.map { it.second }, total)
+                    ?: return@button toast("Tidak ada tempat kosong sepanjang klip ini. Pendekkan dulu.")
+                val span = Span(at, at + (now.end - now.start))
+                VideoLayers.update(this, layer.copy(piece = layer.piece.copy(span = span)))
+                seek(at)
+                done()
+            })
+        }
+        fun set(edit: (VideoLayers.Layer) -> VideoLayers.Layer) = updateLayer(layer.id, edit)
+        add(slider("Ukuran (% lebar)", 10, 100, layer.size) { v -> set { it.copy(size = v) } })
+        add(slider("Posisi mendatar", 0, 100, (layer.x * 100).toInt()) { v -> set { it.copy(x = v / 100f) } })
+        add(slider("Posisi tegak", 0, 100, (layer.y * 100).toInt()) { v -> set { it.copy(y = v / 100f) } })
+        add(slider("Volume bagian (%)", 0, 100, layer.volume) { v -> set { it.copy(volume = v) } })
     }
 
     private fun swapButtons(left: (() -> Unit)?, right: (() -> Unit)?) {

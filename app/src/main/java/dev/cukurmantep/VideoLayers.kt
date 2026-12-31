@@ -18,6 +18,7 @@ import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlaySettings
 import dev.cukurmantep.plan.AudioCut
 import dev.cukurmantep.plan.AudioPiece
+import dev.cukurmantep.plan.ClipRoom
 import dev.cukurmantep.plan.EditParts
 import dev.cukurmantep.plan.Span
 
@@ -67,10 +68,15 @@ object VideoLayers {
      * Klip baru mulai di [at]. [row] null = trek baru, ditaruh paling atas (paling depan).
      * Mengembalikan nomor klipnya.
      */
-    fun add(c: Context, uri: Uri, at: Long, row: Int? = null): Int {
+    fun add(c: Context, uri: Uri, wanted: Long, total: Long, row: Int? = null): Int {
         val p = ProjectFiles.prefs(c)
         val id = p.getInt("lyr_next", 10)
-        val track = row ?: id
+        // Tempat kosong terdekat di trek itu; trek yang penuh berarti trek baru.
+        val busy = list(c).filter { it.row == row }.map { range(c, it, total) }
+        val room = ClipRoom.slot(wanted, Span.MIN_MS, busy, total)
+        val track = row?.takeIf { busy.isEmpty() || room != null } ?: id
+        val at = if (track == row && room != null) room else wanted
+        val wall = if (track == row) busy.filter { it.start > at }.minOfOrNull { it.start } else null
         val order = Layers.order(c)
         val edit = p.edit().putInt("lyr_next", id + 1)
         if (track !in order) edit.putString("lyr_order", (listOf(track) + order).joinToString(","))
@@ -78,7 +84,8 @@ object VideoLayers {
         // Klip lain di trek yang sama menentukan letak awalnya di layar.
         val near = list(c).lastOrNull { it.row == track }
         val length = duration(c, uri)
-        val end = if (length > 0) at + length else Span.OPEN
+        var end = if (length > 0) at + length else Span.OPEN
+        if (wall != null) end = if (end < 0) wall else minOf(end, wall)
         store(c, list(c) + Layer(
             id, uri, near?.x ?: 0.05f, near?.y ?: 0.05f, near?.size ?: 40, track, AudioPiece(Span(at, end)),
         ))
@@ -104,6 +111,41 @@ object VideoLayers {
             if (it.id != id) listOf(it) else listOf(it.copy(piece = first), it.copy(id = next, piece = second))
         })
         return true
+    }
+
+    /** Urutan tumpukan di satu trek: yang terakhir di daftar tampil paling depan. */
+    fun raise(c: Context, id: Int, front: Boolean) {
+        val all = list(c)
+        val layer = all.firstOrNull { it.id == id } ?: return
+        val rest = all.filter { it.id != id }
+        store(c, if (front) rest + layer else listOf(layer) + rest)
+    }
+
+    private fun range(c: Context, layer: Layer, total: Long) =
+        layer.shown(total, duration(c, layer.uri)).let { ClipRoom.Range(it.startIn(total), it.endIn(total)) }
+
+    /** Klip lain di trek yang sama. */
+    fun neighbours(c: Context, layer: Layer, total: Long): List<Pair<Layer, ClipRoom.Range>> =
+        list(c).filter { it.row == layer.row && it.id != layer.id }.map { it to range(c, it, total) }
+
+    /**
+     * Geser atau tarik tepi klip tanpa menumpuk klip lain di treknya. Klip yang sudah bertumpuk
+     * (diatur lewat Per bagian) tidak dihalangi pasangannya.
+     */
+    fun fit(c: Context, layer: Layer, mode: Int, delta: Long, total: Long): AudioPiece {
+        val length = duration(c, layer.uri)
+        val now = range(c, layer, total)
+        val busy = neighbours(c, layer, total).map { it.second }.filter { !it.overlaps(now) }
+        val allowed = when (mode) {
+            1 -> maxOf(delta, ClipRoom.floor(now, busy) - now.start)
+            2 -> minOf(delta, ClipRoom.ceiling(now, busy, total) - now.end)
+            else -> (ClipRoom.slot(now.start + delta, now.end - now.start, busy, total) ?: now.start) - now.start
+        }
+        val next = AudioCut.edit(layer.piece, mode, allowed, total, length, false)
+        // Klip yang tadinya terpotong ujung video tidak boleh memanjang menimpa klip sesudahnya.
+        val shown = AudioCut.shown(next, total, length, false)
+        val wall = busy.filter { it.start >= shown.start }.minOfOrNull { it.start }
+        return if (wall != null && shown.end > wall) next.copy(span = Span(shown.start, wall)) else next
     }
 
     fun rows(c: Context): List<Int> = list(c).map { it.row }.distinct()
@@ -159,6 +201,44 @@ class LayerPreview(context: Context) : FrameLayout(context) {
     private var held: VideoLayers.Layer? = null
     private var grabX = 0f
     private var grabY = 0f
+    private var pinchFrom = 0f
+    private var sizeFrom = 0
+    private var moved = false
+
+    /** Klip yang sedang diatur: diberi garis tepi dan didahulukan saat disentuh. null = tidak ada. */
+    var focus: Int? = null
+    /** true (Reposisi): jari di mana saja pada bingkai menggeser klip [focus]. */
+    var grabAll = false
+    /** Video tambahan disentuh di pratinjau. */
+    var onPick: (id: Int) -> Unit = {}
+    /** Selesai digeser atau dicubit. */
+    var onDropped: () -> Unit = {}
+
+    private val outline = object : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = 0xFF10CBB8.toInt()
+            strokeWidth = 3 * resources.displayMetrics.density
+        }
+
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            val item = items[focus] ?: return
+            if (item.view.alpha > 0f) canvas.drawRect(item.box, paint)
+        }
+    }
+
+    init {
+        addView(outline, LayoutParams(-1, -1))
+    }
+
+    /** Video tambahan di titik ini (koordinat bingkai); klip yang sedang diatur didahulukan. */
+    fun hit(x: Float, y: Float): VideoLayers.Layer? {
+        val shown = VideoLayers.stack(context).filter {
+            val item = items[it.id]
+            item != null && item.view.alpha > 0f && item.box.contains(x, y)
+        }
+        return shown.firstOrNull { it.id == focus } ?: shown.lastOrNull()
+    }
 
     private fun create(layer: VideoLayers.Layer): Item {
         val item = Item(TextureView(context))
@@ -244,32 +324,67 @@ class LayerPreview(context: Context) : FrameLayout(context) {
         if (next != order) {
             order = next
             next.forEach { items[it]?.view?.bringToFront() }
+            outline.bringToFront()
         }
+        outline.invalidate()
     }
 
-    /** Geser video tambahan dengan jari; true bila sentuhan mengenainya. */
+    /** Geser atau cubit video tambahan dengan jari; true bila sentuhannya dipakai. */
     fun drag(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            held = VideoLayers.stack(context).lastOrNull {
-                val item = items[it.id] ?: return@lastOrNull false
-                item.view.alpha > 0f && item.box.contains(event.x, event.y)
-            }
+            val focused = VideoLayers.stack(context).firstOrNull { it.id == focus && (items[it.id]?.view?.alpha ?: 0f) > 0f }
+            val touched = hit(event.x, event.y)
+            held = touched ?: focused.takeIf { grabAll }
+            moved = false
+            pinchFrom = 0f
             held?.let {
                 grabX = event.x - it.x * width
                 grabY = event.y - it.y * height
+                parent?.requestDisallowInterceptTouchEvent(true)
+                if (it.id != focus) {
+                    focus = it.id
+                    onPick(it.id)
+                }
             }
         }
         val layer = held ?: return false
-        if (event.actionMasked == MotionEvent.ACTION_MOVE && !ExportState.running) {
-            val x = ((event.x - grabX) / width).coerceIn(0f, 1f)
-            val y = ((event.y - grabY) / height).coerceIn(0f, 1f)
-            val moved = layer.copy(x = x, y = y)
-            VideoLayers.update(context, moved)
-            items[layer.id]?.let { place(it, moved) }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_POINTER_DOWN -> if (event.pointerCount == 2) {
+                pinchFrom = spread(event).coerceAtLeast(1f)
+                sizeFrom = layer.size
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                // Sisa satu jari tidak menggeser, supaya video tidak melompat.
+                held = null
+                onDropped()
+            }
+            MotionEvent.ACTION_MOVE -> if (!ExportState.running) {
+                val next = if (pinchFrom > 0 && event.pointerCount >= 2) {
+                    layer.copy(size = (sizeFrom * spread(event) / pinchFrom).toInt().coerceIn(10, 100))
+                } else {
+                    val x = ((event.x - grabX) / width).coerceIn(0f, 1f)
+                    val y = ((event.y - grabY) / height).coerceIn(0f, 1f)
+                    // Ketukan yang sedikit goyang tidak memindahkan.
+                    val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+                    if (!moved && kotlin.math.hypot(x * width - layer.x * width, y * height - layer.y * height) < slop) return true
+                    layer.copy(x = x, y = y)
+                }
+                moved = true
+                held = next
+                VideoLayers.update(context, next)
+                items[next.id]?.let { place(it, next) }
+                outline.invalidate()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                held = null
+                if (moved) onDropped()
+            }
         }
-        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) held = null
         return true
     }
+
+    private fun spread(event: MotionEvent) =
+        kotlin.math.hypot(event.getX(1) - event.getX(0), event.getY(1) - event.getY(0))
 
     fun release() {
         items.values.forEach {
@@ -277,6 +392,7 @@ class LayerPreview(context: Context) : FrameLayout(context) {
             removeView(it.view)
         }
         items.clear()
+        held = null
         order = emptyList()
     }
 }
