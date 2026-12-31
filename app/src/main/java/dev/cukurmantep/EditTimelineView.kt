@@ -12,7 +12,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import dev.cukurmantep.plan.CutList
+import dev.cukurmantep.plan.AudioPiece
 import dev.cukurmantep.plan.EditParts
+import dev.cukurmantep.plan.TrackLength
 import dev.cukurmantep.plan.FlowPlan
 import dev.cukurmantep.plan.FlowZoom
 import dev.cukurmantep.plan.Ruler
@@ -31,6 +33,11 @@ class EditTimelineView(context: Context) : View(context) {
     /** Rentang waktu yang akan dirender (render per klip); null = tidak ditandai. */
     var renderRange: LongRange? = null
     var playhead = 0L
+    /** Panjang video, bisa melewati ujung Video 1. */
+    var length = 0L
+    private fun videoLength() = maxOf(length, EditParts.total(parts))
+    /** Lebar penuh tampilan: ada ruang kosong di kanan untuk menyeret klip melewati ujung. */
+    private fun scale() = videoLength().let { it + it / 4 }
     /** Trek yang potongannya diberi nomor besar (fitur Per bagian). */
     var numberRow: Int? = null
     /** Mode tumpukan: klip yang dipilih (ungu), berurutan; null = mode mati. */
@@ -117,7 +124,7 @@ class EditTimelineView(context: Context) : View(context) {
     private fun layerJointAt(x: Float, y: Float): String? {
         val row = rowAt(y)?.id ?: return null
         if (x < label || row !in VideoLayers.rows(context)) return null
-        val total = EditParts.total(parts)
+        val total = videoLength()
         return clips.firstOrNull { it.row == row && abs(x - xOf(it.span.startIn(total)) - 12 * density) < 14 * density }?.key
     }
     private var zoom = 1f
@@ -138,7 +145,7 @@ class EditTimelineView(context: Context) : View(context) {
         override fun onScale(d: ScaleGestureDetector): Boolean {
             val at = (maxOf(d.focusX, label) - label + pan) / zoom
             // Sampai kira-kira 5 detik selebar layar, supaya klip 1 detik mudah diatur.
-            val next = (zoom * d.scaleFactor).coerceIn(1f, maxOf(12f, EditParts.total(parts) / 5000f, zoom))
+            val next = (zoom * d.scaleFactor).coerceIn(1f, maxOf(12f, videoLength() / 5000f, zoom))
             zoom = next
             pan = at * next - (maxOf(d.focusX, label) - label) + lastFocus - d.focusX
             lastFocus = d.focusX
@@ -268,16 +275,17 @@ class EditTimelineView(context: Context) : View(context) {
 
     /** Letak klip di satu trek tempelan; [top] dan [bottom] dihitung dari atas trek. */
     private fun boxes(row: Int): List<Box> {
-        val total = EditParts.total(parts)
+        val total = videoLength()
         if (total <= 0) return emptyList()
         val own = clips.filter { it.row == row }
         val spans = own.map { c -> newSpan?.takeIf { held?.key == c.key } ?: c.span }
         val lanes = Span.lanes(spans, total)
         val step = (rowHeight(row) - 7 * density) / ((lanes.maxOrNull() ?: 0) + 1)
         return own.mapIndexed { i, c ->
-            val left = xOf(spans[i].startIn(total))
+            val seen = TrackLength.shown(spans[i], total)
+            val left = xOf(seen.start)
             val top = 3 * density + lanes[i] * step
-            Box(c, spans[i], left, maxOf(left + 4 * density, xOf(spans[i].endIn(total))), top, top + step - density)
+            Box(c, spans[i], left, maxOf(left + 4 * density, xOf(seen.end)), top, top + step - density)
         }
     }
 
@@ -316,7 +324,7 @@ class EditTimelineView(context: Context) : View(context) {
 
     /** Trek tempelan meninggi bila klipnya bertumpuk, supaya tiap klip tetap bisa disentuh. */
     private fun rowHeight(id: Int): Float {
-        val total = EditParts.total(parts)
+        val total = videoLength()
         if (!hasClips(id) || total <= 0) return laneHeight()
         val lanes = Span.lanes(clips.filter { it.row == id }.map { it.span }, total)
         return maxOf(laneHeight(), ((lanes.maxOrNull() ?: 0) + 1) * 22 * density + 7 * density)
@@ -333,13 +341,13 @@ class EditTimelineView(context: Context) : View(context) {
     }
 
     private fun timeAt(x: Float): Long {
-        val total = EditParts.total(parts)
+        val total = videoLength()
         val fraction = (x - label + pan) / (span * zoom)
-        return (fraction * total).toLong().coerceIn(0L, total)
+        return (fraction * scale()).toLong().coerceIn(0L, total)
     }
 
     /** Jarak geser jari dari titik sentuh, dalam waktu garis waktu. */
-    private fun dragDelta(x: Float) = ((x - downX) / (span * zoom) * EditParts.total(parts)).toLong()
+    private fun dragDelta(x: Float) = ((x - downX) / (span * zoom) * scale()).toLong()
 
     /** Susunan Video 1 bila klip yang sedang diseret dilepas sekarang. */
     private fun shifted(): List<EditParts.Part> {
@@ -349,7 +357,7 @@ class EditTimelineView(context: Context) : View(context) {
         return EditParts.moveTo(parts, pressedPart, start + dragDelta(touchX))
     }
 
-    private fun xOf(ms: Long) = label - pan + ms.toFloat() / EditParts.total(parts).coerceAtLeast(1) * span * zoom
+    private fun xOf(ms: Long) = label - pan + ms.toFloat() / scale().coerceAtLeast(1) * span * zoom
 
     private fun fit(text: String, room: Float): String {
         val count = paint.breakText(text, true, room.coerceAtLeast(0f), null)
@@ -386,7 +394,7 @@ class EditTimelineView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        val total = EditParts.total(parts)
+        val total = videoLength()
         val rows = rows()
         val lane = laneHeight()
         wanted?.let { id ->
@@ -485,7 +493,7 @@ class EditTimelineView(context: Context) : View(context) {
         val extra = VideoLayers.list(context)
         rows.forEachIndexed { i, r ->
             clips.filter { it.row == r.id && r.id in extra.map { l -> l.row } }.forEach { c ->
-                val x = xOf(c.span.startIn(EditParts.total(parts))) + 12 * density
+                val x = xOf(c.span.startIn(videoLength())) + 12 * density
                 if (x < label) return@forEach
                 val y = header + rowTop(rows, i) - scroll + rowHeight(r.id) / 2
                 val s = 7 * density
@@ -598,7 +606,7 @@ class EditTimelineView(context: Context) : View(context) {
     private fun drawClips(canvas: Canvas, row: Int, y: Float, on: Boolean) {
         canvas.save()
         canvas.clipRect(label, header, width.toFloat(), height - bin)
-        val total = EditParts.total(parts)
+        val total = videoLength()
         val fill = if (Layers.kind(row) == Layers.TEXT) "#7A5E1C" else if (Layers.kind(row) == Layers.ANIM) "#6A3D7A" else "#2B5C8A"
         // Yang terpilih digambar terakhir supaya pegangannya tidak tertutup.
         val numbers = clips.filter { it.row == row }.sortedBy { it.span.startIn(total) }.map { it.key }
@@ -794,7 +802,7 @@ class EditTimelineView(context: Context) : View(context) {
     private fun zoomCenter(m: FlowPlan.Mark): Float? {
         val from = maxOf(xOf(m.start), label)
         val to = minOf(xOf(m.end), width.toFloat())
-        if (m.start >= EditParts.total(parts) || to <= from) return null
+        if (m.start >= videoLength() || to <= from) return null
         paint.textSize = 11 * density
         return FlowZoomButton.center(from, to, paint.measureText(markTitle(m)), density)
     }
@@ -810,12 +818,12 @@ class EditTimelineView(context: Context) : View(context) {
         val m = flow?.getOrNull(index) ?: return
         if (index == zoomedMark) return restoreZoom()
         if (zoomBefore == null) zoomBefore = FlowZoom.View(zoom, pan)
-        val view = FlowZoom.fit(m.start, m.end, EditParts.total(parts), span)
+        val view = FlowZoom.fit(m.start, m.end, scale(), span)
         zoom = view.zoom
         pan = view.pan
         zoomedMark = index
         // Garis putar ikut pindah ke awal bagian supaya langsung bisa dikerjakan.
-        onSeek(m.start.coerceIn(0L, EditParts.total(parts)))
+        onSeek(m.start.coerceIn(0L, videoLength()))
         invalidate()
     }
 
@@ -1003,7 +1011,7 @@ class EditTimelineView(context: Context) : View(context) {
                 } else if (event.y < header) {
                     scrubbing = true
                     // Jari di kepala garis merah: tunggu dulu, ketukan memotong dan geseran memindahkan.
-                    onHead = !picking && EditParts.total(parts) > 0 && abs(event.x - xOf(playhead)) <= 18 * density
+                    onHead = !picking && videoLength() > 0 && abs(event.x - xOf(playhead)) <= 18 * density
                     if (!onHead) onSeek(timeAt(event.x))
                 }
                 invalidate()
@@ -1027,14 +1035,12 @@ class EditTimelineView(context: Context) : View(context) {
                         clipDrag = true
                     }
                     if (clipDrag || dragging) {
-                        val total = EditParts.total(parts)
-                        val delta = (dx / (span * zoom) * total).toLong()
+                        val total = videoLength()
+                        val delta = (dx / (span * zoom) * scale()).toLong()
                         heldDelta = delta
-                        newSpan = clip.adjust?.invoke(holdMode, delta) ?: when (holdMode) {
-                            1 -> clip.span.resizeStart(delta, total)
-                            2 -> clip.span.resizeEnd(delta, total)
-                            else -> clip.span.move(delta, total)
-                        }
+                        newSpan = clip.adjust?.invoke(holdMode, delta) ?: TrackLength.edit(
+                            AudioPiece(clip.span), holdMode, delta, total, EditParts.total(parts), 0, true,
+                        ).span
                         invalidate()
                         return true
                     }
@@ -1072,7 +1078,7 @@ class EditTimelineView(context: Context) : View(context) {
                 if (clip != null && !scrolling && !scrubbing) {
                     val next = newSpan
                     // Per bagian: dijatuhkan di atas klip lain pada trek yang sama = bertukar.
-                    val total = EditParts.total(parts)
+                    val total = videoLength()
                     val other = if ((clipDrag || dragging) && holdMode == 0 && clip.row == numberRow && rowAt(event.y)?.id == clip.row) {
                         val at = timeAt(event.x)
                         clips.lastOrNull {
@@ -1186,7 +1192,7 @@ class EditTimelineView(context: Context) : View(context) {
         dragCancel()
         val (x, y) = local(rawX, rawY) ?: return
         if (ExportState.running) return
-        if (item.kind == MediaLibrary.VIDEO && parts.isNotEmpty() && rowAt(y)?.id != Layers.VIDEO) onDropLayer(item, timeAt(x), rowAt(y)?.id)
+        if (item.kind == MediaLibrary.VIDEO && videoLength() > 0 && rowAt(y)?.id != Layers.VIDEO) onDropLayer(item, timeAt(x), rowAt(y)?.id)
         else onDropAsset(item, EditParts.slotAt(parts, timeAt(x)), timeAt(x), rowAt(y)?.id)
     }
 

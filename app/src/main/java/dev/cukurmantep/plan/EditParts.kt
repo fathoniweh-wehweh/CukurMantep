@@ -80,7 +80,7 @@ object EditParts {
     data class Segment(val part: Int, val start: Long, val length: Long)
 
     /** Garis waktu sebagai ruas berurutan: bagian video, dengan celah di antaranya. */
-    fun segments(parts: List<Part>): List<Segment> {
+    fun segments(parts: List<Part>, length: Long = 0): List<Segment> {
         val result = ArrayList<Segment>()
         var end = 0L
         parts.forEachIndexed { i, p ->
@@ -89,6 +89,8 @@ object EditParts {
             result.add(Segment(i, start, p.length))
             end = start + p.length
         }
+        // Trek lain lebih panjang: sisanya hitam.
+        if (length - end >= MIN_GAP_MS) result.add(Segment(-1, end, length - end))
         return result
     }
 

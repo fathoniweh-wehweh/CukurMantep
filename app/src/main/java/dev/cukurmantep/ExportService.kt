@@ -188,13 +188,19 @@ class ExportService : Service() {
 
     /** Seluruh bagian di garis waktu editor. */
     private var timeline = emptyList<EditParts.Part>()
+    /** Panjang seluruh video, termasuk trek lain yang melewati ujung Video 1. */
+    private var fullLength = 0L
+
+    private fun lengthOf(parts: List<EditParts.Part>) = if (parts === timeline) fullLength else EditParts.total(parts)
 
     private fun prepareEdit(raw: String, perClip: Boolean, only: Int): String? {
         val video = ProjectFiles.prefs(this).getString(ProjectFiles.KEY_VIDEO, null)
             ?: return "Gagal: video sumber tidak ditemukan."
         source = Uri.parse(video)
         val parts = EditParts.parse(raw)
-        if (parts.isEmpty()) return "Gagal: tidak ada bagian video."
+        // Teks kosong berarti Video 1 dikosongkan; yang lain berarti simpanannya rusak.
+        fullLength = timelineLength(this, parts)
+        if ((parts.isEmpty() && raw.isNotEmpty()) || fullLength <= 0) return "Gagal: tidak ada bagian video."
         sources = EditSettings.sources(this)
         timeline = parts
         if (parts.any { p -> p.source !in sources.indices || p.cells.any { it.source !in sources.indices } }) return "Gagal: salah satu video sumber tidak ditemukan."
@@ -285,7 +291,7 @@ class ExportService : Service() {
             if (job.parts != null) {
                 maker.setVideoMimeType(MimeTypes.VIDEO_H264)
                 val choice = EditSettings.load(this)
-                val size = outputSize(job.parts) ?: sourceSize(sources[job.parts.first().source])
+                val size = outputSize(job.parts) ?: sourceSize(sources[job.parts.firstOrNull()?.source ?: 0])
                 val bitrate = EditCanvas.bitrate(choice.quality, size.first, size.second)
                 if (bitrate > 0) {
                     maker.setEncoderFactory(
@@ -321,11 +327,11 @@ class ExportService : Service() {
             } else {
                 val output = outputSize(parts)
                 // Lama seluruh garis waktu, juga saat hanya satu klip yang dirender.
-                val timelineLength = EditParts.total(timeline)
-                val segments = EditParts.segments(parts)
+                val timelineLength = fullLength
+                val segments = EditParts.segments(parts, lengthOf(parts))
                 val gapped = segments.any { it.part < 0 }
                 // Ukuran gambar pengisi celah harus sama dengan ukuran video hasil.
-                val frame = output ?: sourceSize(sources[parts.first().source]).let {
+                val frame = output ?: sourceSize(sources[parts.firstOrNull()?.source ?: 0]).let {
                     if (it.first > 0 && it.second > 0) it else 720 to 1280
                 }
                 val items = segments.map { segment ->
@@ -350,7 +356,7 @@ class ExportService : Service() {
                     }
                 }
                 val sequences = mutableListOf(EditedMediaItemSequence(items))
-                val length = EditParts.total(parts)
+                val length = lengthOf(parts)
                 // Tiap klip audio satu trek: hening sampai waktunya, lalu potongan file yang dipakai.
                 for (layer in Layers.audio(this)) {
                     val volume = Layers.loudness(this, layer)
@@ -779,7 +785,7 @@ class ExportService : Service() {
 
     private fun outputSize(parts: List<EditParts.Part>): Pair<Int, Int>? {
         // "Asli" mengikuti video pada bagian pertama.
-        val (width, height) = sourceSize(sources[parts.first().source])
+        val (width, height) = sourceSize(sources[parts.firstOrNull()?.source ?: 0])
         // Ukuran semua bagian harus sama: berlaku juga bila videonya berbeda atau ada yang diputar.
         val fixed = parts.any { it.look.rotation % 180 != 0 || it.cells.isNotEmpty() } || parts.map { it.source }.distinct().size > 1
         return EditCanvas.size(EditSettings.load(this), width, height, fixed)
@@ -857,7 +863,7 @@ class ExportService : Service() {
                 // Hasil editor didaftarkan supaya bisa dipilih di Transkripsi.
                 job.parts?.let { done ->
                     val record = dev.cukurmantep.plan.RenderedClip(
-                        ClipStore.videoKey(this, source), job.startMs, job.startMs + EditParts.total(done), "Editor",
+                        ClipStore.videoKey(this, source), job.startMs, job.startMs + lengthOf(done), "Editor",
                         saved.toString(), project = ProjectLibrary.activeId(this),
                     )
                     ClipStore.add(this, record, emptySet())

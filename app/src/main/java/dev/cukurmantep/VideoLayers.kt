@@ -158,14 +158,16 @@ object VideoLayers {
         val length = length(c, layer)
         val now = range(c, layer, total)
         val busy = neighbours(c, layer, total).map { it.second }.filter { !it.overlaps(now) }
+        // Geser dan tepi akhir boleh melewati ujung video; panjang video ikut.
+        val limit = if (mode == 1) total else total + dev.cukurmantep.plan.TrackLength.HEADROOM
         val allowed = when (mode) {
             1 -> maxOf(delta, ClipRoom.floor(now, busy) - now.start)
-            2 -> minOf(delta, ClipRoom.ceiling(now, busy, total) - now.end)
-            else -> (ClipRoom.slot(now.start + delta, now.end - now.start, busy, total) ?: now.start) - now.start
+            2 -> minOf(delta, ClipRoom.ceiling(now, busy, limit) - now.end)
+            else -> (ClipRoom.slot(now.start + delta, now.end - now.start, busy, limit) ?: now.start) - now.start
         }
-        val next = AudioCut.edit(layer.piece, mode, allowed, total, length, false)
+        val next = AudioCut.edit(layer.piece, mode, allowed, limit, length, false)
         // Klip yang tadinya terpotong ujung video tidak boleh memanjang menimpa klip sesudahnya.
-        val shown = AudioCut.shown(next, total, length, false)
+        val shown = AudioCut.shown(next, limit, length, false)
         val wall = busy.filter { it.start >= shown.start }.minOfOrNull { it.start }
         return if (wall != null && shown.end > wall) next.copy(span = Span(shown.start, wall)) else next
     }
