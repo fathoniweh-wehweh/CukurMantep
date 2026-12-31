@@ -37,6 +37,14 @@ class TrackMoveTest {
         assertEquals(2000L, part.endMs)
     }
 
+    @Test fun sudutPotongDanNuansaDariTrekTambahanTerbawa() {
+        val clip = TrackMove.toClip(Part(0, 4000), frame).copy(angle = 20, cropTop = 10, style = 2)
+        val part = TrackMove.toPart(clip, frame, 0, 4000)!!
+        assertEquals(20, part.look.angle)
+        assertEquals(10, part.look.cropTop)
+        assertEquals(2, part.look.style)
+    }
+
     @Test fun layarBagiDanGabunganDitahan() {
         assertNotNull(TrackMove.blocker(Part(0, 1000, cells = listOf(Part(0, 1000)))))
         assertNotNull(TrackMove.blocker(Part(0, 1000, group = 1)))

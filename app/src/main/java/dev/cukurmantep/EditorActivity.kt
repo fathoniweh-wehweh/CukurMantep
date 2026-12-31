@@ -306,6 +306,7 @@ class EditorActivity : Activity() {
             layer.x, layer.y, layer.size, layer.volume, layer.rotation, layer.flip,
             layer.brightness, layer.contrast, layer.saturation, layer.speed,
             shown.endIn(total) - start, layer.piece.offset, layer.kept,
+            layer.angle, layer.cropLeft, layer.cropTop, layer.cropRight, layer.cropBottom, layer.style,
         )
         val frame = frameOf(layer.uri)
         val source = EditSettings.addSource(this, layer.uri)
@@ -1575,18 +1576,9 @@ class EditorActivity : Activity() {
             target.addView(it, LinearLayout.LayoutParams(-1, Ui.dp(this, 10)))
         }
         add(label("Nuansa video (berlaku untuk bagian yang dipilih)"))
-        StyleFx.NAMES.withIndex().chunked(2).forEach { pair ->
-            val row = LinearLayout(this)
-            for ((i, name) in pair) {
-                val b = button(name) {
-                    adjust { it.copy(style = i) }
-                    showPanel(tool)
-                }
-                dark(b, i == look.style)
-                b.textSize = 11f
-                row.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
-            }
-            add(row)
+        styleButtons(look.style) { i ->
+            adjust { it.copy(style = i) }
+            showPanel(tool)
         }
         add(slider("Terang", -50, 50, look.brightness) { v -> adjust { it.copy(brightness = v) } })
         strip(0xFF000000.toInt(), 0xFFFFFFFF.toInt())
@@ -2516,6 +2508,16 @@ class EditorActivity : Activity() {
             if (!ExportState.running) VideoLayers.setSpeed(this, layer, speed, total)
             done()
         }
+        add(slider("Sudut (derajat)", -180, 180, layer.angle) { v -> set { it.copy(angle = v) } })
+        add(slider("Potong kiri (%)", 0, 45, layer.cropLeft) { v -> set { it.copy(cropLeft = v) } })
+        add(slider("Potong kanan (%)", 0, 45, layer.cropRight) { v -> set { it.copy(cropRight = v) } })
+        add(slider("Potong atas (%)", 0, 45, layer.cropTop) { v -> set { it.copy(cropTop = v) } })
+        add(slider("Potong bawah (%)", 0, 45, layer.cropBottom) { v -> set { it.copy(cropBottom = v) } })
+        add(label("Nuansa video"))
+        styleButtons(layer.style) { i ->
+            set { it.copy(style = i) }
+            refreshResults()
+        }
     }
 
     /** Pilihan kecepatan, dipakai Per bagian semua trek video. */
@@ -2530,6 +2532,20 @@ class EditorActivity : Activity() {
                 line.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
             }
             add(line)
+        }
+    }
+
+    /** Pilihan nuansa, dipakai semua trek video. */
+    private fun styleButtons(current: Int, pick: (Int) -> Unit) {
+        StyleFx.NAMES.withIndex().chunked(2).forEach { pair ->
+            val row = LinearLayout(this)
+            for ((i, name) in pair) {
+                val b = button(name) { pick(i) }
+                dark(b, i == current)
+                b.textSize = 11f
+                row.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            add(row)
         }
     }
 

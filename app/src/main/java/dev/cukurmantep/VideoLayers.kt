@@ -21,6 +21,7 @@ import dev.cukurmantep.plan.AudioPiece
 import dev.cukurmantep.plan.ClipRoom
 import dev.cukurmantep.plan.EditParts
 import dev.cukurmantep.plan.Span
+import dev.cukurmantep.plan.StylePixels
 import dev.cukurmantep.plan.TrackMove
 
 /**
@@ -43,8 +44,15 @@ object VideoLayers {
         val fade: Boolean = false,
         /** Pengaturan asal Video 1, lihat [dev.cukurmantep.plan.TrackMove]; kosong = bukan dari sana. */
         val kept: String = "",
+        /** Sudut (derajat), potong tepi (persen), dan nuansa; artinya sama dengan Video 1. */
+        val angle: Int = 0,
+        val cropLeft: Int = 0, val cropTop: Int = 0, val cropRight: Int = 0, val cropBottom: Int = 0,
+        val style: Int = 0,
     ) {
-        val look get() = EditParts.Look(brightness = brightness, contrast = contrast, saturation = saturation)
+        val look get() = EditParts.Look(
+            brightness = brightness, contrast = contrast, saturation = saturation, angle = angle,
+            cropLeft = cropLeft, cropTop = cropTop, cropRight = cropRight, cropBottom = cropBottom, style = style,
+        )
 
         /** Rentang klip di garis waktu; berhenti saat filenya habis. */
         fun shown(total: Long, length: Long) = AudioCut.shown(piece, total, length, false)
@@ -55,13 +63,26 @@ object VideoLayers {
         when (f.size) {
             // Simpanan lama: satu video dari awal sampai habis.
             5 -> Layer(f[0].toInt(), Uri.parse(f[4]), f[1].toFloat(), f[2].toFloat(), f[3].toInt())
-            15, 16, 17, 18 -> Layer(
+            15, 16, 17, 18, 19 -> Layer(
                 f[0].toInt(), Uri.parse(f[4]), f[1].toFloat(), f[2].toFloat(), f[3].toInt(), f[5].toInt(),
                 AudioPiece(Span(f[6].toLong(), f[7].toLong()), f[8].toLong()),
                 f[9].toInt(), f[10].toInt(), f[11] == "1", f[12].toInt(), f[13].toInt(), f[14].toInt(), f.getOrNull(15)?.toInt() ?: 100, f.getOrNull(16) == "1", f.getOrNull(17).orEmpty(),
-            )
+            ).withShape(f.getOrNull(18))
             else -> null
         }
+    }
+
+    /** Simpanan sebelum ada kolom ini: ambil dari pengaturan asal Video 1. */
+    private fun Layer.withShape(saved: String?): Layer {
+        val n = saved?.split(",")?.mapNotNull { it.toIntOrNull() }
+        if (n != null && n.size == 6) {
+            return copy(angle = n[0], cropLeft = n[1], cropTop = n[2], cropRight = n[3], cropBottom = n[4], style = n[5])
+        }
+        val old = EditParts.parse(kept.substringAfter('!', "")).singleOrNull()?.look ?: return this
+        return copy(
+            angle = old.angle, cropLeft = old.cropLeft, cropTop = old.cropTop,
+            cropRight = old.cropRight, cropBottom = old.cropBottom, style = old.style,
+        )
     }
 
     private fun store(c: Context, all: List<Layer>) = ProjectFiles.prefs(c).edit()
@@ -69,6 +90,7 @@ object VideoLayers {
             listOf(
                 it.id, it.x, it.y, it.size, it.uri, it.row, it.piece.span.start, it.piece.span.end, it.piece.offset,
                 it.volume, it.rotation, if (it.flip) 1 else 0, it.brightness, it.contrast, it.saturation, it.speed, if (it.fade) 1 else 0, it.kept,
+                "${it.angle},${it.cropLeft},${it.cropTop},${it.cropRight},${it.cropBottom},${it.style}",
             ).joinToString("\t")
         })
         .apply()
@@ -144,7 +166,8 @@ object VideoLayers {
         store(c, list(c) + Layer(
             id, uri, clip.x, clip.y, clip.size, row, AudioPiece(Span(at, at + clip.length), clip.offset),
             clip.volume, clip.rotation, clip.flip, clip.brightness, clip.contrast, clip.saturation, clip.speed,
-            kept = clip.kept,
+            kept = clip.kept, angle = clip.angle, cropLeft = clip.cropLeft, cropTop = clip.cropTop,
+            cropRight = clip.cropRight, cropBottom = clip.cropBottom, style = clip.style,
         ))
         return id
     }
@@ -336,13 +359,21 @@ class LayerPreview(context: Context) : FrameLayout(context) {
         val h = if (turned) wide else tall
         val params = item.view.layoutParams
         if (params.width != w || params.height != h) item.view.layoutParams = LayoutParams(w, h)
-        item.view.rotation = layer.rotation.toFloat()
+        item.view.rotation = (layer.rotation + layer.angle).toFloat()
+        // Sisi layar dipetakan ke sisi tekstur sebelum diputar, sama dengan Video 1.
+        val sides = intArrayOf(layer.cropLeft, layer.cropTop, layer.cropRight, layer.cropBottom)
+        val own = IntArray(4) { sides[(it + layer.rotation / 90) % 4] }
+        if (layer.flip) own[0] = own[2].also { own[2] = own[0] }
+        item.view.clipBounds = if (sides.sum() == 0) null else android.graphics.Rect(
+            w * own[0] / 100, h * own[1] / 100, w - w * own[2] / 100, h - h * own[3] / 100,
+        )
+        StyleFx.preview(item.view, layer.style)
         item.view.scaleX = if (layer.flip) -1f else 1f
         item.view.translationX = item.box.centerX() - w / 2f
         item.view.translationY = item.box.centerY() - h / 2f
         if (item.colors != layer.look) {
             item.colors = layer.look
-            item.view.setLayerPaint(lookColors(layer.look)?.let { matrix ->
+            item.view.setLayerPaint(StyleFx.fallback(layer.style, lookColors(layer.look))?.let { matrix ->
                 Paint().apply { colorFilter = ColorMatrixColorFilter(matrix) }
             })
         }
@@ -475,14 +506,21 @@ class LayerOverlay(
     private var step = -1L
     private var bitmap = empty
     private var position = OverlaySettings.Builder().build()
+    /** Titik gambar yang ditaruh di sudut kiri atas klip; bergeser bila gambarnya dimiringkan. */
+    private var anchorX = -1f
+    private var anchorY = 1f
+    private var time = 0f
 
     override fun configure(videoSize: Size) {
         width = (videoSize.width * layer.size / 100).coerceAtLeast(1)
-        position = OverlaySettings.Builder()
-            .setBackgroundFrameAnchor(layer.x * 2f - 1f, 1f - layer.y * 2f)
-            .setOverlayFrameAnchor(-1f, 1f)
-            .build()
+        position = settings(1f)
     }
+
+    private fun settings(alpha: Float) = OverlaySettings.Builder()
+        .setBackgroundFrameAnchor(layer.x * 2f - 1f, 1f - layer.y * 2f)
+        .setOverlayFrameAnchor(anchorX, anchorY)
+        .setAlphaScale(alpha)
+        .build()
 
     override fun getBitmap(presentationTimeUs: Long): Bitmap {
         if (first < 0) first = presentationTimeUs
@@ -493,6 +531,7 @@ class LayerOverlay(
         val wanted = source / 66
         if (wanted != step) {
             step = wanted
+            time = (source % 1000) / 1000f
             // Minta bingkai sudah seukuran tampil: video sumber yang besar tidak disalin utuh tiap kali.
             val turned = layer.rotation % 180 != 0
             reader.getScaledFrameAtTime(
@@ -511,21 +550,50 @@ class LayerOverlay(
         matrix.setScale(if (layer.flip) -scale else scale, scale)
         matrix.postRotate(layer.rotation.toFloat())
         val shaped = Bitmap.createBitmap(frame, 0, 0, frame.width, frame.height, matrix, true)
-        if (paint.colorFilter == null) return shaped
-        val tinted = Bitmap.createBitmap(shaped.width, shaped.height, Bitmap.Config.ARGB_8888)
-        android.graphics.Canvas(tinted).drawBitmap(shaped, 0f, 0f, paint)
-        return tinted
+        val cropped = layer.look.trimmed
+        if (paint.colorFilter == null && layer.style == 0 && !cropped && layer.angle == 0) return shaped
+        val w = shaped.width
+        val h = shaped.height
+        var done = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(done).drawBitmap(shaped, 0f, 0f, paint)
+        if (layer.style != 0) {
+            val pixels = IntArray(w * h)
+            done.getPixels(pixels, 0, w, 0, 0, w, h)
+            done.setPixels(StylePixels.apply(pixels, w, h, layer.style, time), 0, w, 0, 0, w, h)
+        }
+        if (cropped) {
+            val kept = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(kept)
+            canvas.clipRect(
+                w * layer.cropLeft / 100f, h * layer.cropTop / 100f,
+                w - w * layer.cropRight / 100f, h - h * layer.cropBottom / 100f,
+            )
+            canvas.drawBitmap(done, 0f, 0f, null)
+            done = kept
+        }
+        if (layer.angle == 0) return done
+        // Kanvas diperbesar supaya sudutnya tidak terpotong; pusat klip tetap di tempat.
+        val turn = Math.toRadians(layer.angle.toDouble())
+        val cos = kotlin.math.abs(kotlin.math.cos(turn))
+        val sin = kotlin.math.abs(kotlin.math.sin(turn))
+        val wide = maxOf(w, kotlin.math.ceil(w * cos + h * sin).toInt())
+        val tall = maxOf(h, kotlin.math.ceil(w * sin + h * cos).toInt())
+        val tilted = Bitmap.createBitmap(wide, tall, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(tilted)
+        canvas.translate(wide / 2f, tall / 2f)
+        canvas.rotate(layer.angle.toFloat())
+        canvas.drawBitmap(done, -w / 2f, -h / 2f, Paint(Paint.FILTER_BITMAP_FLAG))
+        anchorX = -w.toFloat() / wide
+        anchorY = h.toFloat() / tall
+        position = settings(1f)
+        return tilted
     }
 
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
         if (!layer.fade) return position
         if (first < 0) first = presentationTimeUs
         val at = offset + (presentationTimeUs - first) / 1000 * 100 / speed
-        return OverlaySettings.Builder()
-            .setBackgroundFrameAnchor(layer.x * 2f - 1f, 1f - layer.y * 2f)
-            .setOverlayFrameAnchor(-1f, 1f)
-            .setAlphaScale(((at - span.start) / VideoLayers.FADE_MS.toFloat()).coerceIn(0f, 1f))
-            .build()
+        return settings(((at - span.start) / VideoLayers.FADE_MS.toFloat()).coerceIn(0f, 1f))
     }
 
     override fun release() {

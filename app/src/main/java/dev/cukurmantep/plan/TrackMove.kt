@@ -20,6 +20,9 @@ object TrackMove {
         /** Lama di garis waktu dan awal file menurut waktu garis waktu. */
         val length: Long, val offset: Long,
         val kept: String,
+        val angle: Int = 0,
+        val cropLeft: Int = 0, val cropTop: Int = 0, val cropRight: Int = 0, val cropBottom: Int = 0,
+        val style: Int = 0,
     )
 
     /** Alasan klip Video 1 belum boleh dipindah; null = boleh. */
@@ -33,10 +36,7 @@ object TrackMove {
     fun hidden(part: EditParts.Part): List<String> = with(part.look) {
         listOfNotNull(
             "ukuran tidak seimbang".takeIf { scaleX != scaleY },
-            "sudut".takeIf { angle != 0 },
-            "potong tepi".takeIf { trimmed },
             "gerak kamera".takeIf { motion != 0 },
-            "nuansa".takeIf { style != 0 },
             "transisi".takeIf { part.transition != 0 },
         )
     }
@@ -66,7 +66,7 @@ object TrackMove {
             EditParts.format(listOf(part.copy(at = -1)))
         return Clip(
             x, y, size, l.volume, l.rotation, l.flip, l.brightness, l.contrast, l.saturation,
-            l.speed, part.length, offset, kept,
+            l.speed, part.length, offset, kept, l.angle, l.cropLeft, l.cropTop, l.cropRight, l.cropBottom, l.style,
         )
     }
 
@@ -84,6 +84,8 @@ object TrackMove {
         var look = base.copy(
             speed = clip.speed, volume = clip.volume, rotation = clip.rotation, flip = clip.flip,
             brightness = clip.brightness, contrast = clip.contrast, saturation = clip.saturation,
+            angle = clip.angle, cropLeft = clip.cropLeft, cropTop = clip.cropTop,
+            cropRight = clip.cropRight, cropBottom = clip.cropBottom, style = clip.style,
         )
         if (!samePlace) {
             val scale = (clip.size / fitWidth(frame, clip.rotation)).roundToInt().coerceIn(10, 400)
