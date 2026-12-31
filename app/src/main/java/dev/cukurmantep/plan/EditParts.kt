@@ -94,7 +94,7 @@ object EditParts {
      * Geser bagian [index] supaya mulai di [at] tanpa mengubah urutan. Tidak menimpa tetangganya,
      * dan bagian sesudahnya tetap di tempatnya.
      */
-    fun move(parts: List<Part>, index: Int, at: Long): List<Part> {
+    fun moveTo(parts: List<Part>, index: Int, at: Long): List<Part> {
         val part = parts.getOrNull(index) ?: return parts
         val before = if (index == 0) 0L else offset(parts, index - 1) + parts[index - 1].length
         val next = if (index < parts.lastIndex) offset(parts, index + 1) else null
