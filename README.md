@@ -1,31 +1,34 @@
-# Roadmap CukurMantep
+# CukurMantep
 
-Fokus: **editor video ringan** untuk Android 11, RAM 4 GB.
-Ukuran aplikasi di bawah 100 MB (batas 200 MB).
+Editor video ringan untuk Android. Dibuat supaya tetap lancar di perangkat sederhana.
 
-## Aturan
+| Item | Target |
+|---|---|
+| Android | 11 (API 30) ke atas |
+| RAM | 4 GB |
+| CPU | arm64-v8a |
+| Ukuran aplikasi | di bawah 100 MB, batas 200 MB |
 
-- Semua trek video satu jenis. Video 1 hanya trek biasa.
-- Satu kode untuk semua trek.
-- Pratinjau sama dengan hasil ekspor.
+## Roadmap
 
-## Sudah ada di kode
+Tanda: [x] sudah jadi dan terbukti di HP, [ ] belum dibuat.
 
-- [x] Fitur klip video
-- [x] Satu catatan klip untuk semua trek
-- [x] Satu jam untuk pratinjau
-- [x] Urungkan dan ulangi mencakup semua trek
+### Penyatuan trek video
 
-## Menyatukan trek video (berurutan)
+- [x] 1. Hapus kode trek video kedua (sementara hanya ada satu trek video)
+- [ ] 2. Jadikan kode trek video sebagai cetakan yang bisa dipakai berkali-kali
+- [ ] 3. Nyalakan lagi "Tambah trek video" dari cetakan itu, untuk pratinjau dan ekspor
+- [ ] 4. Uji di HP: semua fitur sama di setiap trek, ekspor sama dengan pratinjau
 
-- [ ] 1. Pratinjau: semua trek diputar dengan cara yang sama
-- [ ] 2. Ekspor: tidak ada aturan khusus Video 1
-- [ ] 3. Urutan depan-belakang: Video 1 bisa dipindah seperti trek lain
-- [ ] 4. Tombol edit: potong, geser, hapus, transisi, dan layar bagi sama di semua trek
-- [ ] 5. Ukuran bingkai tidak bergantung pada Video 1
-- [ ] 6. Hapus kode lama khusus Video 1 dan Video 2
+### Sesudahnya
 
-## Sesudahnya
-
-- [ ] Uji di HP: ekspor sama dengan pratinjau
+- [ ] Rapikan tampilan editor
 - [ ] Ukur ukuran aplikasi, memori, dan panas
+
+## Build
+
+GitHub Actions menjalankan tes lalu membuat APK debug. Unduh hasilnya dari artefak `app-debug`.
+
+## Lisensi
+
+Belum dipilih. `app/debug.keystore` hanya untuk uji pribadi.
