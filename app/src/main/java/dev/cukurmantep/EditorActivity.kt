@@ -388,7 +388,7 @@ class EditorActivity : Activity() {
                 Layers.on(this@EditorActivity, Layers.ANIM),
             )
             screen.animate(position())
-            screen.extras.sync(clock.running, position(), fullLength, speeds[speed])
+            syncLayers()
             screen.refreshStyle()
             // Garis tepi di pratinjau menunjukkan video tambahan mana yang sedang diatur.
             val editing = !resultsHidden && (rightTool == ADJUST || rightTool == COLOR || rightTool == PART)
@@ -1285,6 +1285,7 @@ class EditorActivity : Activity() {
         if (position() >= fullLength) seek(0)
         clock.play()
         player.play()
+        syncLayers()
     }
 
     private fun pause() {
@@ -1293,13 +1294,23 @@ class EditorActivity : Activity() {
         player.pause()
         // Gambar disamakan dengan jam, supaya titik potong tepat.
         if (wasPlaying) seekVideo(position())
+        syncLayers()
     }
+
+    /** Samakan video trek lain dengan jam editor. */
+    private fun syncLayers() = screen.extras.sync(clock.running, position(), fullLength, speeds[speed])
 
     /** Dipanggil terus-menerus: jaga video tetap seirama dengan jam. */
     private fun follow() {
-        clock.hold(player.playbackState == Player.STATE_BUFFERING)
+        // Jam menunggu video di trek mana pun yang masih memuat.
+        val layersWaiting = screen.extras.waiting
+        val wasRunning = clock.running
+        clock.hold(player.playbackState == Player.STATE_BUFFERING || layersWaiting)
         if (!clock.playing) return
         if (position() >= fullLength) return pause()
+        // Selama trek lain memuat, Video 1 ikut berhenti supaya tidak mendahului.
+        player.playWhenReady = !layersWaiting
+        if (clock.running != wasRunning) syncLayers()
         if (player.playbackState != Player.STATE_READY) return
         val at = videoPosition() ?: return
         val limit = (400 * maxOf(1f, clock.rate * (playingPart()?.look?.speed ?: 100) / 100f)).toLong()
@@ -1317,6 +1328,7 @@ class EditorActivity : Activity() {
     private fun seek(ms: Long) {
         clock.seek(ms)
         seekVideo(ms)
+        syncLayers()
         timeline.playhead = ms
         timeline.invalidate()
     }

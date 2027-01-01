@@ -387,6 +387,9 @@ class LayerPreview(context: Context) : FrameLayout(context) {
         addView(outline, LayoutParams(-1, -1))
     }
 
+    /** true selama klip yang sedang tampil masih memuat; jam editor menunggu, sama seperti untuk Video 1. */
+    val waiting get() = items.values.any { it.view.alpha > 0f && it.player?.playbackState == Player.STATE_BUFFERING }
+
     /** Kotak klip yang sedang tampil, koordinat bingkai. */
     fun boxOf(id: Int) = items[id]?.takeIf { it.view.alpha > 0f }?.box
 
@@ -485,7 +488,8 @@ class LayerPreview(context: Context) : FrameLayout(context) {
             val drift = kotlin.math.abs(p.currentPosition - wanted)
             if (playing && visible) {
                 if (!p.playWhenReady) {
-                    p.seekTo(wanted)
+                    // Lompat hanya bila memang meleset; lompat yang tidak perlu membuat video memuat lagi.
+                    if (drift > 100) p.seekTo(wanted)
                     p.play()
                 } else if (p.playbackState == Player.STATE_READY && drift > 400 * maxOf(1f, speed)) p.seekTo(wanted)
             } else {
