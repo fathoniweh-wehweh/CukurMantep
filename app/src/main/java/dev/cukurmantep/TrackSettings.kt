@@ -12,21 +12,19 @@ object TrackSettings {
     private const val MAX = 4
     private val kinds = listOf(
         "Teks" to Layers.TEXT, "Gambar" to Layers.IMAGE, "Animasi" to Layers.ANIM,
-        "Video" to Layers.VIDEO, "Audio" to Layers.SOUND,
+        "Audio" to Layers.SOUND,
     )
 
     private fun extras(c: Context, kind: Int) = Layers.extras(c).filter { Layers.kind(it) == kind }
 
     private fun count(c: Context, kind: Int) = when (kind) {
         Layers.SOUND -> maxOf(1, Layers.rows(c).size)
-        Layers.VIDEO -> 1 + VideoLayers.rows(c).size + extras(c, kind).size
         else -> 1 + extras(c, kind).size
     }
 
     /** Hanya trek tambahan yang masih kosong yang boleh dibuang, supaya isi tidak hilang. */
     private fun empty(c: Context, id: Int) = when (Layers.kind(id)) {
         Layers.SOUND -> Layers.audio(c).none { it.row == id }
-        Layers.VIDEO -> true
         else -> Ornaments.list(c).none { Ornaments.track(c, it.uri) == id } &&
             HeaderText.ids(c).none { HeaderText.row(c, it) == id }
     }
@@ -42,7 +40,6 @@ object TrackSettings {
                 ?: return toast(c, "Minimal 1. Trek yang berisi harus dikosongkan dulu.")
             Layers.removeTrack(c, spare)
         }
-        if (kind == Layers.VIDEO) VideoLayers.setMulti(c, count(c, kind) > 1)
     }
 
     fun panel(c: Context, onChange: () -> Unit): LinearLayout {
