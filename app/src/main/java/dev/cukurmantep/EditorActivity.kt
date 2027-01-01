@@ -87,12 +87,13 @@ class EditorActivity : Activity() {
     private var joint = 1
     private val animator = object : Runnable {
         override fun run() {
+            follow()
             transitionPreview()
             previewEnd?.let {
                 // Pratinjau blok berhenti di ujung blok, atau dibatalkan bila dijeda.
                 val reached = position() >= it - 40
-                if (reached || !player.playWhenReady) {
-                    if (reached) player.pause()
+                if (reached || !clock.playing) {
+                    if (reached) pause()
                     previewEnd = null
                 }
             }
@@ -374,7 +375,7 @@ class EditorActivity : Activity() {
             if (tickCount % 10 == 0) updateMonitor()
             if (tickCount++ % 10 == 0) updateLanes()
             timeline.invalidate()
-            val playing = player.playWhenReady
+            val playing = clock.playing
             playButton.text = if (playing) "Jeda" else "Putar"
             icon(playButton, if (playing) R.drawable.ed_pause else R.drawable.ed_play)
             slim(playButton)
@@ -387,7 +388,7 @@ class EditorActivity : Activity() {
                 Layers.on(this@EditorActivity, Layers.ANIM),
             )
             screen.animate(position())
-            screen.extras.sync(player.isPlaying && speeds[speed] == 1f, position(), fullLength)
+            screen.extras.sync(clock.running && speeds[speed] == 1f, position(), fullLength)
             screen.refreshStyle()
             // Garis tepi di pratinjau menunjukkan video tambahan mana yang sedang diatur.
             val editing = !resultsHidden && (rightTool == ADJUST || rightTool == COLOR || rightTool == PART)
@@ -401,7 +402,7 @@ class EditorActivity : Activity() {
             if (rightTool == ADJUST) syncFrame()
             // Posisi putar pindah ke layar bagi gambar lain: bingkai sentuhnya ikut.
             if (!resultsHidden && rightTool == SPLIT && imageGroup().map { it.uri } != shownImages) refreshResults()
-            tracks.sync(player.isPlaying && speeds[speed] == 1f, position(), fullLength)
+            tracks.sync(clock.running && speeds[speed] == 1f, position(), fullLength)
             ui.postDelayed(this, 200)
         }
     }
@@ -449,7 +450,7 @@ class EditorActivity : Activity() {
     }
 
     private fun syncCells() = screen.cells.sync(
-        playingPart(), sources, player.isPlaying,
+        playingPart(), sources, clock.running,
         position() - EditParts.offset(history.parts, maxOf(0, playingIndex())), speeds[speed],
         if (Layers.on(this, Layers.VIDEO)) Layers.volume(this, Layers.VIDEO) / 100f else 0f,
     )
@@ -557,11 +558,10 @@ class EditorActivity : Activity() {
 
         playButton = button("Putar") {
             previewEnd = null
-            if (player.playWhenReady) {
-                player.pause()
+            if (clock.playing) {
+                pause()
             } else {
-                if (player.playbackState == Player.STATE_ENDED) seek(0)
-                player.play()
+                play()
             }
         }
         timeline.onLayerTransition = { key ->
@@ -632,7 +632,7 @@ class EditorActivity : Activity() {
             button("Lambat") { changeSpeed(-1) } to R.drawable.ed_speed,
             button("-5 dtk") { seek(maxOf(position() - 5000, 0)) } to R.drawable.ed_previous,
             playButton to R.drawable.ed_play,
-            button("Stop") { player.pause(); seek(0) } to R.drawable.ed_stop,
+            button("Stop") { pause(); seek(0) } to R.drawable.ed_stop,
             button("+5 dtk") { seek(minOf(position() + 5000, fullLength)) } to R.drawable.ed_next,
             button("Cepat") { changeSpeed(1) } to R.drawable.ed_speed,
             placeButton to R.drawable.ik_position,
@@ -1223,8 +1223,8 @@ class EditorActivity : Activity() {
             segments = next
         } else if (ranges != loaded || player.mediaItemCount != ranges.size) {
             // Posisi dibaca dengan daftar lama, sebelum diganti.
-            val at = if (player.mediaItemCount > 0) position() else 0L
-            player.pause()
+            val at = position()
+            pause()
             segments = next
             player.setMediaItems(next.map { s ->
                 // Celah diputar sebagai file hening kecil; layarnya dihitamkan di applyPart.
@@ -1272,14 +1272,52 @@ class EditorActivity : Activity() {
         showPanel(tool)
     }
 
-    private fun position(): Long {
-        val segment = segments.getOrNull(player.currentMediaItemIndex) ?: return 0L
+    /** Jam editor. Video mengikuti jam ini, bukan sebaliknya. */
+    private val clock = dev.cukurmantep.plan.PlayClock { android.os.SystemClock.elapsedRealtime() }
+
+    private fun position(): Long = clock.position().coerceAtMost(fullLength)
+
+    private fun play() {
+        if (position() >= fullLength) seek(0)
+        clock.play()
+        player.play()
+    }
+
+    private fun pause() {
+        val wasPlaying = clock.playing
+        clock.pause()
+        player.pause()
+        // Gambar disamakan dengan jam, supaya titik potong tepat.
+        if (wasPlaying) seekVideo(position())
+    }
+
+    /** Dipanggil terus-menerus: jaga video tetap seirama dengan jam. */
+    private fun follow() {
+        clock.hold(player.playbackState == Player.STATE_BUFFERING)
+        if (!clock.playing) return
+        if (position() >= fullLength) return pause()
+        if (player.playbackState != Player.STATE_READY) return
+        val at = videoPosition() ?: return
+        val limit = (400 * maxOf(1f, clock.rate * (playingPart()?.look?.speed ?: 100) / 100f)).toLong()
+        if (kotlin.math.abs(at - position()) > limit) seekVideo(position())
+    }
+
+    /** Posisi pemutar video menurut garis waktu; null bila tidak ada yang dimuat. */
+    private fun videoPosition(): Long? {
+        val segment = segments.getOrNull(player.currentMediaItemIndex) ?: return null
         if (segment.part < 0) return segment.start + player.currentPosition
-        val part = history.parts.getOrNull(segment.part) ?: return 0L
+        val part = history.parts.getOrNull(segment.part) ?: return null
         return segment.start + part.toTimeline(player.currentPosition)
     }
 
     private fun seek(ms: Long) {
+        clock.seek(ms)
+        seekVideo(ms)
+        timeline.playhead = ms
+        timeline.invalidate()
+    }
+
+    private fun seekVideo(ms: Long) {
         if (segments.isEmpty()) return
         val i = segments.indexOfFirst { ms < it.start + it.length }.let { if (it < 0) segments.lastIndex else it }
         if (i >= player.mediaItemCount) return
@@ -1287,8 +1325,6 @@ class EditorActivity : Activity() {
         val inside = maxOf(0L, ms - segment.start)
         val part = history.parts.getOrNull(segment.part)
         player.seekTo(i, part?.toSource(inside) ?: inside)
-        timeline.playhead = ms
-        timeline.invalidate()
     }
 
     private fun select(index: Int) {
@@ -1360,7 +1396,7 @@ class EditorActivity : Activity() {
                     timeline.invalidate()
                     showPanel(TRANSITION)
                     seek(maxOf(0L, layer.piece.span.start - 1000))
-                    player.play()
+                    play()
                 })
             }
             return
@@ -1372,7 +1408,7 @@ class EditorActivity : Activity() {
                 change(history.parts.mapIndexed { i, p -> if (i == joint) p.copy(transition = type) else p })
                 showPanel(TRANSITION)
                 seek(maxOf(0L, EditParts.offset(history.parts, joint) - 1000))
-                player.play()
+                play()
             })
         }
     }
@@ -1383,7 +1419,7 @@ class EditorActivity : Activity() {
         val part = history.parts.getOrNull(i)
         var type = 0
         var a = 0f
-        if (part != null && player.isPlaying) {
+        if (part != null && clock.running) {
             val ms = position() - EditParts.offset(history.parts, i)
             val enter = if (i > 0) part.transition else 0
             val leave = history.parts.getOrNull(i + 1)?.transition ?: 0
@@ -1905,6 +1941,7 @@ class EditorActivity : Activity() {
 
     private fun changeSpeed(step: Int) {
         speed = (speed + step).coerceIn(0, speeds.lastIndex)
+        clock.rate = speeds[speed]
         player.setPlaybackSpeed(speeds[speed])
         toast("Kecepatan pratinjau ${speeds[speed]}x")
     }
@@ -3039,7 +3076,7 @@ class EditorActivity : Activity() {
                     if (ExportState.running) return@button
                     seek(range.first)
                     previewEnd = range.last
-                    player.play()
+                    play()
                 })
             }
         }
@@ -3086,7 +3123,7 @@ class EditorActivity : Activity() {
             }
             val stackable = timeline.clips.filter { Layers.kind(it.row) != Layers.TEXT }.groupBy { it.row }.any { it.value.size >= 2 }
             if (history.parts.size < 2 && !stackable) return toast("Butuh minimal dua klip di satu trek.")
-            player.pause()
+            pause()
             setPicking(true)
             return
         }
@@ -3459,7 +3496,7 @@ class EditorActivity : Activity() {
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1003)
         }
-        player.pause()
+        pause()
         save()
         ExportState.begin()
         startForegroundService(
@@ -3507,7 +3544,7 @@ class EditorActivity : Activity() {
     override fun onPause() {
         ui.removeCallbacks(animator)
         ui.removeCallbacks(tick)
-        player.pause()
+        pause()
         save()
         record()
         ProjectFiles.sync(this)
