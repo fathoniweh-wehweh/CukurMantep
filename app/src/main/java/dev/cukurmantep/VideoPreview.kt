@@ -5,12 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Rect
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.TextureView
 import android.widget.FrameLayout
 import android.widget.ImageView
 import dev.cukurmantep.plan.EditCanvas
@@ -45,10 +43,10 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         const val MAX_VIEW = 4f
     }
 
-    val texture = TextureView(context)
-    val cells = SplitPreview(context)
-    /** Membatasi video utama ke kotaknya saat layar bagi. */
-    private val host = FrameLayout(context)
+    /** Gambar trek video; dibuat dari cetakan [VideoLayer]. */
+    val video = VideoLayer(context)
+    val texture get() = video.texture
+    val cells get() = video.cells
     private val layer = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_XY }
     private val stage = FrameLayout(context)
     private var placed = Ornaments.load(context)
@@ -122,8 +120,8 @@ class VideoPreview(context: Context) : FrameLayout(context) {
                 // Sangat kecil, jadi saat dibesarkan terlihat buram.
                 texture.getBitmap(32, maxOf(2, 32 * texture.height / texture.width))?.let { small ->
                     val turn = android.graphics.Matrix().apply {
-                        postScale(if (flipped) -1f else 1f, 1f)
-                        postRotate(rotationStep.toFloat())
+                        postScale(if (video.flipped) -1f else 1f, 1f)
+                        postRotate(video.rotationStep.toFloat())
                     }
                     Bitmap.createBitmap(small, 0, 0, small.width, small.height, turn, true)
                 }
@@ -163,11 +161,8 @@ class VideoPreview(context: Context) : FrameLayout(context) {
     var total = 0L
     private var onScreen = emptyList<Any>()
 
-    /** Trek yang dimatikan di editor tidak ditampilkan. */
-    fun visible(video: Boolean, images: Boolean, text: Boolean, anim: Boolean = images) {
-        showVideo = video
-        texture.alpha = if (video && !blank) 1f else 0f
-        cells.alpha = texture.alpha
+    /** Trek yang dimatikan di editor tidak ditampilkan. Trek video diatur di [VideoTrack]. */
+    fun visible(images: Boolean, text: Boolean, anim: Boolean = images) {
         if (images == showImages && text == showText && anim == showAnim) return
         showAnim = anim
         showImages = images
@@ -175,21 +170,11 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         render()
     }
 
-    private var showVideo = true
-    /** Posisi putar ada di celah: video utama disembunyikan, latarnya hitam. */
-    var blank = false
-        set(value) {
-            if (field == value) return
-            field = value
-            texture.alpha = if (showVideo && !value) 1f else 0f
-            cells.alpha = texture.alpha
-        }
+    /** Posisi putar ada di celah: video disembunyikan, latarnya hitam. */
+    var blank: Boolean
+        get() = video.blank
+        set(value) { video.blank = value }
 
-    private var rotationStep = 0
-    private var flipped = false
-
-    /** Putar, balik, dan warna bagian yang sedang tampil (hanya pratinjau). */
-    private var form = dev.cukurmantep.plan.EditParts.Look()
     private var videoWidthShown = 0
     private var videoHeightShown = 0
     // Ukuran dan titik tengah seperti yang terlihat, sesudah tampilan diperbesar atau dikecilkan.
@@ -198,6 +183,7 @@ class VideoPreview(context: Context) : FrameLayout(context) {
     val frameWidth get() = (stage.width * viewZoom).toInt()
     val frameHeight get() = (stage.height * viewZoom).toInt()
     val stageWidth get() = stage.width
+    val stageHeight get() = stage.height
     val centerX get() = stage.left + stage.width / 2f + panX
     val centerY get() = stage.top + stage.height / 2f + panY
 
@@ -279,62 +265,31 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         return true
     }
 
-    /** Ukuran, sudut, posisi, dan potong tepi bagian yang sedang tampil. */
-    fun shape(next: dev.cukurmantep.plan.EditParts.Look) {
-        form = next
-        fit()
-    }
+    fun shape(next: dev.cukurmantep.plan.EditParts.Look) = video.shape(next)
 
-    /** Pratinjau animasi kamera; hanya video yang bergerak, teks dan gambar tetap. */
-    fun motion(pose: dev.cukurmantep.plan.CameraMotion.Pose) {
-        if (split != null) return
-        host.scaleX = pose.scale
-        host.scaleY = pose.scale
-        host.translationX = pose.x * stage.width
-        host.translationY = pose.y * stage.height
-    }
+    var split: dev.cukurmantep.plan.SplitLayout.Box?
+        get() = video.split
+        set(value) { video.split = value }
 
-    /** Terisi bila bagian yang tampil memakai layar bagi: kotak potongan 1. */
-    var split: dev.cukurmantep.plan.SplitLayout.Box? = null
-        set(value) {
-            if (field != value) {
-                field = value
-                fit()
-            }
-        }
+    fun look(rotation: Int, flip: Boolean, colors: ColorMatrix?, style: Int = 0) =
+        video.look(rotation, flip, colors, style)
 
-    fun look(rotation: Int, flip: Boolean, colors: ColorMatrix?, style: Int = 0) {
-        styleKind = style
-        val turned = rotation != rotationStep || flip != flipped
-        rotationStep = rotation
-        flipped = flip
-        texture.setLayerPaint(colors?.let { Paint().apply { colorFilter = ColorMatrixColorFilter(it) } })
-        if (turned) fit()
-        StyleFx.preview(texture, styleKind)
-    }
-
-    private var styleKind = 0
-
-    /** Ukuran tampilan berubah: shader nuansa disesuaikan. */
-    fun refreshStyle() = StyleFx.preview(texture, styleKind)
+    fun refreshStyle() = video.refreshStyle()
 
     /** Diisi layar tata letak: benda bisa digeser dengan jari, lalu fungsi ini dipanggil. */
     var onMoved: (() -> Unit)? = null
 
     /** Lebar/tinggi video asli; 0 sebelum diketahui. */
-    var videoRatio = 0f
-        set(value) {
-            field = value
-            fit()
-        }
+    var videoRatio: Float
+        get() = video.videoRatio
+        set(value) { video.videoRatio = value }
 
     init {
         layer.setOnTouchListener { _, event -> touch(event) }
         setBackgroundColor(Color.DKGRAY)
         stage.setBackgroundColor(Color.BLACK)
-        host.addView(texture, LayoutParams(-1, -1, Gravity.CENTER))
-        stage.addView(host, LayoutParams(-1, -1))
-        stage.addView(cells, LayoutParams(-1, -1))
+        video.onChanged = { fit() }
+        stage.addView(video, LayoutParams(-1, -1))
         stage.addView(layer, LayoutParams(-1, -1))
         addView(stage, LayoutParams(-1, -1, Gravity.CENTER))
         stage.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyView() }
@@ -560,9 +515,6 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         if (videoRatio <= 0 || width == 0 || height == 0) return
         val choice = canvasChoice
         val mode = FrameSettings.mode(context)
-        val turned = rotationStep % 180 != 0
-        // Rasio video setelah diputar, sama dengan urutan saat render.
-        val shownRatio = if (turned) 1f / videoRatio else videoRatio
         val frameRatio = when {
             choice == null -> if (mode == Framing.ORIGINAL) videoRatio else Framing.TARGET
             else -> EditCanvas.frameRatio(choice, if (baseRatio > 0) baseRatio else videoRatio)
@@ -572,59 +524,10 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         val h = (w / frameRatio).toInt().coerceAtLeast(1)
         stage.layoutParams = LayoutParams(w, h, Gravity.CENTER)
 
-        val box = split
-        if (box != null) {
-            val left = (box.x * w).toInt()
-            val top = (box.y * h).toInt()
-            val bw = (((box.x + box.w) * w).toInt() - left).coerceAtLeast(1)
-            val bh = (((box.y + box.h) * h).toInt() - top).coerceAtLeast(1)
-            host.layoutParams = LayoutParams(bw, bh, Gravity.TOP or Gravity.LEFT)
-            host.scaleX = 1f
-            host.scaleY = 1f
-            host.translationX = left.toFloat()
-            host.translationY = top.toFloat()
-            val look = form.copy(rotation = rotationStep, flip = flipped)
-            placeInCell(texture, bw, bh, videoRatio, look)
-            val (cw, ch) = cover(shownRatio, bw.toFloat(), bh.toFloat())
-            videoWidthShown = cw.toInt()
-            videoHeightShown = ch.toInt()
-            layer.layoutParams = LayoutParams(w, h)
-            frameW = w
-            frameH = h
-            render()
-            return
-        }
-        host.layoutParams = LayoutParams(-1, -1, Gravity.TOP or Gravity.LEFT)
-        host.translationX = 0f
-        host.translationY = 0f
-
-        // Mode potong: video menutup bingkai; mode lain: video utuh di dalam bingkai.
-        val wider = shownRatio > frameRatio
-        val byHeight = if (crop) wider else !wider
-        val vw = if (byHeight) (h * shownRatio).toInt() else w
-        val vh = if (byHeight) h else (w / shownRatio).toInt()
-        // Tampilan yang diputar 90 derajat diberi ukuran terbalik supaya hasilnya vw x vh.
-        texture.layoutParams = LayoutParams(if (turned) vh else vw, if (turned) vw else vh, Gravity.CENTER)
-        texture.rotation = rotationStep.toFloat()
-        texture.scaleX = if (flipped) -1f else 1f
         val position = (choice?.position ?: FrameSettings.position(context)) / 100f
-        texture.translationX = if (crop && vw > w) (0.5f - position) * (vw - w) else 0f
+        val (vw, vh) = video.place(w, h, frameRatio, crop, position)
         videoWidthShown = vw
         videoHeightShown = vh
-        texture.scaleX = (if (flipped) -1f else 1f) * (if (turned) form.scaleY else form.scaleX) / 100f
-        texture.scaleY = (if (turned) form.scaleX else form.scaleY) / 100f
-        texture.rotation = (rotationStep + form.angle).toFloat()
-        texture.translationX += form.moveX / 100f * w
-        texture.translationY = form.moveY / 100f * h
-        // Sisi layar (kiri, atas, kanan, bawah) dipetakan ke sisi tekstur sebelum diputar.
-        val sides = intArrayOf(form.cropLeft, form.cropTop, form.cropRight, form.cropBottom)
-        val own = IntArray(4) { sides[(it + rotationStep / 90) % 4] }
-        if (flipped) own[0] = own[2].also { own[2] = own[0] }
-        val tw = if (turned) vh else vw
-        val th = if (turned) vw else vh
-        texture.clipBounds = android.graphics.Rect(
-            tw * own[0] / 100, th * own[1] / 100, tw - tw * own[2] / 100, th - th * own[3] / 100,
-        )
         layer.layoutParams = LayoutParams(w, h)
         frameW = w
         frameH = h

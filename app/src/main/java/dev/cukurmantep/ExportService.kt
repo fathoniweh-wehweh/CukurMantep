@@ -332,34 +332,9 @@ class ExportService : Service() {
                 val output = outputSize(parts)
                 // Lama seluruh garis waktu, juga saat hanya satu klip yang dirender.
                 val timelineLength = fullLength
-                val segments = EditParts.segments(parts, lengthOf(parts))
-                val gapped = segments.any { it.part < 0 }
-                // Ukuran gambar pengisi celah harus sama dengan ukuran video hasil.
-                val frame = output ?: sourceSize(sources[parts.firstOrNull()?.source ?: 0]).let {
-                    if (it.first > 0 && it.second > 0) it else 720 to 1280
-                }
-                val items = segments.map { segment ->
-                    val index = segment.part
-                    if (index < 0) {
-                        val image = black(frame)
-                        val item = MediaItem.Builder().setUri(image).setImageDurationMs(segment.length).build()
-                        // Teks, gambar, dan trek lain tetap tampil di atas celah.
-                        editedItem(
-                            item, job, EditParts.Look(), frame, image, job.startMs + segment.start,
-                            part = EditParts.Part(0, segment.length), total = timelineLength, gap = true,
-                        )
-                    } else {
-                        val it = parts[index]
-                        val item = MediaItem.Builder().setUri(sources[it.source]).setClippingConfiguration(
-                            MediaItem.ClippingConfiguration.Builder()
-                                .setStartPositionMs(it.startMs)
-                                .setEndPositionMs(it.endMs)
-                                .build(),
-                        ).build()
-                        editedItem(item, job, it.look, output, sources[it.source], job.startMs + segment.start, Transitions.effects(parts, index), it, timelineLength)
-                    }
-                }
-                val sequences = mutableListOf(EditedMediaItemSequence(items))
+                val videoTrack = Layers.VIDEO
+                val gapped = EditParts.segments(parts, lengthOf(parts)).any { it.part < 0 }
+                val sequences = mutableListOf(videoSequence(job, parts, videoTrack, output, timelineLength))
                 val length = lengthOf(parts)
                 // Tiap klip audio satu trek: hening sampai waktunya, lalu potongan file yang dipakai.
                 for (layer in Layers.audio(this)) {
@@ -382,40 +357,84 @@ class ExportService : Service() {
                     }
                     sequences += EditedMediaItemSequence(chain)
                 }
-                // Suara video tambahan: hening sampai klipnya mulai, lalu bagian file yang dipakai.
-                // Suara klip yang jadi gambar dasar sudah ikut di urutan utama.
-                // Suara potongan layar bagi: tiap potongan satu trek, didahului hening sampai bagiannya mulai.
-                if (Layers.on(this, Layers.VIDEO)) parts.forEachIndexed { index, part ->
-                    for (cell in part.cells) {
-                        val volume = Layers.volume(this, Layers.VIDEO) * cell.look.volume / 100
-                        val uri = sources[cell.source]
-                        if (volume == 0 || !hasAudio(uri)) continue
-                        val end = minOf(cell.endMs, cell.startMs + part.length * cell.look.speed / 100)
-                        val media = MediaItem.Builder().setUri(uri).setClippingConfiguration(
-                            MediaItem.ClippingConfiguration.Builder()
-                                .setStartPositionMs(cell.startMs).setEndPositionMs(end).build(),
-                        ).build()
-                        val processors = ArrayList<AudioProcessor>()
-                        if (cell.look.speed != 100) processors += SonicAudioProcessor().apply { setSpeed(cell.look.speed / 100f) }
-                        processors.addAll(Layers.gain(volume))
-                        val chain = ArrayList<EditedMediaItem>()
-                        val before = EditParts.offset(parts, index)
-                        if (before > 0) chain += EditedMediaItem.Builder(MediaItem.fromUri(silence(before))).build()
-                        chain += EditedMediaItem.Builder(media).setRemoveVideo(true)
-                            .setEffects(Effects(processors, emptyList())).build()
-                        sequences += EditedMediaItemSequence(chain)
-                    }
-                }
+                sequences += cellSequences(parts, videoTrack)
                 val composition = Composition.Builder(sequences)
                 // Video bisa saja tidak bersuara, jadi trek suara dipaksa ada.
                 val mixed = parts.map { it.source }.distinct().size > 1
-                if (gapped || mixed || sequences.size > 1 || !Layers.on(this, Layers.VIDEO)) composition.experimentalSetForceAudioTrack(true)
+                if (gapped || mixed || sequences.size > 1 || !Layers.on(this, videoTrack)) composition.experimentalSetForceAudioTrack(true)
                 t.start(composition.build(), temp.absolutePath)
             }
         } catch (e: Exception) {
             transformer = null
             finish("Gagal merender: ${e.message ?: e.javaClass.simpleName}")
         }
+    }
+
+    /** Urutan gambar dan suara satu trek video; sama untuk semua trek, yang membedakan hanya [track]. */
+    private fun videoSequence(
+        job: Job,
+        parts: List<EditParts.Part>,
+        track: Int,
+        output: Pair<Int, Int>?,
+        timelineLength: Long,
+    ): EditedMediaItemSequence {
+        // Ukuran gambar pengisi celah harus sama dengan ukuran video hasil.
+        val frame = output ?: sourceSize(sources[parts.firstOrNull()?.source ?: 0]).let {
+            if (it.first > 0 && it.second > 0) it else 720 to 1280
+        }
+        val items = EditParts.segments(parts, lengthOf(parts)).map { segment ->
+            val index = segment.part
+            if (index < 0) {
+                val image = black(frame)
+                val item = MediaItem.Builder().setUri(image).setImageDurationMs(segment.length).build()
+                // Teks, gambar, dan trek lain tetap tampil di atas celah.
+                editedItem(
+                    item, job, EditParts.Look(), frame, image, job.startMs + segment.start,
+                    part = EditParts.Part(0, segment.length), total = timelineLength, gap = true, track = track,
+                )
+            } else {
+                val it = parts[index]
+                val item = MediaItem.Builder().setUri(sources[it.source]).setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(it.startMs)
+                        .setEndPositionMs(it.endMs)
+                        .build(),
+                ).build()
+                editedItem(
+                    item, job, it.look, output, sources[it.source], job.startMs + segment.start,
+                    Transitions.effects(parts, index), it, timelineLength, track = track,
+                )
+            }
+        }
+        return EditedMediaItemSequence(items)
+    }
+
+    /** Suara potongan layar bagi satu trek video: tiap potongan satu urutan, didahului hening sampai bagiannya mulai. */
+    private fun cellSequences(parts: List<EditParts.Part>, track: Int): List<EditedMediaItemSequence> {
+        val result = ArrayList<EditedMediaItemSequence>()
+        if (!Layers.on(this, track)) return result
+        parts.forEachIndexed { index, part ->
+            for (cell in part.cells) {
+                val volume = Layers.volume(this, track) * cell.look.volume / 100
+                val uri = sources[cell.source]
+                if (volume == 0 || !hasAudio(uri)) continue
+                val end = minOf(cell.endMs, cell.startMs + part.length * cell.look.speed / 100)
+                val media = MediaItem.Builder().setUri(uri).setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(cell.startMs).setEndPositionMs(end).build(),
+                ).build()
+                val processors = ArrayList<AudioProcessor>()
+                if (cell.look.speed != 100) processors += SonicAudioProcessor().apply { setSpeed(cell.look.speed / 100f) }
+                processors.addAll(Layers.gain(volume))
+                val chain = ArrayList<EditedMediaItem>()
+                val before = EditParts.offset(parts, index)
+                if (before > 0) chain += EditedMediaItem.Builder(MediaItem.fromUri(silence(before))).build()
+                chain += EditedMediaItem.Builder(media).setRemoveVideo(true)
+                    .setEffects(Effects(processors, emptyList())).build()
+                result += EditedMediaItemSequence(chain)
+            }
+        }
+        return result
     }
 
     /**
