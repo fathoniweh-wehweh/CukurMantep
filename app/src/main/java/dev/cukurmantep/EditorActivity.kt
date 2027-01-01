@@ -1489,51 +1489,59 @@ class EditorActivity : Activity() {
         add(label("Untuk mengatur video utama, ketuk klip di Video 1."))
     }
 
-    private fun layerPosition(layer: VideoLayers.Layer) {
-        layerTitle(layer)
-        val total = fullLength
-        val span = layer.shown(total, VideoLayers.length(this, layer))
-        if (!span.visible(position(), total)) add(button("Tampilkan klip ini") { seek(span.startIn(total)) })
-        fun set(edit: (VideoLayers.Layer) -> VideoLayers.Layer) = updateLayer(layer.id, edit)
-        add(slider("Ukuran (% lebar)", 10, 100, layer.size) { v -> set { it.copy(size = v) } })
-        add(slider("Posisi mendatar", 0, 100, (layer.x * 100).toInt()) { v -> set { it.copy(x = v / 100f) } })
-        add(slider("Posisi tegak", 0, 100, (layer.y * 100).toInt()) { v -> set { it.copy(y = v / 100f) } })
-        add(button("Putar 90\u00b0") { set { it.copy(rotation = (it.rotation + 90) % 360) }; refreshResults() })
-        add(button("Balik arah") { set { it.copy(flip = !it.flip) }; refreshResults() })
-        add(slider("Sudut (derajat)", -180, 180, layer.angle) { v -> set { it.copy(angle = v) } })
-        add(slider("Potong kiri (%)", 0, 45, layer.cropLeft) { v -> set { it.copy(cropLeft = v) } })
-        add(slider("Potong kanan (%)", 0, 45, layer.cropRight) { v -> set { it.copy(cropRight = v) } })
-        add(slider("Potong atas (%)", 0, 45, layer.cropTop) { v -> set { it.copy(cropTop = v) } })
-        add(slider("Potong bawah (%)", 0, 45, layer.cropBottom) { v -> set { it.copy(cropBottom = v) } })
-        add(label("Di pratinjau: geser isi, tarik sudut atau cubit untuk ukuran, batang sisi untuk potong, bulatan untuk putar."))
-        add(button("Kembalikan posisi") {
-            set { it.copy(
-                x = 0.05f, y = 0.05f, size = 40, rotation = 0, flip = false,
-                angle = 0, cropLeft = 0, cropTop = 0, cropRight = 0, cropBottom = 0,
-            ) }
-            refreshResults()
-        })
+    /** Pengaturan klip trek tambahan dengan satuan yang sama dengan Video 1. */
+    private fun layerLook(layer: VideoLayers.Layer): EditParts.Look {
+        val area = frameOf(layer.uri)
+        val scale = TrackMove.scaleOf(area, layer.rotation, layer.size)
+        val midY = layer.y + TrackMove.tall(area, layer.rotation, layer.size) / 2
+        return layer.look.copy(
+            speed = layer.speed, volume = layer.volume, rotation = layer.rotation, flip = layer.flip,
+            scaleX = scale, scaleY = scale,
+            moveX = ((layer.x + layer.size / 200f - 0.5f) * 100).roundToInt(),
+            moveY = ((midY - 0.5f) * 100).roundToInt(),
+        )
     }
 
-    private fun layerColor(layer: VideoLayers.Layer) {
-        layerTitle(layer)
-        fun set(edit: (VideoLayers.Layer) -> VideoLayers.Layer) = updateLayer(layer.id, edit)
-        add(slider("Terang", -50, 50, layer.brightness) { v -> set { it.copy(brightness = v) } })
-        add(slider("Kontras", -50, 50, layer.contrast) { v -> set { it.copy(contrast = v) } })
-        add(slider("Saturasi warna", -100, 100, layer.saturation) { v -> set { it.copy(saturation = v) } })
-        add(label("Permainan warna"))
-        for ((name, v) in COLOR_PLAYS) {
-            add(button(name) {
-                set { it.copy(brightness = v.first, contrast = v.second, saturation = v.third) }
-                refreshResults()
-            })
-        }
+    /** Ubah klip trek tambahan lewat satuan Video 1. Kecepatan diatur lewat VideoLayers.setSpeed. */
+    private fun layerAdjust(id: Int, edit: (EditParts.Look) -> EditParts.Look) = updateLayer(id) { old ->
+        val area = frameOf(old.uri)
+        val before = layerLook(old)
+        val after = edit(before)
+        // Yang tidak diubah tetap persis, supaya tidak bergeser karena pembulatan.
+        val size = if (after.scaleX == before.scaleX && after.rotation == before.rotation) old.size
+            else TrackMove.sizeFor(area, after.rotation, after.scaleX)
+        val midX = if (after.moveX == before.moveX) old.x + old.size / 200f else 0.5f + after.moveX / 100f
+        val midY = if (after.moveY != before.moveY) 0.5f + after.moveY / 100f
+            else old.y + TrackMove.tall(area, old.rotation, old.size) / 2
+        old.copy(
+            size = size, x = midX - size / 200f, y = midY - TrackMove.tall(area, after.rotation, size) / 2,
+            volume = after.volume, rotation = after.rotation, flip = after.flip,
+            brightness = after.brightness, contrast = after.contrast, saturation = after.saturation,
+            angle = after.angle, cropLeft = after.cropLeft, cropTop = after.cropTop,
+            cropRight = after.cropRight, cropBottom = after.cropBottom, style = after.style,
+        )
     }
 
     private fun clipPanel() {
         val layer = selectedLayer()
         shownLayer = layer?.id
-        if (layer != null) return layerPosition(layer)
+        if (layer != null) {
+            layerTitle(layer)
+            val total = fullLength
+            val span = layer.shown(total, VideoLayers.length(this, layer))
+            if (!span.visible(position(), total)) add(button("Tampilkan klip ini") { seek(span.startIn(total)) })
+            fun set(edit: (EditParts.Look) -> EditParts.Look) {
+                layerAdjust(layer.id, edit)
+                refreshResults()
+            }
+            positionControls(layerLook(layer), false, ::set) { speed ->
+                if (!ExportState.running) VideoLayers.setSpeed(this, layer, speed, total)
+                updateLanes()
+                timeline.invalidate()
+                refreshResults()
+            }
+            return
+        }
         val look = history.parts.getOrNull(selected)?.look ?: return add(label("Pilih video dulu."))
         add(label("Bagian ${selected + 1}"))
         add(label("Animasi kamera (tekan Putar untuk melihat):"))
@@ -1545,14 +1553,22 @@ class EditorActivity : Activity() {
             dark(choice, look.motion == kind)
             add(choice)
         }
-        fun speedStep(step: Int) = adjust {
-            val i = EditParts.SPEEDS.indexOf(it.speed)
-            it.copy(speed = EditParts.SPEEDS[(i + step).coerceIn(0, EditParts.SPEEDS.lastIndex)])
+        positionControls(look, true, ::adjust) { speed -> adjust { it.copy(speed = speed) } }
+    }
+
+    /** Reposisi semua trek video. [stretch] = lebar dan tinggi boleh diskala sendiri-sendiri. */
+    private fun positionControls(
+        look: EditParts.Look, stretch: Boolean,
+        edit: ((EditParts.Look) -> EditParts.Look) -> Unit, speed: (Int) -> Unit,
+    ) {
+        fun speedStep(step: Int) {
+            val i = EditParts.SPEEDS.indexOf(look.speed)
+            speed(EditParts.SPEEDS[(i + step).coerceIn(0, EditParts.SPEEDS.lastIndex)])
         }
         stepper("Kecepatan", "${look.speed / 100f}x", { speedStep(-1) }, { speedStep(1) })
         add(label("Di pratinjau: geser video, tarik sudut untuk ukuran, batang sisi untuk potong, bulatan untuk putar."))
-        add(button("Putar 90\u00b0 (${look.rotation}\u00b0)") { adjust { it.copy(rotation = (it.rotation + 90) % 360) } })
-        add(button("Balik arah") { adjust { it.copy(flip = !it.flip) } })
+        add(button("Putar 90\u00b0 (${look.rotation}\u00b0)") { edit { it.copy(rotation = (it.rotation + 90) % 360) } })
+        add(button("Balik arah") { edit { it.copy(flip = !it.flip) } })
         fun field(value: Int) = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             isSingleLine = true
@@ -1560,19 +1576,22 @@ class EditorActivity : Activity() {
         }
         val x = field(look.scaleX)
         val y = field(look.scaleY)
-        add(label("Skala X dan Y (20 sampai 400 %)"))
+        add(label(if (stretch) "Skala X dan Y (20 sampai 400 %)" else "Skala (20 sampai 400 %)"))
         val row = LinearLayout(this)
         row.addView(x, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(y, LinearLayout.LayoutParams(0, -2, 1f))
+        if (stretch) row.addView(y, LinearLayout.LayoutParams(0, -2, 1f))
         add(row)
         add(button("Pakai skala") {
             val sx = x.text.toString().toIntOrNull()?.coerceIn(20, 400) ?: 100
-            val sy = y.text.toString().toIntOrNull()?.coerceIn(20, 400) ?: 100
-            adjust { it.copy(scaleX = sx, scaleY = sy) }
+            val sy = if (stretch) y.text.toString().toIntOrNull()?.coerceIn(20, 400) ?: 100 else sx
+            edit { it.copy(scaleX = sx, scaleY = sy) }
         })
         add(button("Kembalikan posisi") {
-            adjust {
-                EditParts.Look(it.speed, it.volume, 0, false, it.brightness, it.contrast, it.saturation, style = it.style)
+            edit {
+                EditParts.Look(
+                    it.speed, it.volume, 0, false, it.brightness, it.contrast, it.saturation,
+                    motion = if (stretch) 0 else it.motion, style = it.style,
+                )
             }
         })
     }
@@ -1580,8 +1599,40 @@ class EditorActivity : Activity() {
     private fun colorPanel() {
         val layer = selectedLayer()
         shownLayer = layer?.id
-        if (layer != null) return layerColor(layer)
+        if (layer != null) {
+            layerTitle(layer)
+            colorControls(layerLook(layer), { edit ->
+                layerAdjust(layer.id, edit)
+                refreshResults()
+            }) {
+                // Semua klip di trek yang sama.
+                val from = layerLook(layer)
+                if (!ExportState.running) VideoLayers.list(this).filter { it.row == layer.row }.forEach {
+                    VideoLayers.update(this, it.copy(
+                        brightness = from.brightness, contrast = from.contrast,
+                        saturation = from.saturation, style = from.style,
+                    ))
+                }
+            }
+            return
+        }
         val look = history.parts.getOrNull(selected)?.look ?: return add(label("Pilih video dulu."))
+        colorControls(look, { edit ->
+            adjust(edit)
+            showPanel(tool)
+        }) {
+            change(history.parts.map {
+                it.copy(look = it.look.copy(
+                    brightness = look.brightness, contrast = look.contrast, saturation = look.saturation, style = look.style,
+                ))
+            })
+        }
+    }
+
+    /** Warna semua trek video. */
+    private fun colorControls(
+        look: EditParts.Look, edit: ((EditParts.Look) -> EditParts.Look) -> Unit, all: () -> Unit,
+    ) {
         fun strip(vararg colors: Int) = View(this).also {
             it.background = android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, colors,
@@ -1589,27 +1640,18 @@ class EditorActivity : Activity() {
             target.addView(it, LinearLayout.LayoutParams(-1, Ui.dp(this, 10)))
         }
         add(label("Nuansa video (berlaku untuk bagian yang dipilih)"))
-        styleButtons(look.style) { i ->
-            adjust { it.copy(style = i) }
-            showPanel(tool)
-        }
-        add(slider("Terang", -50, 50, look.brightness) { v -> adjust { it.copy(brightness = v) } })
+        styleButtons(look.style) { i -> edit { it.copy(style = i) } }
+        add(slider("Terang", -50, 50, look.brightness) { v -> edit { it.copy(brightness = v) } })
         strip(0xFF000000.toInt(), 0xFFFFFFFF.toInt())
-        add(slider("Kontras", -50, 50, look.contrast) { v -> adjust { it.copy(contrast = v) } })
+        add(slider("Kontras", -50, 50, look.contrast) { v -> edit { it.copy(contrast = v) } })
         strip(0xFF777777.toInt(), 0xFF999999.toInt(), 0xFF000000.toInt(), 0xFFFFFFFF.toInt())
-        add(slider("Saturasi warna", -100, 100, look.saturation) { v -> adjust { it.copy(saturation = v) } })
+        add(slider("Saturasi warna", -100, 100, look.saturation) { v -> edit { it.copy(saturation = v) } })
         strip(0xFF808080.toInt(), 0xFFB06060.toInt(), 0xFFFF0000.toInt())
         add(label("Permainan warna"))
         for ((name, v) in COLOR_PLAYS) {
-            add(button(name) { adjust { it.copy(brightness = v.first, contrast = v.second, saturation = v.third) } })
+            add(button(name) { edit { it.copy(brightness = v.first, contrast = v.second, saturation = v.third) } })
         }
-        add(button("Pakai untuk semua bagian") {
-            change(history.parts.map {
-                it.copy(look = it.look.copy(
-                    brightness = look.brightness, contrast = look.contrast, saturation = look.saturation, style = look.style,
-                ))
-            })
-        })
+        add(button("Pakai untuk semua bagian", all))
     }
 
     /** Tulisan yang sedang dibuat, belum disimpan. */
@@ -2411,22 +2453,12 @@ class EditorActivity : Activity() {
             val index = selected
             val part = history.parts.getOrNull(index) ?: return add(label("Belum ada video di Video 1."))
             add(label("Bagian potong: Video 1 no ${index + 1}"))
-            add(slider("Volume bagian (%)", 0, 100, part.look.volume) { v ->
-                change(history.parts.mapIndexed { i, p -> if (i == index) p.copy(look = p.look.copy(volume = v)) else p })
-            })
-            speedButtons(part.look.speed) { speed ->
-                change(history.parts.mapIndexed { i, p -> if (i == index) p.copy(look = p.look.copy(speed = speed)) else p })
-                refreshResults()
-            }
-            // Sama dengan Video 2: ukuran dan posisi diatur langsung dari Per bagian.
             fun look(edit: (EditParts.Look) -> EditParts.Look) =
                 change(history.parts.mapIndexed { i, p -> if (i == index) p.copy(look = edit(p.look)) else p })
-            add(slider("Ukuran (%)", 20, 400, part.look.scaleX) { v ->
-                look { it.copy(scaleX = v, scaleY = (it.scaleY * v / it.scaleX.coerceAtLeast(1)).coerceIn(20, 400)) }
+            partControls(part.look, ::look) { speed ->
+                look { it.copy(speed = speed) }
                 refreshResults()
-            })
-            add(slider("Posisi mendatar", -100, 100, part.look.moveX) { v -> look { it.copy(moveX = v) } })
-            add(slider("Posisi tegak", -100, 100, part.look.moveY) { v -> look { it.copy(moveY = v) } })
+            }
             val block = EditParts.block(history.parts, index)
             fun move(slot: Int) {
                 timeline.onReorder(index, slot)
@@ -2449,16 +2481,42 @@ class EditorActivity : Activity() {
         if (number < 0) return add(label("$name: ketuk salah satu nomor di garis waktu."))
         val clip = list[number]
         add(label("Bagian potong: $name no ${number + 1}"))
-        swapButtons(
+        fun swaps() = swapButtons(
             list.getOrNull(number - 1)?.let { other -> { swapClips(clip.key, other.key) } },
             list.getOrNull(number + 1)?.let { other -> { swapClips(clip.key, other.key) } },
         )
+        val layer = layerOf(clip.key)
+        if (layer == null) swaps()
         val audio = audioId(clip.key)?.let { id -> Layers.audio(this).firstOrNull { it.id == id } }
         if (audio != null) {
             add(slider("Volume bagian (%)", 0, 100, audio.volume) { v -> Layers.setPieceVolume(this, audio.id, v) })
         }
-        layerOf(clip.key)?.let { stackPanel(it, list.map { c -> c.key }) }
+        layer?.let { found ->
+            val total = fullLength
+            partControls(layerLook(found), { edit -> layerAdjust(found.id, edit) }) { speed ->
+                if (!ExportState.running) VideoLayers.setSpeed(this, found, speed, total)
+                updateLanes()
+                timeline.invalidate()
+                refreshResults()
+            }
+            swaps()
+            stackPanel(found, list.map { c -> c.key })
+        }
         add(label("Tahan lalu seret ke klip lain di trek ini untuk bertukar posisi."))
+    }
+
+    /** Volume, kecepatan, ukuran, dan posisi di Per bagian semua trek video. */
+    private fun partControls(
+        look: EditParts.Look, edit: ((EditParts.Look) -> EditParts.Look) -> Unit, speed: (Int) -> Unit,
+    ) {
+        add(slider("Volume bagian (%)", 0, 100, look.volume) { v -> edit { it.copy(volume = v) } })
+        speedButtons(look.speed, speed)
+        add(slider("Ukuran (%)", 20, 400, look.scaleX) { v ->
+            edit { it.copy(scaleX = v, scaleY = (it.scaleY * v / it.scaleX.coerceAtLeast(1)).coerceIn(20, 400)) }
+            refreshResults()
+        })
+        add(slider("Posisi mendatar", -100, 100, look.moveX) { v -> edit { it.copy(moveX = v) } })
+        add(slider("Posisi tegak", -100, 100, look.moveY) { v -> edit { it.copy(moveY = v) } })
     }
 
     /** Per bagian untuk video tambahan: satu-satunya tempat menumpuk, dengan properti tiap klipnya. */
@@ -2511,20 +2569,6 @@ class EditorActivity : Activity() {
                 seek(at)
                 done()
             })
-        }
-        fun set(edit: (VideoLayers.Layer) -> VideoLayers.Layer) = updateLayer(layer.id, edit)
-        add(slider("Ukuran (% lebar)", 10, 100, layer.size) { v -> set { it.copy(size = v) } })
-        add(slider("Posisi mendatar", 0, 100, (layer.x * 100).toInt()) { v -> set { it.copy(x = v / 100f) } })
-        add(slider("Posisi tegak", 0, 100, (layer.y * 100).toInt()) { v -> set { it.copy(y = v / 100f) } })
-        add(slider("Volume bagian (%)", 0, 100, layer.volume) { v -> set { it.copy(volume = v) } })
-        speedButtons(layer.speed) { speed ->
-            if (!ExportState.running) VideoLayers.setSpeed(this, layer, speed, total)
-            done()
-        }
-        add(label("Nuansa video"))
-        styleButtons(layer.style) { i ->
-            set { it.copy(style = i) }
-            refreshResults()
         }
     }
 
@@ -2882,7 +2926,10 @@ class EditorActivity : Activity() {
             val area = if (open) screen.extras.boxOf(layer.id) else null
             frameClip = layer
             frame.box = area
-            frame.limits = (1000 + layer.size - 1) / layer.size..10000 / layer.size
+            val range = frameOf(layer.uri)
+            val small = TrackMove.sizeFor(range, layer.rotation, 20) * 100 / layer.size.coerceAtLeast(1)
+            val big = TrackMove.sizeFor(range, layer.rotation, 400) * 100 / layer.size.coerceAtLeast(1)
+            frame.limits = minOf(100, small)..maxOf(100, big)
             frame.look = layer.look
             frame.visibility = if (area != null) View.VISIBLE else View.GONE
             return
@@ -2902,13 +2949,13 @@ class EditorActivity : Activity() {
         if (ExportState.running) return
         // Tinggi klip sebagai bagian dari tinggi bingkai.
         val tall = area.height() / screen.extras.height.coerceAtLeast(1)
-        val size = (old.size * look.scaleX / 100f).roundToInt().coerceIn(10, 100)
+        val size = (old.size * look.scaleX / 100f).roundToInt().coerceAtLeast(1)
         val midX = old.x + old.size / 200f + look.moveX / 100f
         val midY = old.y + tall / 2 + look.moveY / 100f
         val next = old.copy(
             size = size,
-            x = (midX - size / 200f).coerceIn(0f, 1f),
-            y = (midY - tall * size / old.size / 2).coerceIn(0f, 1f),
+            x = midX.coerceIn(-0.5f, 1.5f) - size / 200f,
+            y = midY.coerceIn(-0.5f, 1.5f) - tall * size / old.size / 2,
             angle = look.angle, cropLeft = look.cropLeft, cropTop = look.cropTop,
             cropRight = look.cropRight, cropBottom = look.cropBottom,
         )

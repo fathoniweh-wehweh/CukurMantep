@@ -364,8 +364,10 @@ class LayerPreview(context: Context) : FrameLayout(context) {
         val wide = (width * layer.size / 100).coerceAtLeast(1)
         val tall = (if (turned) wide * item.ratio else wide / item.ratio).toInt().coerceAtLeast(1)
         item.box.set(layer.x * width, layer.y * height, layer.x * width + wide, layer.y * height + tall)
-        val w = if (turned) tall else wide
-        val h = if (turned) wide else tall
+        // Klip yang diperbesar melebihi bingkai cukup diskala, supaya permukaannya tetap kecil.
+        val zoom = maxOf(1f, wide / width.coerceAtLeast(1).toFloat())
+        val w = ((if (turned) tall else wide) / zoom).toInt().coerceAtLeast(1)
+        val h = ((if (turned) wide else tall) / zoom).toInt().coerceAtLeast(1)
         val params = item.view.layoutParams
         if (params.width != w || params.height != h) item.view.layoutParams = LayoutParams(w, h)
         item.view.rotation = (layer.rotation + layer.angle).toFloat()
@@ -377,7 +379,8 @@ class LayerPreview(context: Context) : FrameLayout(context) {
             w * own[0] / 100, h * own[1] / 100, w - w * own[2] / 100, h - h * own[3] / 100,
         )
         StyleFx.preview(item.view, layer.style)
-        item.view.scaleX = if (layer.flip) -1f else 1f
+        item.view.scaleX = if (layer.flip) -zoom else zoom
+        item.view.scaleY = zoom
         item.view.translationX = item.box.centerX() - w / 2f
         item.view.translationY = item.box.centerY() - h / 2f
         if (item.colors != layer.look) {
@@ -459,10 +462,18 @@ class LayerPreview(context: Context) : FrameLayout(context) {
             }
             MotionEvent.ACTION_MOVE -> if (!ExportState.running) {
                 val next = if (pinchFrom > 0 && event.pointerCount >= 2) {
-                    layer.copy(size = (sizeFrom * spread(event) / pinchFrom).toInt().coerceIn(10, 100))
+                    // Pusat klip tetap di tempat selama dicubit.
+                    val size = (sizeFrom * spread(event) / pinchFrom).toInt().coerceIn(5, 400)
+                    val grow = (size - layer.size) / 200f
+                    val tall = items[layer.id]?.box?.height() ?: 0f
+                    val rise = tall * (size - layer.size) / layer.size.coerceAtLeast(1) / 2 / height.coerceAtLeast(1)
+                    layer.copy(size = size, x = layer.x - grow, y = layer.y - rise)
                 } else {
-                    val x = ((event.x - grabX) / width).coerceIn(0f, 1f)
-                    val y = ((event.y - grabY) / height).coerceIn(0f, 1f)
+                    // Batasnya pada tengah klip, sama dengan Video 1.
+                    val halfW = layer.size / 200f
+                    val halfH = (items[layer.id]?.box?.height() ?: 0f) / 2 / height.coerceAtLeast(1)
+                    val x = ((event.x - grabX) / width).coerceIn(-0.5f - halfW, 1.5f - halfW)
+                    val y = ((event.y - grabY) / height).coerceIn(-0.5f - halfH, 1.5f - halfH)
                     // Ketukan yang sedikit goyang tidak memindahkan.
                     val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
                     if (!moved && kotlin.math.hypot(x * width - layer.x * width, y * height - layer.y * height) < slop) return true
@@ -511,23 +522,27 @@ class LayerOverlay(
         lookColors(layer.look)?.let { colorFilter = ColorMatrixColorFilter(it) }
     }
     private var width = 1
+    private var frameWidth = 1
+    private var frameHeight = 1
     private var first = -1L
     private var step = -1L
     private var bitmap = empty
     private var position = OverlaySettings.Builder().build()
-    /** Titik gambar yang ditaruh di sudut kiri atas klip; bergeser bila gambarnya dimiringkan. */
-    private var anchorX = -1f
-    private var anchorY = 1f
+    /** Sudut kiri atas bagian yang terlihat, dalam piksel bingkai. */
+    private var left = 0
+    private var top = 0
     private var time = 0f
 
     override fun configure(videoSize: Size) {
-        width = (videoSize.width * layer.size / 100).coerceAtLeast(1)
+        frameWidth = videoSize.width
+        frameHeight = videoSize.height
+        width = (frameWidth * layer.size / 100).coerceAtLeast(1)
         position = settings(1f)
     }
 
     private fun settings(alpha: Float) = OverlaySettings.Builder()
-        .setBackgroundFrameAnchor(layer.x * 2f - 1f, 1f - layer.y * 2f)
-        .setOverlayFrameAnchor(anchorX, anchorY)
+        .setBackgroundFrameAnchor(left * 2f / frameWidth - 1f, 1f - top * 2f / frameHeight)
+        .setOverlayFrameAnchor(-1f, 1f)
         .setAlphaScale(alpha)
         .build()
 
@@ -543,59 +558,70 @@ class LayerOverlay(
             time = (source % 1000) / 1000f
             // Minta bingkai sudah seukuran tampil: video sumber yang besar tidak disalin utuh tiap kali.
             val turned = layer.rotation % 180 != 0
+            val decode = minOf(width, frameWidth)
             reader.getScaledFrameAtTime(
                 source * 1000, MediaMetadataRetriever.OPTION_CLOSEST,
-                if (turned) width * 4 else width, if (turned) width else width * 4,
+                if (turned) decode * 4 else decode, if (turned) decode else decode * 4,
             )?.let { bitmap = shape(it) }
         }
         return bitmap
     }
 
-    /** Ukuran, balik, putaran, dan warna sama dengan pratinjau. */
+    /**
+     * Ukuran, balik, putaran, dan warna sama dengan pratinjau. Yang dibuat hanya bagian di dalam
+     * bingkai, jadi klip yang diperbesar atau digeser ke luar tidak memakan memori lebih.
+     */
     private fun shape(frame: Bitmap): Bitmap {
-        val turned = layer.rotation % 180 != 0
-        val scale = width.toFloat() / if (turned) frame.height else frame.width
-        val matrix = android.graphics.Matrix()
-        matrix.setScale(if (layer.flip) -scale else scale, scale)
-        matrix.postRotate(layer.rotation.toFloat())
-        val shaped = Bitmap.createBitmap(frame, 0, 0, frame.width, frame.height, matrix, true)
-        val cropped = layer.look.trimmed
-        if (paint.colorFilter == null && layer.style == 0 && !cropped && layer.angle == 0) return shaped
-        val w = shaped.width
-        val h = shaped.height
-        var done = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        android.graphics.Canvas(done).drawBitmap(shaped, 0f, 0f, paint)
+        var picture = frame
+        if (paint.colorFilter != null || layer.style != 0) {
+            picture = Bitmap.createBitmap(frame.width, frame.height, Bitmap.Config.ARGB_8888)
+            android.graphics.Canvas(picture).drawBitmap(frame, 0f, 0f, paint)
+        }
         if (layer.style != 0) {
+            val w = picture.width
+            val h = picture.height
             val pixels = IntArray(w * h)
-            done.getPixels(pixels, 0, w, 0, 0, w, h)
-            done.setPixels(StylePixels.apply(pixels, w, h, layer.style, time), 0, w, 0, 0, w, h)
+            picture.getPixels(pixels, 0, w, 0, 0, w, h)
+            picture.setPixels(StylePixels.apply(pixels, w, h, layer.style, time), 0, w, 0, 0, w, h)
         }
-        if (cropped) {
-            val kept = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val canvas = android.graphics.Canvas(kept)
-            canvas.clipRect(
-                w * layer.cropLeft / 100f, h * layer.cropTop / 100f,
-                w - w * layer.cropRight / 100f, h - h * layer.cropBottom / 100f,
-            )
-            canvas.drawBitmap(done, 0f, 0f, null)
-            done = kept
-        }
-        if (layer.angle == 0) return done
-        // Kanvas diperbesar supaya sudutnya tidak terpotong; pusat klip tetap di tempat.
+        val turned = layer.rotation % 180 != 0
+        val scale = width.toFloat() / if (turned) picture.height else picture.width
+        val wide = width.toFloat()
+        val tall = scale * if (turned) picture.width else picture.height
+        val midX = layer.x * frameWidth + wide / 2
+        val midY = layer.y * frameHeight + tall / 2
+        // Kotak klip sesudah dimiringkan.
         val turn = Math.toRadians(layer.angle.toDouble())
-        val cos = kotlin.math.abs(kotlin.math.cos(turn))
-        val sin = kotlin.math.abs(kotlin.math.sin(turn))
-        val wide = maxOf(w, kotlin.math.ceil(w * cos + h * sin).toInt())
-        val tall = maxOf(h, kotlin.math.ceil(w * sin + h * cos).toInt())
-        val tilted = Bitmap.createBitmap(wide, tall, Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(tilted)
-        canvas.translate(wide / 2f, tall / 2f)
+        val cos = kotlin.math.abs(kotlin.math.cos(turn)).toFloat()
+        val sin = kotlin.math.abs(kotlin.math.sin(turn)).toFloat()
+        val halfW = (wide * cos + tall * sin) / 2
+        val halfH = (wide * sin + tall * cos) / 2
+        left = (midX - halfW).toInt().coerceAtLeast(0)
+        top = (midY - halfH).toInt().coerceAtLeast(0)
+        val right = kotlin.math.ceil(midX + halfW).toInt().coerceAtMost(frameWidth)
+        val bottom = kotlin.math.ceil(midY + halfH).toInt().coerceAtMost(frameHeight)
+        if (right <= left || bottom <= top) {
+            left = 0
+            top = 0
+            position = settings(1f)
+            return empty
+        }
+        val done = Bitmap.createBitmap(right - left, bottom - top, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(done)
+        canvas.translate(midX - left, midY - top)
         canvas.rotate(layer.angle.toFloat())
-        canvas.drawBitmap(done, -w / 2f, -h / 2f, Paint(Paint.FILTER_BITMAP_FLAG))
-        anchorX = -w.toFloat() / wide
-        anchorY = h.toFloat() / tall
+        // Potongan tepi mengikuti sisi yang terlihat di layar.
+        canvas.clipRect(
+            -wide / 2 + wide * layer.cropLeft / 100f, -tall / 2 + tall * layer.cropTop / 100f,
+            wide / 2 - wide * layer.cropRight / 100f, tall / 2 - tall * layer.cropBottom / 100f,
+        )
+        // Dibalik dulu baru diputar (urutan kanvas terbalik), sama dengan pratinjau.
+        canvas.rotate(layer.rotation.toFloat())
+        canvas.scale(if (layer.flip) -1f else 1f, 1f)
+        canvas.scale(scale, scale)
+        canvas.drawBitmap(picture, -picture.width / 2f, -picture.height / 2f, Paint(Paint.FILTER_BITMAP_FLAG))
         position = settings(1f)
-        return tilted
+        return done
     }
 
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {

@@ -56,11 +56,21 @@ object TrackMove {
     private fun height(frame: Frame, rotation: Int, size: Int) =
         size / 100f * frame.ratio / turned(frame, rotation)
 
+    /** Lebar (persen bingkai) untuk ukuran [scale] dengan satuan Video 1: 100 = pas di bingkai. */
+    fun sizeFor(frame: Frame, rotation: Int, scale: Int) =
+        (fitWidth(frame, rotation) * scale).roundToInt().coerceAtLeast(1)
+
+    /** Kebalikan [sizeFor]: ukuran dengan satuan Video 1. */
+    fun scaleOf(frame: Frame, rotation: Int, size: Int) = (size / fitWidth(frame, rotation)).roundToInt()
+
+    /** Tinggi klip sebagai bagian dari tinggi bingkai. */
+    fun tall(frame: Frame, rotation: Int, size: Int) = height(frame, rotation, size)
+
     fun toClip(part: EditParts.Part, frame: Frame): Clip {
         val l = part.look
-        val size = (fitWidth(frame, l.rotation) * l.scaleX).roundToInt().coerceIn(10, 100)
-        val x = (0.5f + l.moveX / 100f - size / 200f).coerceIn(0f, 1f)
-        val y = (0.5f + l.moveY / 100f - height(frame, l.rotation, size) / 2).coerceIn(0f, 1f)
+        val size = sizeFor(frame, l.rotation, l.scaleX)
+        val x = 0.5f + l.moveX / 100f - size / 200f
+        val y = 0.5f + l.moveY / 100f - height(frame, l.rotation, size) / 2
         val offset = part.toTimeline(part.startMs)
         val kept = "$x,$y,$size,$offset,${part.length},${l.speed}!" +
             EditParts.format(listOf(part.copy(at = -1)))
