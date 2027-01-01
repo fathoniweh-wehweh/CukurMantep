@@ -4,18 +4,19 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
-import android.graphics.SurfaceTexture
 import android.media.MediaMetadataRetriever
-import android.media.MediaPlayer
 import android.net.Uri
 import android.view.MotionEvent
-import android.view.Surface
 import android.view.TextureView
 import android.view.View
 import android.widget.FrameLayout
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.Size
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlaySettings
+import androidx.media3.exoplayer.ExoPlayer
 import dev.cukurmantep.plan.AudioCut
 import dev.cukurmantep.plan.AudioPiece
 import dev.cukurmantep.plan.ClipRoom
@@ -262,17 +263,14 @@ object VideoLayers {
 
 class LayerPreview(context: Context) : FrameLayout(context) {
     private class Item(val view: TextureView) {
-        var player: MediaPlayer? = null
-        var surface: Surface? = null
+        var player: ExoPlayer? = null
         var ratio = 16f / 9
         var colors: EditParts.Look? = null
         /** Kotak yang terlihat di layar (sesudah diputar). */
         val box = android.graphics.RectF()
         fun release() {
             player?.release()
-            surface?.release()
             player = null
-            surface = null
         }
     }
 
@@ -329,32 +327,24 @@ class LayerPreview(context: Context) : FrameLayout(context) {
         return shown.firstOrNull { it.id == focus } ?: shown.lastOrNull()
     }
 
+    /** Pemutarnya sama jenisnya dengan trek pertama (ExoPlayer) dan mengikuti jam editor. */
     private fun create(layer: VideoLayers.Layer): Item {
         val item = Item(TextureView(context))
         item.view.isOpaque = false
-        item.view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-            override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) {
-                item.release()
-                val surface = Surface(t)
-                item.surface = surface
-                item.player = runCatching {
-                    MediaPlayer().apply {
-                        setDataSource(context, layer.uri)
-                        setSurface(surface)
-                        prepare()
-                        if (videoHeight > 0) item.ratio = videoWidth.toFloat() / videoHeight
-                        seekTo((layer.piece.offset * layer.speed / 100).toInt() + 1)
-                    }
-                }.getOrNull()
-            }
-            override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) = Unit
-            override fun onSurfaceTextureUpdated(t: SurfaceTexture) = Unit
-            override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean {
-                item.release()
-                return true
-            }
-        }
         addView(item.view, LayoutParams(1, 1))
+        item.player = ExoPlayer.Builder(context).build().apply {
+            setVideoTextureView(item.view)
+            addListener(object : Player.Listener {
+                override fun onVideoSizeChanged(size: VideoSize) {
+                    if (size.width > 0 && size.height > 0) {
+                        item.ratio = size.width * size.pixelWidthHeightRatio / size.height
+                    }
+                }
+            })
+            setMediaItem(MediaItem.fromUri(layer.uri))
+            seekTo(layer.piece.offset * layer.speed / 100)
+            prepare()
+        }
         return item
     }
 
@@ -391,7 +381,7 @@ class LayerPreview(context: Context) : FrameLayout(context) {
         }
     }
 
-    fun sync(playing: Boolean, position: Long, total: Long) {
+    fun sync(playing: Boolean, position: Long, total: Long, rate: Float) {
         // Pemutar hanya dibuat untuk klip yang sedang atau sebentar lagi tampil.
         val near = VideoLayers.stack(context)
             .map { it to it.shown(total, VideoLayers.length(context, it)) }
@@ -409,17 +399,20 @@ class LayerPreview(context: Context) : FrameLayout(context) {
                 else if (layer.fade && playing) ((position - span.start) / VideoLayers.FADE_MS.toFloat()).coerceIn(0.05f, 1f) else 1f
             val p = item.player ?: continue
             val v = Layers.volume(context, layer.row) * layer.volume / 10000f
-            p.setVolume(v, v)
-            val wanted = ((layer.piece.offset + (position - span.start).coerceAtLeast(0)) * layer.speed / 100).toInt()
+            p.volume = v
+            val speed = rate * layer.speed / 100f
+            if (p.playbackParameters.speed != speed) p.setPlaybackSpeed(speed)
+            var wanted = (layer.piece.offset + (position - span.start).coerceAtLeast(0)) * layer.speed / 100
+            if (p.duration > 0) wanted = wanted.coerceAtMost(p.duration)
+            val drift = kotlin.math.abs(p.currentPosition - wanted)
             if (playing && visible) {
-                if (!p.isPlaying) {
+                if (!p.playWhenReady) {
                     p.seekTo(wanted)
-                    p.start()
-                    runCatching { p.playbackParams = p.playbackParams.setSpeed(layer.speed / 100f) }
-                } else if (kotlin.math.abs(p.currentPosition - wanted) > 600) p.seekTo(wanted)
+                    p.play()
+                } else if (p.playbackState == Player.STATE_READY && drift > 400 * maxOf(1f, speed)) p.seekTo(wanted)
             } else {
-                if (p.isPlaying) p.pause()
-                if (kotlin.math.abs(p.currentPosition - wanted) > 300) p.seekTo(wanted)
+                if (p.playWhenReady) p.pause()
+                if (drift > 100) p.seekTo(wanted)
             }
         }
         val next = near.map { it.first.id }

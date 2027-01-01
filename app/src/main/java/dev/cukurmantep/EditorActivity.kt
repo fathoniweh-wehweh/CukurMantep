@@ -388,7 +388,7 @@ class EditorActivity : Activity() {
                 Layers.on(this@EditorActivity, Layers.ANIM),
             )
             screen.animate(position())
-            screen.extras.sync(clock.running && speeds[speed] == 1f, position(), fullLength)
+            screen.extras.sync(clock.running, position(), fullLength, speeds[speed])
             screen.refreshStyle()
             // Garis tepi di pratinjau menunjukkan video tambahan mana yang sedang diatur.
             val editing = !resultsHidden && (rightTool == ADJUST || rightTool == COLOR || rightTool == PART)
