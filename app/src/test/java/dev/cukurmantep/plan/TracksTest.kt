@@ -1,63 +1,74 @@
 package dev.cukurmantep.plan
 
-import dev.cukurmantep.plan.EditParts.Part
+import dev.cukurmantep.plan.Tracks.Placed
+import dev.cukurmantep.plan.Tracks.Track
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class TracksTest {
-    private val frame = TrackMove.Frame(16f / 9, 16f / 9, false)
-    private val two = listOf(Tracks.Track(1, listOf(Part(0, 4000))), Tracks.Track(2, listOf(Part(0, 4000))))
+    private fun part(start: Long, end: Long, at: Long = -1, id: Int = 0) =
+        EditParts.Part(start, end, at = at, id = id)
 
-    @Test fun belahBerlakuSamaDiSemuaTrek() {
-        for (id in listOf(1, 2)) {
-            val next = Tracks.edit(two, id) { EditParts.split(it, 2000) }!!
-            assertEquals(listOf(Part(0, 2000), Part(2000, 4000)), next.first { it.id == id }.parts)
-        }
-    }
-
-    @Test fun trekBaruBernomorBerikutnya() {
-        val next = Tracks.add(two)
-        assertEquals("Video 3", Tracks.name(next, 3))
-        assertEquals(two, Tracks.remove(next, 3))
-    }
-
-    @Test fun pindahKlipKeTrekKosong() {
-        val tracks = listOf(Tracks.Track(1, listOf(Part(0, 4000))), Tracks.Track(2))
-        val next = Tracks.move(tracks, 1, 0, 2, 0)!!
-        assertEquals(emptyList<Part>(), next[0].parts)
-        assertEquals(listOf(Part(0, 4000)), next[1].parts)
-        assertNull(Tracks.move(tracks, 1, 0, 9, 0))
-    }
-
-    @Test fun simpanDanBacaLagi() {
-        val tracks = two + Tracks.Track(3)
+    @Test
+    fun formatThenParseKeepsEveryTrackAndClipId() {
+        val tracks = listOf(
+            Track(2, listOf(part(0, 5000))),
+            Track(10, listOf(part(1000, 3000, id = 10), part(0, 1000, at = 4000, id = 11))),
+            Track(3),
+        )
         assertEquals(tracks, Tracks.parse(Tracks.format(tracks)))
     }
 
-    @Test fun trekBelakangMengisiDasarBergantian() {
-        val pieces = Tracks.arrange(listOf(Tracks.Shown(0, 0, 4000), Tracks.Shown(1, 2000, 6000)))
-        assertEquals(
-            listOf(
-                Tracks.Piece(0, 0, 4000, true),
-                Tracks.Piece(1, 2000, 4000, false),
-                Tracks.Piece(1, 4000, 6000, true),
-            ),
-            pieces,
+    @Test
+    fun settleMovesOverlappingClipToNewTrackWithoutShiftingTime() {
+        val main = Track(2, listOf(part(0, 5000)))
+        val items = listOf(
+            Placed(10, 1000, part(0, 2000, id = 10)),
+            Placed(10, 2000, part(0, 2000, id = 11)),
         )
+        val result = Tracks.settle(listOf(main), 2, items) { 99 }
+        assertEquals(listOf(2, 10, 99), result.map { it.id })
+        assertEquals(main, result[0])
+        assertEquals(listOf(1000L, 2000L), Tracks.placed(result.drop(1)).map { it.start })
     }
 
-    @Test fun klipKecilTidakJadiDasar() {
-        val pieces = Tracks.arrange(listOf(Tracks.Shown(1, 0, 1000, canBase = false)))
-        assertEquals(listOf(Tracks.Piece(0, 0, 1000, false)), pieces)
+    @Test
+    fun settleKeepsTouchingClipsTogetherAndDropsEmptyTracks() {
+        val old = listOf(Track(10, listOf(part(0, 1000, id = 10))), Track(11, listOf(part(0, 1000, id = 11))))
+        val items = listOf(Placed(10, 1999, part(0, 1000, id = 12)), Placed(10, 0, part(0, 2000, id = 10)))
+        val result = Tracks.settle(old, 2, items) { 99 }
+        assertEquals(listOf(10), result.map { it.id })
+        assertEquals(listOf(10, 12), result[0].parts.map { it.id })
+        assertEquals(3000L, EditParts.total(result[0].parts))
     }
 
-    @Test fun klipLamaYangBertumpukDapatTrekSendiri() {
-        val clip = TrackMove.toClip(Part(0, 4000), frame)
-        val old = listOf(1000L, 2000L).map { Tracks.Old(10, it, clip, frame, 1, 10_000) }
-        val tracks = Tracks.fromOld(listOf(Part(0, 4000)), old)
-        assertEquals(3, tracks.size)
-        assertEquals(1000L, EditParts.offset(tracks[1].parts, 0))
-        assertEquals(2000L, EditParts.offset(tracks[2].parts, 0))
+    @Test
+    fun renderTreatsEveryTrackAlike() {
+        val tracks = listOf(
+            Track(2, listOf(part(0, 2000))),
+            Track(10, listOf(part(5000, 8000, at = 1000, id = 10))),
+        )
+        val result = Tracks.render(tracks) { true }
+        // Sesudah Video 1 habis, trek atas melanjutkan sebagai gambar dasar dari titik yang sama.
+        assertEquals(listOf(2, 10), result.baseTracks)
+        assertEquals(6000L to 8000L, result.base[1].startMs to result.base[1].endMs)
+        assertEquals(4000L, EditParts.total(result.base))
+        assertEquals(listOf(Placed(10, 1000, part(5000, 6000, at = 1000, id = 10))), result.above)
+    }
+
+    @Test
+    fun renderLeavesGapBlackAndKeepsUnfitClipOnTop() {
+        val tracks = listOf(Track(2), Track(10, listOf(part(0, 1000, at = 500, id = 10))))
+        val result = Tracks.render(tracks) { false }
+        assertEquals(emptyList<EditParts.Part>(), result.base)
+        assertEquals(500L, result.above.single().start)
+    }
+
+    @Test
+    fun sliceFollowsClipSpeed() {
+        val fast = EditParts.Part(0, 4000, EditParts.Look(speed = 200), transition = 1)
+        val cut = Tracks.slice(fast, 500, 1500)!!
+        assertEquals(1000L to 3000L, cut.startMs to cut.endMs)
+        assertEquals(0, cut.transition)
     }
 }

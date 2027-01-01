@@ -20,14 +20,17 @@ import androidx.media3.exoplayer.ExoPlayer
 import dev.cukurmantep.plan.AudioCut
 import dev.cukurmantep.plan.AudioPiece
 import dev.cukurmantep.plan.ClipRoom
+import dev.cukurmantep.plan.EditCanvas
 import dev.cukurmantep.plan.EditParts
 import dev.cukurmantep.plan.Span
 import dev.cukurmantep.plan.StylePixels
 import dev.cukurmantep.plan.TrackMove
+import dev.cukurmantep.plan.Tracks
 
 /**
- * Video di trek tambahan. Tiap klip punya waktu tampil sendiri ([piece]); beberapa klip bisa
- * berbagi satu trek ([row]). x, y = sudut kiri atas (0..1); size = persen lebar bingkai.
+ * Klip di trek video selain Video 1, dilihat dengan posisi dan ukuran di bingkai. Tidak punya
+ * simpanan sendiri: dibaca dari dan ditulis ke catatan yang sama dengan Video 1, lihat [TrackStore].
+ * x, y = sudut kiri atas (0..1); size = persen lebar bingkai.
  */
 object VideoLayers {
     const val FADE_MS = 500L
@@ -59,50 +62,104 @@ object VideoLayers {
         fun shown(total: Long, length: Long) = AudioCut.shown(piece, total, length, false)
     }
 
-    fun list(c: Context): List<Layer> = ProjectFiles.prefs(c).getString("lyr_video", "")!!.lines().mapNotNull {
-        val f = it.split("\t")
-        when (f.size) {
-            // Simpanan lama: satu video dari awal sampai habis.
-            5 -> Layer(f[0].toInt(), Uri.parse(f[4]), f[1].toFloat(), f[2].toFloat(), f[3].toInt())
-            15, 16, 17, 18, 19 -> Layer(
-                f[0].toInt(), Uri.parse(f[4]), f[1].toFloat(), f[2].toFloat(), f[3].toInt(), f[5].toInt(),
-                AudioPiece(Span(f[6].toLong(), f[7].toLong()), f[8].toLong()),
-                f[9].toInt(), f[10].toInt(), f[11] == "1", f[12].toInt(), f[13].toInt(), f[14].toInt(), f.getOrNull(15)?.toInt() ?: 100, f.getOrNull(16) == "1", f.getOrNull(17).orEmpty(),
-            ).withShape(f.getOrNull(18))
-            else -> null
+    private var cacheKey: List<Any?> = emptyList()
+    private var cache = emptyList<Layer>()
+
+    fun list(c: Context): List<Layer> {
+        val sources = EditSettings.sources(c)
+        val key = listOf(TrackStore.raw(c), sources, EditSettings.load(c))
+        if (key == cacheKey) return cache
+        val record = TrackStore.read(c)
+        val main = record.firstOrNull { it.id == Layers.VIDEO }?.parts.orEmpty()
+        cache = Tracks.placed(record.filter { it.id != Layers.VIDEO }).mapNotNull {
+            val uri = sources.getOrNull(it.part.source) ?: return@mapNotNull null
+            view(it, uri, frame(c, uri, main, sources))
         }
+        cacheKey = key
+        return cache
     }
 
-    /** Simpanan sebelum ada kolom ini: ambil dari pengaturan asal Video 1. */
-    private fun Layer.withShape(saved: String?): Layer {
-        val n = saved?.split(",")?.mapNotNull { it.toIntOrNull() }
-        if (n != null && n.size == 6) {
-            return copy(angle = n[0], cropLeft = n[1], cropTop = n[2], cropRight = n[3], cropBottom = n[4], style = n[5])
-        }
-        val old = EditParts.parse(kept.substringAfter('!', "")).singleOrNull()?.look ?: return this
-        return copy(
-            angle = old.angle, cropLeft = old.cropLeft, cropTop = old.cropTop,
-            cropRight = old.cropRight, cropBottom = old.cropBottom, style = old.style,
+    /** Satu klip dari catatan sebagai klip bingkai. */
+    private fun view(placed: Tracks.Placed, uri: Uri, frame: TrackMove.Frame): Layer {
+        val part = placed.part
+        val clip = TrackMove.toClip(part, frame)
+        return Layer(
+            part.id, uri, clip.x, clip.y, clip.size, placed.track,
+            AudioPiece(Span(placed.start, placed.start + part.length), clip.offset),
+            clip.volume, clip.rotation, clip.flip, clip.brightness, clip.contrast, clip.saturation, clip.speed,
+            fade = part.transition != 0, kept = clip.kept, angle = clip.angle, cropLeft = clip.cropLeft,
+            cropTop = clip.cropTop, cropRight = clip.cropRight, cropBottom = clip.cropBottom, style = clip.style,
         )
     }
 
-    private fun store(c: Context, all: List<Layer>) = ProjectFiles.prefs(c).edit()
-        .putString("lyr_video", all.joinToString("\n") {
-            listOf(
-                it.id, it.x, it.y, it.size, it.uri, it.row, it.piece.span.start, it.piece.span.end, it.piece.offset,
-                it.volume, it.rotation, if (it.flip) 1 else 0, it.brightness, it.contrast, it.saturation, it.speed, if (it.fade) 1 else 0, it.kept,
-                "${it.angle},${it.cropLeft},${it.cropTop},${it.cropRight},${it.cropBottom},${it.style}",
-            ).joinToString("\t")
-        })
-        .apply()
+    /** Dipakai ekspor: potongan klip trek mana pun yang ditempel di atas gambar dasar. */
+    fun view(c: Context, placed: Tracks.Placed, main: List<EditParts.Part>): Layer? {
+        val sources = EditSettings.sources(c)
+        val uri = sources.getOrNull(placed.part.source) ?: return null
+        return view(placed, uri, frame(c, uri, main, sources))
+    }
+
+    /** Bingkai mengikuti klip pertama Video 1, sama dengan layar editor. */
+    private fun frame(c: Context, uri: Uri, main: List<EditParts.Part>, sources: List<Uri>): TrackMove.Frame {
+        val video = ratio(c, uri)
+        val choice = EditSettings.load(c)
+        val first = sources.getOrNull(main.firstOrNull()?.source ?: 0)
+        val base = first?.let { ratio(c, it) }?.takeIf { it > 0 } ?: video
+        val ratio = EditCanvas.frameRatio(choice, base).takeIf { it > 0 } ?: (16f / 9)
+        return TrackMove.Frame(ratio, video, choice.crop)
+    }
+
+    /**
+     * Tulis semua klip trek atas ke catatan; Video 1 tidak disentuh. Klip [changed] diletakkan
+     * paling akhir: bila bertumpuk di treknya, dia yang naik ke trek baru.
+     */
+    private fun store(c: Context, all: List<Layer>, changed: Int? = null) {
+        val record = TrackStore.read(c)
+        val main = record.firstOrNull { it.id == Layers.VIDEO }?.parts.orEmpty()
+        val items = all.sortedBy { it.id == changed }.mapNotNull { layer ->
+            val source = EditSettings.addSource(c, layer.uri)
+            val file = duration(c, layer.uri)
+            val start = layer.piece.span.start.coerceAtLeast(0)
+            val end = layer.piece.span.end
+            val length = if (end < 0) file * 100 / layer.speed - layer.piece.offset else end - start
+            val clip = TrackMove.Clip(
+                layer.x, layer.y, layer.size, layer.volume, layer.rotation, layer.flip,
+                layer.brightness, layer.contrast, layer.saturation, layer.speed,
+                length, layer.piece.offset, layer.kept,
+                layer.angle, layer.cropLeft, layer.cropTop, layer.cropRight, layer.cropBottom, layer.style,
+            )
+            val frame = frame(c, layer.uri, main, EditSettings.sources(c))
+            val part = TrackMove.toPart(clip, frame, source, file) ?: return@mapNotNull null
+            val transition = if (!layer.fade) 0 else part.transition.takeIf { it != 0 } ?: 1
+            Tracks.Placed(layer.row, start, part.copy(id = layer.id, transition = transition))
+        }
+        val added = ArrayList<Pair<Int, Int>>()
+        val next = Tracks.settle(record, Layers.VIDEO, items) { origin -> newId(c).also { added.add(it to origin) } }
+        // Trek hasil pisahan tumpukan tampil tepat di depan trek asalnya.
+        if (added.isNotEmpty()) {
+            val order = Layers.order(c).toMutableList()
+            for ((id, origin) in added) order.add(order.indexOf(origin).coerceAtLeast(0), id)
+            saveOrder(c, order)
+        }
+        TrackStore.write(c, next)
+    }
+
+    private fun newId(c: Context): Int {
+        val p = ProjectFiles.prefs(c)
+        val id = p.getInt("lyr_next", 10)
+        p.edit().putInt("lyr_next", id + 1).apply()
+        return id
+    }
+
+    private fun saveOrder(c: Context, order: List<Int>) =
+        ProjectFiles.prefs(c).edit().putString("lyr_order", order.joinToString(",")).apply()
 
     /**
      * Klip baru mulai di [at]. [row] null = trek baru, ditaruh paling atas (paling depan).
      * Mengembalikan nomor klipnya.
      */
     fun add(c: Context, uri: Uri, wanted: Long, total: Long, row: Int? = null): Int {
-        val p = ProjectFiles.prefs(c)
-        val id = p.getInt("lyr_next", 10)
+        val id = newId(c)
         // Tempat kosong terdekat di trek itu; trek yang penuh berarti trek baru.
         val busy = list(c).filter { it.row == row }.map { range(c, it, total) }
         val room = ClipRoom.slot(wanted, Span.MIN_MS, busy, total)
@@ -110,9 +167,7 @@ object VideoLayers {
         val at = if (track == row && room != null) room else wanted
         val wall = if (track == row) busy.filter { it.start > at }.minOfOrNull { it.start } else null
         val order = Layers.order(c)
-        val edit = p.edit().putInt("lyr_next", id + 1)
-        if (track !in order) edit.putString("lyr_order", (listOf(track) + order).joinToString(","))
-        edit.apply()
+        if (track !in order) saveOrder(c, listOf(track) + order)
         // Klip lain di trek yang sama menentukan letak awalnya di layar.
         val near = list(c).lastOrNull { it.row == track }
         val length = duration(c, uri)
@@ -124,7 +179,8 @@ object VideoLayers {
         return id
     }
 
-    fun update(c: Context, layer: Layer) = store(c, list(c).map { if (it.id == layer.id) layer else it })
+    fun update(c: Context, layer: Layer) =
+        store(c, list(c).map { if (it.id == layer.id) layer else it }, layer.id)
 
     /** Lama klip sesudah dipercepat atau diperlambat. */
     fun length(c: Context, layer: Layer): Long = duration(c, layer.uri) * 100 / layer.speed
@@ -158,12 +214,9 @@ object VideoLayers {
     fun insert(c: Context, uri: Uri, clip: TrackMove.Clip, row: Int, wanted: Long, total: Long): Int? {
         val busy = list(c).filter { it.row == row }.map { range(c, it, total) }
         val at = ClipRoom.slot(wanted, clip.length, busy, total + dev.cukurmantep.plan.TrackLength.HEADROOM) ?: return null
-        val p = ProjectFiles.prefs(c)
-        val id = p.getInt("lyr_next", 10)
+        val id = newId(c)
         val order = Layers.order(c)
-        val edit = p.edit().putInt("lyr_next", id + 1)
-        if (row !in order) edit.putString("lyr_order", (listOf(row) + order).joinToString(","))
-        edit.apply()
+        if (row !in order) saveOrder(c, listOf(row) + order)
         store(c, list(c) + Layer(
             id, uri, clip.x, clip.y, clip.size, row, AudioPiece(Span(at, at + clip.length), clip.offset),
             clip.volume, clip.rotation, clip.flip, clip.brightness, clip.contrast, clip.saturation, clip.speed,
@@ -184,24 +237,29 @@ object VideoLayers {
         val all = list(c)
         val layer = all.firstOrNull { it.id == id } ?: return false
         val (first, second) = AudioCut.split(layer.piece, at, total, length(c, layer), false) ?: return false
-        val next = ProjectFiles.prefs(c).getInt("lyr_next", 10)
-        ProjectFiles.prefs(c).edit().putInt("lyr_next", next + 1).apply()
+        val next = newId(c)
         store(c, all.flatMap {
             if (it.id != id) listOf(it) else listOf(it.copy(piece = first), it.copy(id = next, piece = second, fade = false))
         })
         return true
     }
 
-    /** Urutan tumpukan di satu trek: yang terakhir di daftar tampil paling depan. */
+    /** Bawa trek klip ini ke paling depan atau paling belakang di antara trek atas. */
     fun raise(c: Context, id: Int, front: Boolean) {
-        val all = list(c)
-        val layer = all.firstOrNull { it.id == id } ?: return
-        val rest = all.filter { it.id != id }
-        store(c, if (front) rest + layer else listOf(layer) + rest)
+        val row = list(c).firstOrNull { it.id == id }?.row ?: return
+        // Trek yang belum terdaftar dianggap paling depan, sama dengan [stack].
+        val order = (rows(c).filter { it !in Layers.order(c) } + Layers.order(c)).toMutableList()
+        order.remove(row)
+        if (front) order.add(0, row) else order.add(row)
+        saveOrder(c, order)
     }
 
     private fun range(c: Context, layer: Layer, total: Long) =
         layer.shown(total, length(c, layer)).let { ClipRoom.Range(it.startIn(total), it.endIn(total)) }
+
+    /** Semua klip trek atas lainnya, untuk melihat tumpukan. */
+    fun others(c: Context, layer: Layer, total: Long): List<Pair<Layer, ClipRoom.Range>> =
+        list(c).filter { it.id != layer.id }.map { it to range(c, it, total) }
 
     /** Klip lain di trek yang sama. */
     fun neighbours(c: Context, layer: Layer, total: Long): List<Pair<Layer, ClipRoom.Range>> =
@@ -233,6 +291,26 @@ object VideoLayers {
     fun name(c: Context, row: Int) = "Video " + (rows(c).indexOf(row) + 2)
 
     private val lengths = HashMap<Uri, Long>()
+    private val ratios = HashMap<Uri, Float>()
+
+    /** Lebar/tinggi video sesudah diputar; 0 bila tidak terbaca. */
+    private fun ratio(c: Context, uri: Uri): Float = ratios[uri] ?: run {
+        val reader = MediaMetadataRetriever()
+        val value = try {
+            reader.setDataSource(c, uri)
+            fun read(key: Int) = reader.extractMetadata(key)?.toIntOrNull() ?: 0
+            val w = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+            val h = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+            val turned = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 != 0
+            if (w <= 0 || h <= 0) 0f else if (turned) h.toFloat() / w else w.toFloat() / h
+        } catch (_: Exception) {
+            0f
+        } finally {
+            reader.release()
+        }
+        if (value > 0) ratios[uri] = value
+        value
+    }
 
     /** Lama file video; 0 bila tidak terbaca. */
     fun duration(c: Context, uri: Uri): Long = lengths[uri] ?: run {

@@ -1160,18 +1160,22 @@ class EditorActivity : Activity() {
         if (video != null) {
             if (prefs.getString(KEY_EDIT_VIDEO, null) == uri.toString()) {
                 // Gabungan klip sudah tidak ada; gabungan lama di proyek dilepas.
-                parts = EditParts.parse(prefs.getString(KEY_PARTS, "").orEmpty()).map { it.copy(group = 0) }
+                parts = TrackStore.main(this).orEmpty().map { it.copy(group = 0) }
                 // Bagian dari video yang sudah tidak bisa dibaca dibuang.
                 val readable = sources.indices.filter { durationOf(sources[it]) > 0 }.toSet()
                 parts = parts.filter { it.source in readable }
                     .map { p -> p.copy(cells = p.cells.filter { it.source in readable }) }
             } else {
-                EditSettings.clearSources(this)
-                sources = EditSettings.sources(this)
+                // Video proyek berganti: Video 1 mulai baru, trek lain tetap.
+                TrackStore.clearMain(this)
+                if (VideoLayers.list(this).isEmpty()) EditSettings.clearSources(this)
             }
             // Tersimpan kosong berarti Video 1 memang dikosongkan; trek lain tetap jalan.
-            val emptied = prefs.getString(KEY_EDIT_VIDEO, null) == uri.toString() && prefs.getString(KEY_PARTS, null) == ""
-            if (parts.isEmpty() && !emptied) parts = listOf(EditParts.Part(0, duration))
+            val emptied = prefs.getString(KEY_EDIT_VIDEO, null) == uri.toString() && TrackStore.main(this)?.isEmpty() == true
+            if (parts.isEmpty() && !emptied) {
+                parts = listOf(EditParts.Part(0, duration, source = EditSettings.addSource(this, uri!!)))
+            }
+            sources = EditSettings.sources(this)
             if (emptied) durationOf(sources.first())
         }
         history = EditParts.History(parts)
@@ -1340,8 +1344,8 @@ class EditorActivity : Activity() {
 
     private fun save() {
         val uri = video ?: return
+        TrackStore.setMain(this, history.parts)
         ProjectFiles.prefs(this).edit()
-            .putString(KEY_PARTS, EditParts.format(history.parts))
             .putString(KEY_EDIT_VIDEO, uri.toString())
             .apply()
     }
@@ -1448,7 +1452,7 @@ class EditorActivity : Activity() {
 
     /** Yang bisa diurungkan. Pengaturan render dan hasil transkripsi sengaja tidak ikut. */
     private fun undoable(key: String) = key in setOf(
-        KEY_PARTS, KEY_EDIT_VIDEO, ProjectFiles.KEY_VIDEO, "ornaments", "text_library",
+        TrackStore.KEY, KEY_EDIT_VIDEO, ProjectFiles.KEY_VIDEO, "ornaments", "text_library",
         "edit_sources", "edit_ratio", "edit_crop", "edit_position", "edit_manual_w", "edit_manual_h",
     ) || key.startsWith("lyr_") || key.startsWith("persistent_text") || key.startsWith(SubtitleStyle.HEADER + "_")
 
@@ -1999,7 +2003,9 @@ class EditorActivity : Activity() {
                     .forEach { MediaLibrary.add(this, MediaLibrary.Item(MediaLibrary.VIDEO, it)) }
                 // Trek lain masih berisi: hanya Video 1 yang dikosongkan.
                 if (timelineLength(this, emptyList()) > 0) return@setPositiveButton change(emptyList())
-                ProjectFiles.prefs(this).edit().remove(ProjectFiles.KEY_VIDEO).remove(KEY_EDIT_VIDEO).remove(KEY_PARTS).apply()
+                ProjectFiles.prefs(this).edit().remove(ProjectFiles.KEY_VIDEO).remove(KEY_EDIT_VIDEO).apply()
+                TrackStore.clearMain(this)
+                EditSettings.clearSources(this)
                 player.clearMediaItems()
                 load()
                 redraw()
@@ -2564,7 +2570,7 @@ class EditorActivity : Activity() {
         val now = ClipRoom.Range(own.startIn(total), own.endIn(total))
         fun number(id: Int) = keys.indexOf("$LAYER_KEY$id") + 1
         add(label("Waktu ${flowTime(now.start)} - ${flowTime(now.end)}"))
-        val others = VideoLayers.neighbours(this, layer, total)
+        val others = VideoLayers.others(this, layer, total)
         val stacked = others.filter { it.second.overlaps(now) }
         fun done() {
             updateLanes()
@@ -3358,8 +3364,8 @@ class EditorActivity : Activity() {
         if (video == null) {
             val first = uris.firstOrNull { durationOf(it) > 0 } ?: return toast("Video itu tidak bisa dibaca.")
             keep(first)
-            ProjectFiles.prefs(this).edit().putString(ProjectFiles.KEY_VIDEO, first.toString()).remove(KEY_PARTS).apply()
-            EditSettings.clearSources(this)
+            ProjectFiles.prefs(this).edit().putString(ProjectFiles.KEY_VIDEO, first.toString()).apply()
+            TrackStore.clearMain(this)
             load()
             rest = uris - first
         }
@@ -3586,7 +3592,6 @@ class EditorActivity : Activity() {
         const val PART = 13
         const val FLOW = 14
         const val CUT_PANEL = 15
-        const val KEY_PARTS = "edit_parts"
         const val KEY_EDIT_VIDEO = "edit_video"
         const val REQUEST_VIDEO = 2001
         const val REQUEST_ADD = 2005

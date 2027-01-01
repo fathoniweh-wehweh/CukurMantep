@@ -52,7 +52,6 @@ import dev.cukurmantep.plan.DecodeResult
 import dev.cukurmantep.plan.AudioCut
 import dev.cukurmantep.plan.EditParts
 import dev.cukurmantep.plan.Tracks
-import dev.cukurmantep.plan.TrackMove
 import dev.cukurmantep.plan.SplitLayout
 import dev.cukurmantep.plan.Framing
 import dev.cukurmantep.plan.HeaderLayout
@@ -201,78 +200,25 @@ class ExportService : Service() {
     private var overlayLayers: List<VideoLayers.Layer>? = null
 
     /**
-     * Susun semua trek dengan aturan yang sama: klip paling belakang jadi gambar dasar.
-     * Klip yang diperkecil, digeser, diputar, dipotong tepi, atau pudar tetap ditempel,
-     * supaya hasilnya sama dengan pratinjau.
+     * Susun semua trek dari catatan yang sama dengan aturan yang sama: klip paling belakang jadi
+     * gambar dasar. Urutan trek mengikuti pratinjau: Video 1 di belakang, lalu tumpukan trek atas.
      */
-    private fun arrangeTracks(parts: List<EditParts.Part>, total: Long): List<EditParts.Part> {
-        val layers = VideoLayers.stack(this)
-        val levels = layers.map { it.row }.distinct()
-        val spans = layers.map { it.shown(total, VideoLayers.length(this, it)) }
-        val choice = EditSettings.load(this)
-        val first = videoRatio(sources[parts.firstOrNull()?.source ?: 0])
-        val ratio = EditCanvas.frameRatio(choice, first).takeIf { it > 0 } ?: (16f / 9)
-
-        /** Klip trek tambahan di rentang [start]..[end] sebagai bagian biasa. */
-        fun asPart(i: Int, start: Long, end: Long, source: Int): EditParts.Part? {
-            val l = layers[i]
-            val clip = TrackMove.Clip(
-                l.x, l.y, l.size, l.volume, l.rotation, l.flip, l.brightness, l.contrast, l.saturation, l.speed,
-                end - start, l.piece.offset + start - spans[i].startIn(total), "",
-                l.angle, l.cropLeft, l.cropTop, l.cropRight, l.cropBottom, l.style,
-            )
-            val frame = TrackMove.Frame(ratio, videoRatio(l.uri), choice.crop)
-            return TrackMove.toPart(clip, frame, source, VideoLayers.duration(this, l.uri))
+    private fun arrangeTracks(parts: List<EditParts.Part>): List<EditParts.Part> {
+        val record = TrackStore.read(this)
+        val rows = VideoLayers.stack(this).map { it.row }.distinct()
+        val tracks = listOf(Tracks.Track(Layers.VIDEO, parts)) + rows.map { id ->
+            Tracks.Track(id, record.firstOrNull { it.id == id }?.parts.orEmpty())
         }
-
-        val shown = parts.indices.map {
-            val start = EditParts.offset(parts, it)
-            Tracks.Shown(0, start, start + parts[it].length)
-        } + layers.indices.map { i ->
-            val l = layers[i]
-            val start = spans[i].startIn(total)
-            val end = spans[i].endIn(total)
-            val look = asPart(i, start, end, 0)?.look
-            val full = look != null && look.plain && !look.trimmed && look.rotation == 0 && !l.fade
-            Tracks.Shown(1 + levels.indexOf(l.row), start, end, full)
+        // Klip trek atas yang diperkecil, digeser, diputar, dipotong tepi, atau pudar tetap ditempel,
+        // supaya hasilnya sama dengan pratinjau.
+        val result = Tracks.render(tracks) {
+            val look = it.part.look
+            it.track == Layers.VIDEO ||
+                (look.plain && !look.trimmed && look.rotation == 0 && it.part.transition == 0)
         }
-
-        val result = ArrayList<EditParts.Part>()
-        val rows = ArrayList<Int>()
-        val above = ArrayList<VideoLayers.Layer>()
-        var end = 0L
-        for (piece in Tracks.arrange(shown).sortedBy { it.start }) {
-            val i = piece.clip - parts.size
-            var part: EditParts.Part? = null
-            var row = Layers.VIDEO
-            if (i < 0) {
-                // Klip di level 0 selalu utuh; yang ditambahkan di sini hanya sekali.
-                if (piece.start == shown[piece.clip].start) part = parts[piece.clip]
-            } else if (piece.base && piece.end - piece.start >= EditParts.MIN_GAP_MS) {
-                var source = sources.indexOf(layers[i].uri)
-                if (source < 0) {
-                    sources = sources + layers[i].uri
-                    source = sources.lastIndex
-                }
-                part = asPart(i, piece.start, piece.end, source)
-                row = layers[i].row
-            } else if (!piece.base) {
-                val l = layers[i]
-                val moved = piece.start - spans[i].startIn(total)
-                above += l.copy(
-                    piece = l.piece.copy(span = Span(piece.start, piece.end), offset = l.piece.offset + moved),
-                    fade = l.fade && moved == 0L,
-                )
-            }
-            if (part != null) {
-                result += part.copy(at = if (piece.start > end) piece.start else -1)
-                rows += row
-                end = maxOf(end, piece.start) + part.length
-            }
-        }
-        baseRows = rows
-        overlayLayers = above.sortedBy { levels.indexOf(it.row) }
-        return result
+        baseRows = result.baseTracks
+        overlayLayers = result.above.mapNotNull { VideoLayers.view(this, it, parts) }
+        return result.base
     }
 
     private fun prepareEdit(raw: String, perClip: Boolean, only: Int): String? {
@@ -306,7 +252,7 @@ class ExportService : Service() {
             }
         } else {
             // Ekspor penuh: semua trek disusun bersama, tidak berpatokan pada Video 1.
-            timeline = arrangeTracks(parts, fullLength)
+            timeline = arrangeTracks(parts)
             listOf(Job(source, 0L, null, parts = timeline))
         }
         return null

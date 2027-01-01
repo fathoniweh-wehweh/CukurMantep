@@ -55,6 +55,8 @@ object EditParts {
         val cells: List<Part> = emptyList(),
         /** Waktu mulai di garis waktu; -1 = menyambung bagian sebelumnya. */
         val at: Long = -1,
+        /** Nomor tetap klip di trek selain Video 1, supaya pilihan di layar tidak lepas; 0 = tanpa. */
+        val id: Int = 0,
     ) {
         /** Lama di garis waktu (sudah memperhitungkan kecepatan). */
         val length get() = (endMs - startMs) * 100 / look.speed
@@ -352,7 +354,7 @@ object EditParts {
     /** "awal-akhir" dan, bila diubah, "@kecepatan,volume,putar,balik,terang,kontras,warna". */
     fun format(parts: List<Part>): String = parts.joinToString(";") { p ->
         // Potongan layar bagi ditulis sesudah "|"; gabungan dan susunan sesudah "^".
-        val time = if (p.at < 0) "" else ",${p.at}"
+        val time = if (p.id != 0) ",${p.at},${p.id}" else if (p.at < 0) "" else ",${p.at}"
         val mark = if (p.group == 0 && p.layout == 0 && time.isEmpty()) "" else "^${p.group},${p.layout}$time"
         item(p) + mark + p.cells.joinToString("") { "|" + item(it) }
     }
@@ -374,9 +376,12 @@ object EditParts {
         val head = pieces[0]
         val host = parseItem(head.substringBefore('^')) ?: return emptyList()
         val mark = head.substringAfter('^', "0,0").split(',').map { it.toLongOrNull() ?: return emptyList() }
-        if (mark.size !in 2..3) return emptyList()
+        if (mark.size !in 2..4) return emptyList()
         val cells = pieces.drop(1).map { parseItem(it) ?: return emptyList() }
-        host.copy(group = mark[0].toInt(), layout = mark[1].toInt(), cells = cells, at = mark.getOrElse(2) { -1L })
+        host.copy(
+            group = mark[0].toInt(), layout = mark[1].toInt(), cells = cells,
+            at = mark.getOrElse(2) { -1L }, id = mark.getOrElse(3) { 0L }.toInt(),
+        )
     }
 
     private fun parseItem(whole: String): Part? {

@@ -1,41 +1,55 @@
 package dev.cukurmantep.plan
 
 /**
- * Semua trek video memakai satu kode: tiap trek hanyalah daftar [EditParts.Part].
- * Tidak ada trek induk. Urutan daftar = dari paling belakang ke paling depan. Kotlin murni.
+ * Catatan semua trek video: tiap trek hanyalah daftar [EditParts.Part], dengan satu cara hitung
+ * waktu ([EditParts.offset]). Kotlin murni.
  */
 object Tracks {
     data class Track(val id: Int, val parts: List<EditParts.Part> = emptyList())
 
-    fun total(tracks: List<Track>): Long = tracks.maxOfOrNull { EditParts.total(it.parts) } ?: 0L
+    /** Satu klip beserta trek dan waktu mulainya di garis waktu. */
+    data class Placed(val track: Int, val start: Long, val part: EditParts.Part)
 
-    fun name(tracks: List<Track>, id: Int) = "Video " + (tracks.indexOfFirst { it.id == id } + 1)
-
-    private fun nextId(tracks: List<Track>) = (tracks.maxOfOrNull { it.id } ?: 0) + 1
-
-    fun add(tracks: List<Track>): List<Track> = tracks + Track(nextId(tracks))
-
-    fun remove(tracks: List<Track>, id: Int): List<Track> = tracks.filter { it.id != id }
-
-    /**
-     * Satu pintu untuk semua tombol (belah, hapus, warna, dan lainnya) di trek mana pun.
-     * null bila treknya tidak ada atau [change] menolak.
-     */
-    fun edit(tracks: List<Track>, id: Int, change: (List<EditParts.Part>) -> List<EditParts.Part>?): List<Track>? {
-        val track = tracks.firstOrNull { it.id == id } ?: return null
-        val parts = change(track.parts) ?: return null
-        return tracks.map { if (it.id == id) it.copy(parts = parts) else it }
+    fun placed(tracks: List<Track>): List<Placed> = tracks.flatMap { track ->
+        track.parts.mapIndexed { i, part -> Placed(track.id, EditParts.offset(track.parts, i), part) }
     }
 
-    /** Pindahkan klip ke trek lain; null bila trek tujuan tidak punya tempat. */
-    fun move(tracks: List<Track>, from: Int, index: Int, to: Int, wanted: Long): List<Track>? {
-        if (from == to || tracks.none { it.id == to }) return null
-        val source = tracks.firstOrNull { it.id == from } ?: return null
-        val part = source.parts.getOrNull(index) ?: return null
-        val rest = TrackMove.takeOut(source.parts, index) ?: return null
-        val limit = total(tracks) + TrackLength.HEADROOM
-        val taken = edit(tracks, from) { rest } ?: return null
-        return edit(taken, to) { TrackMove.putIn(it, part.copy(group = 0, at = -1), wanted, limit)?.first }
+    /** Ganti isi trek [id]; trek yang belum ada ditambahkan. */
+    fun put(tracks: List<Track>, id: Int, parts: List<EditParts.Part>): List<Track> =
+        if (tracks.none { it.id == id }) tracks + Track(id, parts)
+        else tracks.map { if (it.id == id) it.copy(parts = parts) else it }
+
+    /**
+     * Susun ulang semua trek kecuali [fixed] dari klip [items]. Klip dalam satu trek tidak boleh
+     * bertumpuk: yang belakangan di daftar naik ke trek baru ([newId] menerima trek asalnya),
+     * supaya waktunya tidak bergeser. Trek yang kosong dibuang.
+     */
+    fun settle(tracks: List<Track>, fixed: Int, items: List<Placed>, newId: (Int) -> Int): List<Track> {
+        val byTrack = items.groupBy { it.track }
+        val order = (tracks.map { it.id } + byTrack.keys).distinct()
+        return order.flatMap { id ->
+            if (id == fixed) return@flatMap tracks.filter { it.id == fixed }
+            val lanes = ArrayList<ArrayList<Placed>>()
+            for (item in byTrack[id].orEmpty()) {
+                val lane = lanes.firstOrNull { lane -> lane.none { overlaps(it, item) } }
+                    ?: ArrayList<Placed>().also { lanes.add(it) }
+                lane.add(item)
+            }
+            lanes.mapIndexed { i, lane -> Track(if (i == 0) id else newId(id), line(lane)) }
+        }
+    }
+
+    /** Selisih di bawah satu frame (pembulatan kecepatan) bukan tumpukan. */
+    private fun overlaps(a: Placed, b: Placed) =
+        minOf(a.start + a.part.length, b.start + b.part.length) - maxOf(a.start, b.start) >= EditParts.MIN_GAP_MS
+
+    private fun line(lane: List<Placed>): List<EditParts.Part> {
+        var end = 0L
+        return lane.sortedBy { it.start }.map {
+            val part = it.part.copy(at = if (it.start > end) it.start else -1)
+            end = maxOf(end, it.start) + part.length
+            part
+        }
     }
 
     /** Klip apa pun yang tampil. [level] 0 = paling belakang. [canBase] = boleh jadi gambar dasar. */
@@ -65,35 +79,44 @@ object Tracks {
         return result
     }
 
-    /** Satu klip dari simpanan lama Video 2 ke atas. */
-    data class Old(
-        val row: Int, val start: Long, val clip: TrackMove.Clip,
-        val frame: TrackMove.Frame, val source: Int, val fileLength: Long,
-    )
-
-    /**
-     * Gabungkan Video 1 lama dan klip trek tambahan lama menjadi trek yang sama jenisnya.
-     * [old] diurutkan per trek dari belakang ke depan. Klip yang bertumpuk di satu trek
-     * dipindah ke trek baru di depannya, supaya waktunya tidak bergeser.
-     * Transisi "Pudar masuk" trek tambahan belum ikut terbawa.
-     */
-    fun fromOld(main: List<EditParts.Part>, old: List<Old>): List<Track> {
-        val tracks = arrayListOf(Track(1, main))
-        for (rowClips in old.groupBy { it.row }.values) {
-            val lanes = ArrayList<ArrayList<EditParts.Part>>()
-            for (o in rowClips.sortedBy { it.start }) {
-                val part = TrackMove.toPart(o.clip, o.frame, o.source, o.fileLength) ?: continue
-                val lane = lanes.firstOrNull { EditParts.total(it) <= o.start }
-                    ?: ArrayList<EditParts.Part>().also { lanes.add(it) }
-                val end = EditParts.total(lane)
-                lane.add(part.copy(at = if (o.start > end) o.start else -1))
-            }
-            for (lane in lanes) tracks.add(Track(nextId(tracks), lane))
+    /** Bagian klip dari [from] sampai [to], dihitung dari awal klipnya di garis waktu. */
+    fun slice(part: EditParts.Part, from: Long, to: Long): EditParts.Part? {
+        if (from <= 0 && to >= part.length) return part
+        val start = part.startMs + part.toSource(maxOf(0, from))
+        val end = if (to >= part.length) part.endMs else part.startMs + part.toSource(to)
+        if (end <= start) return null
+        val cells = part.cells.map {
+            it.copy(startMs = minOf(it.startMs + it.toSource(maxOf(0, from)), maxOf(it.startMs, it.endMs - 100)))
         }
-        return tracks
+        return part.copy(startMs = start, endMs = end, cells = cells, transition = if (from <= 0) part.transition else 0)
     }
 
-    /** Satu baris per trek: "nomor:isi", isinya sama dengan simpanan [EditParts.format]. */
+    /** [base] berurutan seperti satu trek, [baseTracks] trek asalnya, [above] dari belakang ke depan. */
+    data class Render(val base: List<EditParts.Part>, val baseTracks: List<Int>, val above: List<Placed>)
+
+    /** Susunan ekspor. [tracks] diurutkan dari paling belakang ke paling depan. */
+    fun render(tracks: List<Track>, canBase: (Placed) -> Boolean): Render {
+        val clips = placed(tracks)
+        val levels = tracks.map { it.id }
+        val shown = clips.map { Shown(levels.indexOf(it.track), it.start, it.start + it.part.length, canBase(it)) }
+        val base = ArrayList<EditParts.Part>()
+        val baseTracks = ArrayList<Int>()
+        val above = ArrayList<Placed>()
+        var end = 0L
+        for (piece in arrange(shown).sortedBy { it.start }) {
+            val clip = clips[piece.clip]
+            if (piece.base && piece.end - piece.start < EditParts.MIN_GAP_MS) continue
+            val part = slice(clip.part, piece.start - clip.start, piece.end - clip.start) ?: continue
+            if (piece.base) {
+                base.add(part.copy(at = if (piece.start > end) piece.start else -1))
+                baseTracks.add(clip.track)
+                end = maxOf(end, piece.start) + part.length
+            } else above.add(Placed(clip.track, piece.start, part))
+        }
+        return Render(base, baseTracks, above.sortedBy { levels.indexOf(it.track) })
+    }
+
+    /** Satu baris per trek: "nomor:isi", isinya sama dengan [EditParts.format]. */
     fun format(tracks: List<Track>): String =
         tracks.joinToString("\n") { "${it.id}:${EditParts.format(it.parts)}" }
 

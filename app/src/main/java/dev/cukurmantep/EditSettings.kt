@@ -23,22 +23,22 @@ object EditSettings {
         )
     }
 
-    /** Semua video di garis waktu: video utama dulu, lalu tambahan. Nomornya tidak pernah bergeser. */
+    /** Semua video yang dipakai trek mana pun. Nomornya tidak pernah bergeser. */
     fun sources(context: Context): List<Uri> {
         val prefs = ProjectFiles.prefs(context)
-        val main = prefs.getString(ProjectFiles.KEY_VIDEO, null) ?: return emptyList()
-        val more = prefs.getString("edit_sources", "").orEmpty().lines().filter { it.isNotBlank() }
-        return (listOf(main) + more).map { Uri.parse(it) }
+        val saved = prefs.getString("edit_sources", "").orEmpty().lines().filter { it.isNotBlank() }
+        val all = saved.ifEmpty { listOfNotNull(prefs.getString(ProjectFiles.KEY_VIDEO, null)) }
+        return all.map { Uri.parse(it) }
     }
 
-    /** Daftarkan video tambahan; hasilnya nomor video itu di [sources]. */
+    /** Daftarkan video; hasilnya nomor video itu di [sources]. */
     fun addSource(context: Context, uri: Uri): Int {
         val all = sources(context)
         val found = all.indexOf(uri)
-        if (found >= 0) return found
-        val more = (all.drop(1) + uri).joinToString("\n")
-        ProjectFiles.prefs(context).edit().putString("edit_sources", more).apply()
-        return all.size
+        // Selalu ditulis, supaya nomor 0 tidak ikut berubah saat video proyek diganti.
+        val next = if (found >= 0) all else all + uri
+        ProjectFiles.prefs(context).edit().putString("edit_sources", next.joinToString("\n")).apply()
+        return if (found >= 0) found else all.size
     }
 
     fun clearSources(context: Context) {
