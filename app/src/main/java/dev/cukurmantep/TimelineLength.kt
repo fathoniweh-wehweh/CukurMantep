@@ -17,6 +17,5 @@ fun timelineLength(c: Context, parts: List<EditParts.Part>): Long {
         if (HeaderLayout.lines(HeaderText.load(c, id), "").isNotEmpty()) add(AudioPiece(HeaderText.span(c, id)), 0, true)
     }
     for (a in Layers.audio(c)) add(a.piece, Layers.length(c, a.uri), a.music)
-    if (VideoLayers.multi(c)) for (l in VideoLayers.list(c)) add(l.piece, VideoLayers.length(c, l), false)
     return end
 }

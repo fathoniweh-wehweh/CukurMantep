@@ -108,11 +108,8 @@ class FrameEditor(context: Context, private val screen: VideoPreview, private va
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                // Jari di video tambahan: biarkan lewat, video itu yang digeser.
                 val outside = edges().let { (l, t, r, b) -> x < l || x > r || y < t || y > b }
-                if (box == null) {
-                    if (screen.layerAt(event.x, event.y)) return false
-                } else if (outside && other(event.x, event.y)) return false
+                if (box != null && outside && other(event.x, event.y)) return false
                 startLook = look
                 parent.requestDisallowInterceptTouchEvent(true)
                 val (l, t, r, b) = edges()

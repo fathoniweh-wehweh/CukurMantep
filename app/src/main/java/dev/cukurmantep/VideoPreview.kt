@@ -46,7 +46,6 @@ class VideoPreview(context: Context) : FrameLayout(context) {
     }
 
     val texture = TextureView(context)
-    val extras = LayerPreview(context)
     val cells = SplitPreview(context)
     /** Membatasi video utama ke kotaknya saat layar bagi. */
     private val host = FrameLayout(context)
@@ -242,18 +241,6 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         onViewChanged?.invoke()
     }
 
-    /** Ada video tambahan di titik ini? [x], [y] dalam koordinat tampilan ini. */
-    fun layerAt(x: Float, y: Float): Boolean = layerIdAt(x, y) != null
-
-    /** Nomor video tambahan di titik ini; [x], [y] dalam koordinat tampilan ini. */
-    fun layerIdAt(x: Float, y: Float): Int? {
-        val inverse = android.graphics.Matrix()
-        stage.matrix.invert(inverse)
-        val point = floatArrayOf(x - stage.left, y - stage.top)
-        inverse.mapPoints(point)
-        return extras.hit(point[0], point[1])?.id
-    }
-
     /** Area di luar benda: geser dan cubit tampilan. Bila ada benda terpilih, cubitan tetap untuk benda itu. */
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!zoomable) return super.onTouchEvent(event)
@@ -342,13 +329,12 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         }
 
     init {
-        layer.setOnTouchListener { _, event -> extras.drag(event) || touch(event) }
+        layer.setOnTouchListener { _, event -> touch(event) }
         setBackgroundColor(Color.DKGRAY)
         stage.setBackgroundColor(Color.BLACK)
         host.addView(texture, LayoutParams(-1, -1, Gravity.CENTER))
         stage.addView(host, LayoutParams(-1, -1))
         stage.addView(cells, LayoutParams(-1, -1))
-        stage.addView(extras, LayoutParams(-1, -1))
         stage.addView(layer, LayoutParams(-1, -1))
         addView(stage, LayoutParams(-1, -1, Gravity.CENTER))
         stage.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyView() }

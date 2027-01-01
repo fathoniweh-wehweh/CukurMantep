@@ -195,35 +195,7 @@ class ExportService : Service() {
     private fun lengthOf(parts: List<EditParts.Part>) = if (parts === timeline) fullLength else EditParts.total(parts)
 
     /** Trek asal tiap gambar dasar pada ekspor penuh; kosong saat render per klip. */
-    private var baseRows = emptyList<Int>()
-    /** Sisa klip yang ditempel di atas gambar dasar; null = semua trek tambahan. */
-    private var overlayLayers: List<VideoLayers.Layer>? = null
-
-    /**
-     * Susun semua trek dari catatan yang sama dengan aturan yang sama: klip paling belakang jadi
-     * gambar dasar. Urutan trek mengikuti pratinjau: Video 1 di belakang, lalu tumpukan trek atas.
-     */
-    private fun arrangeTracks(parts: List<EditParts.Part>): List<EditParts.Part> {
-        val record = TrackStore.read(this)
-        val rows = VideoLayers.stack(this).map { it.row }.distinct()
-        val tracks = listOf(Tracks.Track(Layers.VIDEO, parts)) + rows.map { id ->
-            Tracks.Track(id, record.firstOrNull { it.id == id }?.parts.orEmpty())
-        }
-        // Klip trek atas yang diperkecil, digeser, diputar, dipotong tepi, atau pudar tetap ditempel,
-        // supaya hasilnya sama dengan pratinjau.
-        val result = Tracks.render(tracks) {
-            val look = it.part.look
-            it.track == Layers.VIDEO ||
-                (look.plain && !look.trimmed && look.rotation == 0 && it.part.transition == 0)
-        }
-        baseRows = result.baseTracks
-        overlayLayers = result.above.mapNotNull { VideoLayers.view(this, it, parts) }
-        return result.base
-    }
-
     private fun prepareEdit(raw: String, perClip: Boolean, only: Int): String? {
-        baseRows = emptyList()
-        overlayLayers = null
         val video = ProjectFiles.prefs(this).getString(ProjectFiles.KEY_VIDEO, null)
             ?: return "Gagal: video sumber tidak ditemukan."
         source = Uri.parse(video)
@@ -252,7 +224,7 @@ class ExportService : Service() {
             }
         } else {
             // Ekspor penuh: semua trek disusun bersama, tidak berpatokan pada Video 1.
-            timeline = arrangeTracks(parts)
+            timeline = parts
             listOf(Job(source, 0L, null, parts = timeline))
         }
         return null
@@ -384,7 +356,7 @@ class ExportService : Service() {
                                 .setEndPositionMs(it.endMs)
                                 .build(),
                         ).build()
-                        editedItem(item, job, it.look, output, sources[it.source], job.startMs + segment.start, Transitions.effects(parts, index), it, timelineLength, track = baseRows.getOrElse(index) { Layers.VIDEO })
+                        editedItem(item, job, it.look, output, sources[it.source], job.startMs + segment.start, Transitions.effects(parts, index), it, timelineLength)
                     }
                 }
                 val sequences = mutableListOf(EditedMediaItemSequence(items))
@@ -412,30 +384,6 @@ class ExportService : Service() {
                 }
                 // Suara video tambahan: hening sampai klipnya mulai, lalu bagian file yang dipakai.
                 // Suara klip yang jadi gambar dasar sudah ikut di urutan utama.
-                for (layer in overlayLayers ?: VideoLayers.stack(this)) {
-                    val volume = Layers.volume(this, layer.row) * layer.volume / 100
-                    if (volume == 0 || !hasAudio(layer.uri)) continue
-                    val (lead, pieces) = AudioCut.segments(
-                        layer.piece, job.startMs, job.startMs + length, timelineLength,
-                        VideoLayers.length(this, layer), false,
-                    ) ?: continue
-                    val chain = ArrayList<EditedMediaItem>()
-                    if (lead > 0) chain += EditedMediaItem.Builder(MediaItem.fromUri(silence(lead))).build()
-                    for ((from, to) in pieces) {
-                        val media = MediaItem.Builder().setUri(layer.uri).setClippingConfiguration(
-                            MediaItem.ClippingConfiguration.Builder().setStartPositionMs(from * layer.speed / 100).setEndPositionMs(to * layer.speed / 100).build(),
-                        ).build()
-                        chain += EditedMediaItem.Builder(media).setRemoveVideo(true)
-                            .setEffects(Effects(
-                                buildList<AudioProcessor> {
-                                    if (layer.speed != 100) add(SonicAudioProcessor().apply { setSpeed(layer.speed / 100f) })
-                                    addAll(Layers.gain(volume))
-                                },
-                                emptyList(),
-                            )).build()
-                    }
-                    sequences += EditedMediaItemSequence(chain)
-                }
                 // Suara potongan layar bagi: tiap potongan satu trek, didahului hening sampai bagiannya mulai.
                 if (Layers.on(this, Layers.VIDEO)) parts.forEachIndexed { index, part ->
                     for (cell in part.cells) {
@@ -459,9 +407,9 @@ class ExportService : Service() {
                     }
                 }
                 val composition = Composition.Builder(sequences)
-                // Video tambahan bisa saja tidak bersuara, jadi trek suara dipaksa ada.
+                // Video bisa saja tidak bersuara, jadi trek suara dipaksa ada.
                 val mixed = parts.map { it.source }.distinct().size > 1
-                if (gapped || mixed || baseRows.any { it != Layers.VIDEO } || sequences.size > 1 || !Layers.on(this, Layers.VIDEO)) composition.experimentalSetForceAudioTrack(true)
+                if (gapped || mixed || sequences.size > 1 || !Layers.on(this, Layers.VIDEO)) composition.experimentalSetForceAudioTrack(true)
                 t.start(composition.build(), temp.absolutePath)
             }
         } catch (e: Exception) {
@@ -663,10 +611,6 @@ class ExportService : Service() {
             } else {
                 // Hanya klip yang kena bagian ini yang dibuka, supaya hemat RAM.
                 val end = offset + (part?.length ?: 0L)
-                (overlayLayers ?: VideoLayers.stack(this)).forEach {
-                    val span = it.shown(total, VideoLayers.length(this, it))
-                    if (span.start < end && span.end > offset) overlays += LayerOverlay(this, it, offset, look.speed, total)
-                }
                 overlays += timedOverlays(offset, look.speed, part?.length ?: 0L, total)
             }
         } else {
@@ -822,8 +766,7 @@ class ExportService : Service() {
         // "Asli" mengikuti video pada bagian pertama.
         val (width, height) = sourceSize(sources[parts.firstOrNull()?.source ?: 0])
         // Ukuran semua bagian harus sama: berlaku juga bila videonya berbeda atau ada yang diputar.
-        val fixed = parts.any { it.look.rotation % 180 != 0 || it.cells.isNotEmpty() } || parts.map { it.source }.distinct().size > 1 ||
-            baseRows.any { it != Layers.VIDEO }
+        val fixed = parts.any { it.look.rotation % 180 != 0 || it.cells.isNotEmpty() } || parts.map { it.source }.distinct().size > 1
         return EditCanvas.size(EditSettings.load(this), width, height, fixed)
     }
 
