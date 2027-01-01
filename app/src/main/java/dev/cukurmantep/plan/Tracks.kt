@@ -38,6 +38,33 @@ object Tracks {
         return edit(taken, to) { TrackMove.putIn(it, part.copy(group = 0, at = -1), wanted, limit)?.first }
     }
 
+    /** Klip apa pun yang tampil. [level] 0 = paling belakang. [canBase] = boleh jadi gambar dasar. */
+    data class Shown(val level: Int, val start: Long, val end: Long, val canBase: Boolean = true)
+
+    /** Potongan waktu klip nomor [clip]; [base] = gambar dasar, selain itu ditempel di atas. */
+    data class Piece(val clip: Int, val start: Long, val end: Long, val base: Boolean)
+
+    /**
+     * Di tiap saat, gambar dasar adalah klip paling belakang yang sedang tampil, dari trek mana pun.
+     * Sisanya ditempel di atasnya.
+     */
+    fun arrange(clips: List<Shown>): List<Piece> {
+        val cuts = clips.flatMap { listOf(it.start, it.end) }.distinct().sorted()
+        val result = ArrayList<Piece>()
+        for ((from, to) in cuts.zipWithNext()) {
+            val active = clips.indices.filter { clips[it].start <= from && clips[it].end >= to }
+            val back = active.minByOrNull { clips[it].level } ?: continue
+            for (i in active) {
+                val base = i == back && clips[i].canBase
+                val last = result.indexOfLast { it.clip == i }
+                if (last >= 0 && result[last].end == from && result[last].base == base) {
+                    result[last] = result[last].copy(end = to)
+                } else result.add(Piece(i, from, to, base))
+            }
+        }
+        return result
+    }
+
     /** Satu klip dari simpanan lama Video 2 ke atas. */
     data class Old(
         val row: Int, val start: Long, val clip: TrackMove.Clip,

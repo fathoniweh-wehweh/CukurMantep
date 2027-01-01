@@ -35,6 +35,23 @@ class TracksTest {
         assertEquals(tracks, Tracks.parse(Tracks.format(tracks)))
     }
 
+    @Test fun trekBelakangMengisiDasarBergantian() {
+        val pieces = Tracks.arrange(listOf(Tracks.Shown(0, 0, 4000), Tracks.Shown(1, 2000, 6000)))
+        assertEquals(
+            listOf(
+                Tracks.Piece(0, 0, 4000, true),
+                Tracks.Piece(1, 2000, 4000, false),
+                Tracks.Piece(1, 4000, 6000, true),
+            ),
+            pieces,
+        )
+    }
+
+    @Test fun klipKecilTidakJadiDasar() {
+        val pieces = Tracks.arrange(listOf(Tracks.Shown(1, 0, 1000, canBase = false)))
+        assertEquals(listOf(Tracks.Piece(0, 0, 1000, false)), pieces)
+    }
+
     @Test fun klipLamaYangBertumpukDapatTrekSendiri() {
         val clip = TrackMove.toClip(Part(0, 4000), frame)
         val old = listOf(1000L, 2000L).map { Tracks.Old(10, it, clip, frame, 1, 10_000) }
