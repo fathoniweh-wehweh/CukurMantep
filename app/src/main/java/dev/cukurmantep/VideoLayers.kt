@@ -311,6 +311,15 @@ class LayerPreview(context: Context) : FrameLayout(context) {
         addView(outline, LayoutParams(-1, -1))
     }
 
+    /** Kotak klip yang sedang tampil, koordinat bingkai. */
+    fun boxOf(id: Int) = items[id]?.takeIf { it.view.alpha > 0f }?.box
+
+    /** Terapkan pengaturan klip sekarang juga, tanpa menunggu penyegaran berikutnya. */
+    fun show(layer: VideoLayers.Layer) {
+        items[layer.id]?.let { place(it, layer) }
+        outline.invalidate()
+    }
+
     /** Video tambahan di titik ini (koordinat bingkai); klip yang sedang diatur didahulukan. */
     fun hit(x: Float, y: Float): VideoLayers.Layer? {
         val shown = VideoLayers.stack(context).filter {

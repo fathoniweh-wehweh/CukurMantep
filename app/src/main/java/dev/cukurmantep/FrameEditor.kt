@@ -25,16 +25,39 @@ class FrameEditor(context: Context, private val screen: VideoPreview, private va
             if (mode == NONE) field = value
             invalidate()
         }
+
+    /** Kotak klip trek tambahan di dalam bingkai video (tanpa putaran miring); null = Video 1. */
+    var box: android.graphics.RectF? = null
+        set(value) {
+            if (mode == NONE) field = value?.let { android.graphics.RectF(it) }
+            invalidate()
+        }
+    /** Skala terkecil dan terbesar (persen) untuk klip trek tambahan, lebar dan tinggi terkunci. */
+    var limits = 20..400
+    /** Perubahan klip trek tambahan, selama diseret dan sesudah jari diangkat. */
+    var onBox: (EditParts.Look) -> Unit = {}
+    /** Ketukan di video tambahan lain diteruskan supaya klip itu terpilih. */
+    var other: (Float, Float) -> Boolean = { _, _ -> false }
+    val dragging get() = mode != NONE
+
     private var mode = NONE
+    private var startLook = EditParts.Look()
+    private var spread = 0f
+    private var spreadScale = 100
     private var lastX = 0f
     private var lastY = 0f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val d = resources.displayMetrics.density
 
-    private val cx get() = screen.centerX + look.moveX / 100f * screen.frameWidth
-    private val cy get() = screen.centerY + look.moveY / 100f * screen.frameHeight
-    private val halfW get() = screen.shownWidth * look.scaleX / 200f
-    private val halfH get() = screen.shownHeight * look.scaleY / 200f
+    private val zoom get() = screen.frameWidth / screen.stageWidth.toFloat().coerceAtLeast(1f)
+    private val baseWidth get() = box?.let { it.width() * zoom } ?: screen.shownWidth.toFloat()
+    private val baseHeight get() = box?.let { it.height() * zoom } ?: screen.shownHeight.toFloat()
+    private val cx get() = screen.centerX + (box?.let { it.centerX() * zoom - screen.frameWidth / 2f } ?: 0f) +
+        look.moveX / 100f * screen.frameWidth
+    private val cy get() = screen.centerY + (box?.let { it.centerY() * zoom - screen.frameHeight / 2f } ?: 0f) +
+        look.moveY / 100f * screen.frameHeight
+    private val halfW get() = baseWidth * look.scaleX / 200f
+    private val halfH get() = baseHeight * look.scaleY / 200f
 
     /** Tepi yang terlihat (sesudah dipotong), relatif terhadap tengah video. */
     private fun edges() = floatArrayOf(
@@ -70,10 +93,27 @@ class FrameEditor(context: Context, private val screen: VideoPreview, private va
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val (x, y) = local(event.x, event.y)
+        // Cubit dua jari mengubah ukuran klip trek tambahan.
+        if (box != null && event.pointerCount >= 2) {
+            val apart = hypot(event.getX(1) - event.getX(0), event.getY(1) - event.getY(0)).coerceAtLeast(1f)
+            if (mode != PINCH) {
+                mode = PINCH
+                spread = apart
+                spreadScale = look.scaleX
+            } else if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+                val scale = (spreadScale * apart / spread).roundToInt().coerceIn(limits.first, limits.last)
+                change(look.copy(scaleX = scale, scaleY = scale))
+            }
+            return true
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 // Jari di video tambahan: biarkan lewat, video itu yang digeser.
-                if (screen.layerAt(event.x, event.y)) return false
+                val outside = edges().let { (l, t, r, b) -> x < l || x > r || y < t || y > b }
+                if (box == null) {
+                    if (screen.layerAt(event.x, event.y)) return false
+                } else if (outside && other(event.x, event.y)) return false
+                startLook = look
                 parent.requestDisallowInterceptTouchEvent(true)
                 val (l, t, r, b) = edges()
                 val near = 24 * d
@@ -98,10 +138,15 @@ class FrameEditor(context: Context, private val screen: VideoPreview, private va
                         moveX = (look.moveX + (event.x - lastX) * 100 / screen.frameWidth.coerceAtLeast(1)).roundToInt().coerceIn(-100, 100),
                         moveY = (look.moveY + (event.y - lastY) * 100 / screen.frameHeight.coerceAtLeast(1)).roundToInt().coerceIn(-100, 100),
                     )
-                    SIZE -> look.copy(
-                        scaleX = (abs(x) * 200 / screen.shownWidth.coerceAtLeast(1)).roundToInt().coerceIn(20, 400),
-                        scaleY = (abs(y) * 200 / screen.shownHeight.coerceAtLeast(1)).roundToInt().coerceIn(20, 400),
-                    )
+                    SIZE -> {
+                        val sx = abs(x) * 200 / baseWidth.coerceAtLeast(1f)
+                        val sy = abs(y) * 200 / baseHeight.coerceAtLeast(1f)
+                        if (box == null) look.copy(
+                            scaleX = sx.roundToInt().coerceIn(20, 400),
+                            scaleY = sy.roundToInt().coerceIn(20, 400),
+                        ) else maxOf(sx, sy).roundToInt().coerceIn(limits.first, limits.last)
+                            .let { look.copy(scaleX = it, scaleY = it) }
+                    }
                     TURN -> {
                         val degrees = Math.toDegrees(atan2((event.y - cy).toDouble(), (event.x - cx).toDouble())) + 90
                         look.copy(angle = ((degrees.roundToInt() + 540) % 360) - 180)
@@ -114,20 +159,24 @@ class FrameEditor(context: Context, private val screen: VideoPreview, private va
                 }
                 // Gerakan yang terlalu kecil ditumpuk dulu supaya tidak hilang saat dibulatkan.
                 if (next == look) return true
-                val keep = mode
-                mode = NONE
-                look = next
-                mode = keep
-                screen.shape(next)
+                change(next)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 mode = NONE
-                done(look)
+                if (box == null) done(look) else if (look != startLook) onBox(look)
             }
         }
         lastX = event.x
         lastY = event.y
         return true
+    }
+
+    private fun change(next: EditParts.Look) {
+        val keep = mode
+        mode = NONE
+        look = next
+        mode = keep
+        if (box == null) screen.shape(next) else onBox(next)
     }
 
     private companion object {
@@ -139,5 +188,6 @@ class FrameEditor(context: Context, private val screen: VideoPreview, private va
         const val TOP = 5
         const val RIGHT = 6
         const val BOTTOM = 7
+        const val PINCH = 8
     }
 }

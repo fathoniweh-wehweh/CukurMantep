@@ -1,5 +1,6 @@
 package dev.cukurmantep
 
+import kotlin.math.roundToInt
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
@@ -178,6 +179,7 @@ class EditorActivity : Activity() {
     /** Klip video tambahan yang sedang diatur di bilah kanan; null = video utama. */
     private var shownLayer: Int? = null
     private lateinit var frame: FrameEditor
+    private var frameClip: VideoLayers.Layer? = null
     private var history = EditParts.History(emptyList())
     private var video: Uri? = null
     private var selected = 0
@@ -396,6 +398,7 @@ class EditorActivity : Activity() {
             // Reposisi dan Nuansa mengikuti klip video tambahan yang diketuk.
             if (!resultsHidden && (rightTool == ADJUST || rightTool == COLOR) && selectedLayer()?.id != shownLayer) refreshResults()
             syncCells()
+            if (rightTool == ADJUST) syncFrame()
             // Posisi putar pindah ke layar bagi gambar lain: bingkai sentuhnya ikut.
             if (!resultsHidden && rightTool == SPLIT && imageGroup().map { it.uri } != shownImages) refreshResults()
             tracks.sync(player.isPlaying && speeds[speed] == 1f, position(), fullLength)
@@ -491,6 +494,8 @@ class EditorActivity : Activity() {
         ProjectFiles.prefs(this).registerOnSharedPreferenceChangeListener(watcher)
         frame = FrameEditor(this, screen) { next -> adjust { next } }
         frame.visibility = View.GONE
+        frame.onBox = { frameLayer(it) }
+        frame.other = { x, y -> screen.layerIdAt(x, y).let { it != null && it != frameClip?.id } }
         screen.addView(frame, ViewGroup.LayoutParams(-1, -1))
         splitTouch = SplitEditor(
             this, screen,
@@ -1495,9 +1500,17 @@ class EditorActivity : Activity() {
         add(slider("Posisi tegak", 0, 100, (layer.y * 100).toInt()) { v -> set { it.copy(y = v / 100f) } })
         add(button("Putar 90\u00b0") { set { it.copy(rotation = (it.rotation + 90) % 360) }; refreshResults() })
         add(button("Balik arah") { set { it.copy(flip = !it.flip) }; refreshResults() })
-        add(label("Di pratinjau: geser dengan satu jari, cubit dua jari untuk ukuran."))
+        add(slider("Sudut (derajat)", -180, 180, layer.angle) { v -> set { it.copy(angle = v) } })
+        add(slider("Potong kiri (%)", 0, 45, layer.cropLeft) { v -> set { it.copy(cropLeft = v) } })
+        add(slider("Potong kanan (%)", 0, 45, layer.cropRight) { v -> set { it.copy(cropRight = v) } })
+        add(slider("Potong atas (%)", 0, 45, layer.cropTop) { v -> set { it.copy(cropTop = v) } })
+        add(slider("Potong bawah (%)", 0, 45, layer.cropBottom) { v -> set { it.copy(cropBottom = v) } })
+        add(label("Di pratinjau: geser isi, tarik sudut atau cubit untuk ukuran, batang sisi untuk potong, bulatan untuk putar."))
         add(button("Kembalikan posisi") {
-            set { it.copy(x = 0.05f, y = 0.05f, size = 40, rotation = 0, flip = false) }
+            set { it.copy(
+                x = 0.05f, y = 0.05f, size = 40, rotation = 0, flip = false,
+                angle = 0, cropLeft = 0, cropTop = 0, cropRight = 0, cropBottom = 0,
+            ) }
             refreshResults()
         })
     }
@@ -2508,11 +2521,6 @@ class EditorActivity : Activity() {
             if (!ExportState.running) VideoLayers.setSpeed(this, layer, speed, total)
             done()
         }
-        add(slider("Sudut (derajat)", -180, 180, layer.angle) { v -> set { it.copy(angle = v) } })
-        add(slider("Potong kiri (%)", 0, 45, layer.cropLeft) { v -> set { it.copy(cropLeft = v) } })
-        add(slider("Potong kanan (%)", 0, 45, layer.cropRight) { v -> set { it.copy(cropRight = v) } })
-        add(slider("Potong atas (%)", 0, 45, layer.cropTop) { v -> set { it.copy(cropTop = v) } })
-        add(slider("Potong bawah (%)", 0, 45, layer.cropBottom) { v -> set { it.copy(cropBottom = v) } })
         add(label("Nuansa video"))
         styleButtons(layer.style) { i ->
             set { it.copy(style = i) }
@@ -2865,6 +2873,53 @@ class EditorActivity : Activity() {
         }
     }
 
+    /** Bingkai sentuh Reposisi: untuk klip trek tambahan yang terpilih, atau bagian Video 1. */
+    private fun syncFrame() {
+        if (frame.dragging) return
+        val open = !resultsHidden && rightTool == ADJUST && !ExportState.running && !placing
+        val layer = selectedLayer()
+        if (layer != null) {
+            val area = if (open) screen.extras.boxOf(layer.id) else null
+            frameClip = layer
+            frame.box = area
+            frame.limits = (1000 + layer.size - 1) / layer.size..10000 / layer.size
+            frame.look = layer.look
+            frame.visibility = if (area != null) View.VISIBLE else View.GONE
+            return
+        }
+        frameClip = null
+        frame.box = null
+        // Di layar bagi, posisi diatur lewat pengaturan Split.
+        val part = history.parts.getOrNull(selected)
+        frame.visibility = if (open && part != null && part.cells.isEmpty()) View.VISIBLE else View.GONE
+        part?.let { frame.look = it.look }
+    }
+
+    /** Hasil bingkai sentuh diterapkan ke keadaan klip saat jari mulai menyentuh. */
+    private fun frameLayer(look: EditParts.Look) {
+        val old = frameClip ?: return
+        val area = frame.box ?: return
+        if (ExportState.running) return
+        // Tinggi klip sebagai bagian dari tinggi bingkai.
+        val tall = area.height() / screen.extras.height.coerceAtLeast(1)
+        val size = (old.size * look.scaleX / 100f).roundToInt().coerceIn(10, 100)
+        val midX = old.x + old.size / 200f + look.moveX / 100f
+        val midY = old.y + tall / 2 + look.moveY / 100f
+        val next = old.copy(
+            size = size,
+            x = (midX - size / 200f).coerceIn(0f, 1f),
+            y = (midY - tall * size / old.size / 2).coerceIn(0f, 1f),
+            angle = look.angle, cropLeft = look.cropLeft, cropTop = look.cropTop,
+            cropRight = look.cropRight, cropBottom = look.cropBottom,
+        )
+        VideoLayers.update(this, next)
+        screen.extras.show(next)
+        if (!frame.dragging) {
+            syncFrame()
+            refreshResults()
+        }
+    }
+
     /** Warnai tombol yang pengaturannya terbuka, dan tampilkan bingkai sentuh saat Reposisi. */
     private fun updateRight() {
         timeline.numberRow = if (!resultsHidden && rightTool == PART) partRow else null
@@ -2880,12 +2935,8 @@ class EditorActivity : Activity() {
             dark(b, !resultsHidden && rightTool == which)
             b.textSize = if (deckState.free) thumbDp(resources.configuration) / 6f else 9f
         }
-        // Di layar bagi, posisi diatur lewat pengaturan Split.
+        syncFrame()
         val part = history.parts.getOrNull(selected)
-        frame.visibility =
-            if (!resultsHidden && rightTool == ADJUST && part != null && part.cells.isEmpty() && !ExportState.running && !placing && selectedLayer() == null) View.VISIBLE
-            else View.GONE
-        part?.let { frame.look = it.look }
         val open = !resultsHidden && rightTool == SPLIT && !timeline.picking && !ExportState.running && !placing
         val images = imageGroup()
         shownImages = images.map { it.uri }

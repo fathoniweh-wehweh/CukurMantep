@@ -198,6 +198,7 @@ class VideoPreview(context: Context) : FrameLayout(context) {
     val shownHeight get() = (videoHeightShown * viewZoom).toInt()
     val frameWidth get() = (stage.width * viewZoom).toInt()
     val frameHeight get() = (stage.height * viewZoom).toInt()
+    val stageWidth get() = stage.width
     val centerX get() = stage.left + stage.width / 2f + panX
     val centerY get() = stage.top + stage.height / 2f + panY
 
@@ -242,12 +243,15 @@ class VideoPreview(context: Context) : FrameLayout(context) {
     }
 
     /** Ada video tambahan di titik ini? [x], [y] dalam koordinat tampilan ini. */
-    fun layerAt(x: Float, y: Float): Boolean {
+    fun layerAt(x: Float, y: Float): Boolean = layerIdAt(x, y) != null
+
+    /** Nomor video tambahan di titik ini; [x], [y] dalam koordinat tampilan ini. */
+    fun layerIdAt(x: Float, y: Float): Int? {
         val inverse = android.graphics.Matrix()
         stage.matrix.invert(inverse)
         val point = floatArrayOf(x - stage.left, y - stage.top)
         inverse.mapPoints(point)
-        return extras.hit(point[0], point[1]) != null
+        return extras.hit(point[0], point[1])?.id
     }
 
     /** Area di luar benda: geser dan cubit tampilan. Bila ada benda terpilih, cubitan tetap untuk benda itu. */
