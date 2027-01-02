@@ -6,6 +6,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.os.Bundle
+import android.graphics.Typeface
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
@@ -14,6 +16,10 @@ import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.widget.EditText
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -30,7 +36,11 @@ private class Paper(context: Context) : EditText(context) {
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w == oldw || w == 0) return
-        post {
+        post { fit() }
+    }
+
+    fun fit() {
+            if (width == 0) return
             // Satuan A5 dalam poin: 420 x 595, tepi 48, huruf 11.
             val unit = width / 420f
             val margin = (48 * unit).toInt()
@@ -39,7 +49,6 @@ private class Paper(context: Context) : EditText(context) {
             perPage = maxOf(1, ((595 - 96) * unit / lineHeight).toInt())
             minLines = perPage
             onPages()
-        }
     }
 
     val pages get() = maxOf(1, (lineCount + perPage - 1) / perPage)
@@ -50,7 +59,7 @@ private class Paper(context: Context) : EditText(context) {
         super.onDraw(canvas)
         val lines = layout ?: return
         val unit = width / 420f
-        mark.color = Color.parseColor("#90A4AE")
+        mark.color = Color.parseColor("#A1887F")
         mark.strokeWidth = unit
         mark.textSize = 8 * unit
         mark.textAlign = Paint.Align.RIGHT
@@ -69,32 +78,56 @@ private class Paper(context: Context) : EditText(context) {
     }
 }
 
+private const val COKLAT = "#4E342E"
+private const val COKLAT_MUDA = "#6D4C41"
+private const val KREM = "#F5ECD7"
+private const val TINTA = "#3E2723"
+
 class PageActivity : Activity() {
     private lateinit var paper: Paper
     private lateinit var status: TextView
+    private lateinit var note: EditText
+    private lateinit var sub: LinearLayout
+    private lateinit var desk: ScrollView
+    private lateinit var spread: LinearLayout
+    private lateinit var left: TextView
+    private lateinit var right: TextView
+    private lateinit var leftPanel: View
+    private lateinit var rightPanel: View
     private var file: File? = null
+    private var noteFile: File? = null
+    private var menu = ""
+    private var leaf = 0
     private var changed = false
+    private var noteChanged = false
     private val ui = Handler(Looper.getMainLooper())
     private val autosave = Runnable { save() }
+    private val prefs by lazy { getSharedPreferences("menulis", MODE_PRIVATE) }
+    private var key = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val name = intent.getStringExtra(EXTRA_NAME) ?: return finish()
-        val target = File(Manuscripts.dir(this), name)
-        val text = if (!target.exists()) "" else runCatching { target.readText() }.getOrElse {
-            // Gagal dibaca: jangan dibuka, supaya tidak tertimpa naskah kosong.
-            Toast.makeText(this, "Naskah tidak bisa dibaca.", Toast.LENGTH_LONG).show()
+        actionBar?.hide()
+        window.statusBarColor = Color.parseColor(COKLAT)
+        key = intent.getStringExtra(EXTRA_NAME) ?: return finish()
+        val target = File(Manuscripts.dir(this), key)
+        val notes = File(File(filesDir, "catatan").apply { mkdirs() }, key)
+        fun read(f: File) = if (!f.exists()) "" else runCatching { f.readText() }.getOrNull()
+        val text = read(target)
+        val noteText = read(notes)
+        // Gagal dibaca: jangan dibuka, supaya tidak tertimpa file kosong.
+        if (text == null || noteText == null) {
+            toast("File tidak bisa dibaca.")
             return finish()
         }
-        title = "Menulis"
+
         status = TextView(this).apply {
             gravity = Gravity.CENTER
-            setPadding(0, Ui.dp(context, 6), 0, Ui.dp(context, 6))
-            setTextColor(Color.DKGRAY)
+            setTextColor(Color.parseColor(KREM))
+            setBackgroundColor(Color.parseColor(COKLAT))
         }
         paper = Paper(this).apply {
-            setBackgroundColor(Color.WHITE)
-            setTextColor(Color.BLACK)
+            setTextColor(Color.parseColor(TINTA))
             setHintTextColor(Color.GRAY)
             gravity = Gravity.TOP
             hint = "Baris pertama jadi judul naskah."
@@ -102,32 +135,237 @@ class PageActivity : Activity() {
                 InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             setText(text)
         }
+        note = EditText(this).apply {
+            setBackgroundColor(Color.parseColor(KREM))
+            setTextColor(Color.parseColor(TINTA))
+            gravity = Gravity.TOP
+            hint = "Catatan atau rencana tulisan"
+            textSize = 14f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            setText(noteText)
+        }
         file = target
-        paper.onPages = { status.post { status.text = "Halaman ${paper.page} dari ${paper.pages}" } }
-        paper.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: Editable?) {
-                changed = true
-                ui.removeCallbacks(autosave)
-                ui.postDelayed(autosave, 800)
-                paper.onPages()
-            }
-        })
-        val desk = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#CFD8DC"))
+        noteFile = notes
+
+        desk = ScrollView(this).apply {
             val pad = Ui.dp(context, 8)
             setPadding(pad, pad, pad, pad)
             clipToPadding = false
             addView(paper)
         }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            fitsSystemWindows = true
-            addView(status, LinearLayout.LayoutParams(-1, -2))
-            addView(desk, LinearLayout.LayoutParams(-1, 0, 1f))
-        })
+        left = page()
+        right = page()
+        val leaves = row(left, right).apply { gravity = Gravity.TOP }
+        for (v in listOf(left, right)) {
+            v.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(4, 4, 4, 4) }
+        }
+        spread = column(
+            row(button("‹ Sebelum") { leaf -= 2; render() }, button("Sesudah ›") { leaf += 2; render() }),
+            ScrollView(this).apply { addView(leaves) },
+        ).apply { visibility = View.GONE }
+
+        leftPanel = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor(COKLAT_MUDA))
+            visibility = View.GONE
+            addView(column(
+                label("Huruf formal"),
+                button("Serif") { font("serif") },
+                button("Polos") { font("sans-serif") },
+                label("Huruf artistik"),
+                button("Tulisan tangan") { font("cursive") },
+                button("Santai") { font("casual") },
+                button("Mesin ketik") { font("serif-monospace") },
+                label("Catatan"),
+                button("Buka file") { openNote() },
+            ))
+        }
+        rightPanel = column(
+            label("Notepad"),
+            row(
+                button("Buka") { openNote() },
+                button(".txt") { saveAs(1, "catatan.txt") },
+                button(".md") { saveAs(1, "catatan.md") },
+            ),
+            note,
+        ).apply {
+            setBackgroundColor(Color.parseColor(COKLAT_MUDA))
+            visibility = View.GONE
+        }
+        note.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+
+        val top = row(
+            button("Home") {
+                startActivity(Intent(this, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            },
+            button("Pengaturan") { show("atur") },
+            button("Ekspor") { show("ekspor") },
+            button("Nuansa") { show("nuansa") },
+            button("◧ Huruf") { toggle(leftPanel) },
+            button("Catatan ◨") { toggle(rightPanel) },
+        )
+        sub = row().apply {
+            setBackgroundColor(Color.parseColor(COKLAT_MUDA))
+            visibility = View.GONE
+        }
+        val middle = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#A1887F"))
+            addView(desk)
+            addView(spread)
+        }
+        val work = row()
+        work.addView(leftPanel, LinearLayout.LayoutParams(Ui.dp(this, 130), -1))
+        work.addView(middle, LinearLayout.LayoutParams(0, -1, 1f))
+        work.addView(rightPanel, LinearLayout.LayoutParams(Ui.dp(this, 190), -1))
+
+        val root = column(HorizontalScrollView(this).apply { addView(top) }, sub, work, status)
+        work.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        root.setBackgroundColor(Color.parseColor(COKLAT))
+        root.fitsSystemWindows = true
+        setContentView(root)
+
+        paper.onPages = {
+            status.post {
+                status.text = "Halaman ${paper.page} dari ${paper.pages}"
+                if (spread.visibility == View.VISIBLE) render()
+            }
+        }
+        watch(paper) { changed = true; paper.onPages() }
+        watch(note) { noteChanged = true }
+        nuance(prefs.getBoolean("$key.artistik", false))
+        font(prefs.getString("$key.huruf", "serif")!!)
+        if (savedInstanceState?.getBoolean("dua") == true) paper.post { paper.post { twoPages(true) } }
     }
+
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        out.putBoolean("dua", spread.visibility == View.VISIBLE)
+    }
+
+    private fun show(name: String) {
+        menu = if (menu == name) "" else name
+        sub.removeAllViews()
+        sub.visibility = if (menu.isEmpty()) View.GONE else View.VISIBLE
+        val items = when (menu) {
+            "atur" -> listOf(button("1. Halaman") { twoPages(false) }, button("2. Buku (baca)") { twoPages(true) })
+            "ekspor" -> listOf(button("Naskah .txt") { saveAs(2, "naskah.txt") }, label("E-pub dan doc menyusul"))
+            "nuansa" -> listOf(button("Formal") { nuance(false) }, button("Artistik") { nuance(true) })
+            else -> emptyList()
+        }
+        items.forEach { sub.addView(it) }
+    }
+
+    private fun twoPages(on: Boolean) {
+        spread.visibility = if (on) View.VISIBLE else View.GONE
+        desk.visibility = if (on) View.INVISIBLE else View.VISIBLE
+        leaf = (paper.page - 1) / 2 * 2
+        if (on) {
+            (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+                .hideSoftInputFromWindow(paper.windowToken, 0)
+            spread.post { render() }
+        }
+    }
+
+    /** Potongan teks diambil dari baris-baris kertas utama. */
+    private fun render() {
+        val lines = paper.layout ?: return
+        leaf = leaf.coerceIn(0, (paper.pages - 1) / 2 * 2)
+        listOf(left, right).forEachIndexed { i, view ->
+            val first = (leaf + i) * paper.perPage
+            val last = minOf(first + paper.perPage, lines.lineCount) - 1
+            val unit = view.width / 420f
+            val margin = (48 * unit).toInt()
+            view.setPadding(margin, margin, margin, margin)
+            view.setTextSize(TypedValue.COMPLEX_UNIT_PX, 11 * unit)
+            view.minHeight = (595 * unit).toInt()
+            view.typeface = paper.typeface
+            view.background = paper.background.constantState?.newDrawable()
+            view.text = if (first > last) "" else
+                paper.text.substring(lines.getLineStart(first), lines.getLineEnd(last))
+        }
+    }
+
+    private fun font(name: String) {
+        paper.typeface = Typeface.create(name, Typeface.NORMAL)
+        prefs.edit().putString("$key.huruf", name).apply()
+        paper.post { paper.fit() }
+    }
+
+    private fun nuance(art: Boolean) {
+        paper.setBackgroundColor(Color.parseColor(if (art) "#E8D3A7" else "#FBF6E9"))
+        prefs.edit().putBoolean("$key.artistik", art).apply()
+        paper.onPages()
+    }
+
+    private fun toggle(panel: View) {
+        panel.visibility = if (panel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+    }
+
+    private fun openNote() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+        startActivityForResult(intent, 3)
+    }
+
+    private fun saveAs(code: Int, name: String) {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, name)
+        startActivityForResult(intent, code)
+    }
+
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        val uri = data?.data ?: return
+        if (result != RESULT_OK) return
+        runCatching {
+            if (code == 3) {
+                val added = contentResolver.openInputStream(uri)!!.use { it.reader().readText() }
+                // Ditambahkan di bawah, supaya catatan lama tidak hilang.
+                if (note.length() > 0) note.append("\n\n")
+                note.append(added)
+                rightPanel.visibility = View.VISIBLE
+            } else {
+                val value = (if (code == 1) note else paper).text.toString()
+                contentResolver.openOutputStream(uri, "wt")!!.use { it.write(value.toByteArray()) }
+                toast("Tersimpan.")
+            }
+        }.onFailure { toast("Gagal. Coba file lain.") }
+    }
+
+    private fun watch(view: EditText, action: () -> Unit) =
+        view.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                action()
+                ui.removeCallbacks(autosave)
+                ui.postDelayed(autosave, 800)
+            }
+        })
+
+    private fun row(vararg views: View) = LinearLayout(this).apply { views.forEach { addView(it) } }
+
+    private fun column(vararg views: View) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        views.forEach { addView(it) }
+    }
+
+    private fun label(value: String) = TextView(this).apply {
+        text = value
+        setTextColor(Color.parseColor(KREM))
+        val pad = Ui.dp(context, 8)
+        setPadding(pad, pad, pad, pad)
+    }
+
+    private fun button(name: String, action: () -> Unit) = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+        text = name
+        isAllCaps = false
+        minWidth = 0
+        minimumWidth = Ui.dp(context, 56)
+        setTextColor(Color.parseColor(KREM))
+        setOnClickListener { action() }
+    }
+
+    private fun page() = TextView(this).apply { setTextColor(Color.parseColor(TINTA)) }
+
+    private fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_LONG).show()
 
     override fun onPause() {
         ui.removeCallbacks(autosave)
@@ -136,13 +374,19 @@ class PageActivity : Activity() {
     }
 
     private fun save() {
-        val target = file ?: return
-        if (!changed) return
-        val text = paper.text.toString()
-        // Naskah baru yang masih kosong tidak dibuatkan file.
-        if (text.isEmpty() && !target.exists()) return
-        if (Manuscripts.write(target, text)) changed = false
-        else Toast.makeText(this, "Naskah gagal disimpan.", Toast.LENGTH_LONG).show()
+        changed = store(file, paper, changed)
+        noteChanged = store(noteFile, note, noteChanged)
+    }
+
+    /** Mengembalikan true bila masih ada perubahan yang belum tersimpan. */
+    private fun store(target: File?, view: EditText, dirty: Boolean): Boolean {
+        if (target == null || !dirty) return dirty
+        val value = view.text.toString()
+        // File baru yang masih kosong tidak dibuat.
+        if (value.isEmpty() && !target.exists()) return false
+        if (Manuscripts.write(target, value)) return false
+        toast("Gagal menyimpan.")
+        return true
     }
 
     companion object {
