@@ -18,6 +18,7 @@ import dev.cukurmantep.plan.EditParts
 import dev.cukurmantep.plan.TrackLength
 import dev.cukurmantep.plan.FlowPlan
 import dev.cukurmantep.plan.FlowZoom
+import dev.cukurmantep.plan.MarkTime
 import dev.cukurmantep.plan.Ruler
 import dev.cukurmantep.plan.Span
 import kotlin.math.abs
@@ -156,7 +157,17 @@ class EditTimelineView(context: Context) : View(context) {
     var onSeek: (Long) -> Unit = {}
     /** Kepala garis merah diketuk (tanpa digeser): potong di situ. */
     var onCutHead: () -> Unit = {}
+    /** Mode potong: penanda jadi merah bergunting, dan ketukan di kepalanya memotong. */
+    var cutArmed = false
+    /** Angka waktu di kotak penanda diketuk: waktu diketik sendiri. */
+    var onTimeHead: () -> Unit = {}
     private var onHead = false
+    /** Jari mengenai gunting (true) atau angka waktunya (false) di kotak penanda. */
+    private var onScissors = false
+    /** Tepi kiri, batas gunting, dan tepi kanan kotak penanda saat mode potong. */
+    private var headLeft = 0f
+    private var headSplit = 0f
+    private var headRight = 0f
     var canUndo = false
     var canRedo = false
     var onUndo: () -> Unit = {}
@@ -230,7 +241,8 @@ class EditTimelineView(context: Context) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val density = resources.displayMetrics.density
     private val label get() = 128 * density
-    private val header get() = 20 * density
+    // Mode potong: bagian atas meninggi supaya kotak gunting mudah ditekan.
+    private val header get() = (if (cutArmed) 30 else 20) * density
     /** Bagian bawah: tong sampah di kiri, tampilan dekat di kanan. */
     private val bin get() = 56 * density
     /** Lebar satu tombol di kiri bawah: tong sampah, undo, redo. */
@@ -589,21 +601,8 @@ class EditTimelineView(context: Context) : View(context) {
                 paint.color = color("#FBC02D")
                 canvas.drawRect(x - 2 * density, header, x + 2 * density, height - bin, paint)
             }
-            paint.color = Color.RED
             val x = xOf(playhead)
-            if (x >= label - density) {
-                canvas.drawRect(x - density, 0f, x + density, height - bin, paint)
-                // Kepala garis: bulatan berikon gunting, ketuk untuk memotong.
-                if (!picking && flow == null) {
-                    canvas.drawCircle(x, 9 * density, 9 * density, paint)
-                    val scissors = context.getDrawable(R.drawable.ed_scissors)!!.mutate()
-                    scissors.setTint(Color.WHITE)
-                    scissors.setBounds(
-                        (x - 6 * density).toInt(), (3 * density).toInt(), (x + 6 * density).toInt(), (15 * density).toInt(),
-                    )
-                    scissors.draw(canvas)
-                }
-            }
+            if (x >= label - density) drawPlayhead(canvas, x)
         }
         drawStrip(canvas)
         if (dragging && !picking && (held == null || holdMode == 0)) drawTrashBox(canvas)
@@ -615,6 +614,39 @@ class EditTimelineView(context: Context) : View(context) {
                 6 * density, 6 * density, paint,
             )
         }
+    }
+
+    private fun markerColor() = if (cutArmed) Color.RED else color("#00C853")
+
+    /** Garis penanda dengan kotak waktu; saat mode potong berbentuk [gunting | waktu]. */
+    private fun drawPlayhead(canvas: Canvas, x: Float) {
+        paint.color = markerColor()
+        canvas.drawRect(x - density, 0f, x + density, height - bin, paint)
+        val cutting = cutArmed && !picking && flow == null
+        val time = if (cutArmed) MarkTime.format(playhead) else CutList.time(playhead)
+        paint.textSize = (if (cutting) 12 else 10) * density
+        val icon = if (cutting) 30 * density else 0f
+        val wide = paint.measureText(time) + icon + 12 * density
+        val left = (x - wide / 2).coerceIn(0f, maxOf(0f, width - wide))
+        val bottom = header - density
+        canvas.drawRoundRect(left, density, left + wide, bottom, 4 * density, 4 * density, paint)
+        headLeft = left
+        headSplit = left + icon
+        headRight = left + wide
+        val baseline = (density + bottom) / 2 + paint.textSize * 0.35f
+        if (cutting) {
+            val scissors = context.getDrawable(R.drawable.ed_scissors)!!.mutate()
+            scissors.setTint(Color.WHITE)
+            scissors.setBounds(
+                (left + 6 * density).toInt(), (6 * density).toInt(),
+                (left + 24 * density).toInt(), (24 * density).toInt(),
+            )
+            scissors.draw(canvas)
+            paint.color = Color.WHITE
+            canvas.drawRect(headSplit, 5 * density, headSplit + density, bottom - 4 * density, paint)
+        }
+        paint.color = if (cutArmed) Color.WHITE else color("#0B1218")
+        canvas.drawText(time, left + icon + 6 * density, baseline, paint)
     }
 
     private fun seconds(ms: Long) = String.format(java.util.Locale.US, "%.1f dtk", ms / 1000f)
@@ -710,7 +742,7 @@ class EditTimelineView(context: Context) : View(context) {
         canvas.drawText(fit("Klip ${selected + 1} \u00b7 ${CutList.time(to - from)}", stripRight - stripLeft - 16 * density), stripLeft + 8 * density, top + 26 * density, paint)
         val at = EditParts.offset(parts, selected)
         if (edge == 0 && playhead in at..at + p.length) {
-            paint.color = Color.RED
+            paint.color = markerColor()
             val x = stripX(p.startMs + p.toSource(playhead - at))
             canvas.drawRect(x - density, bar, x + density, base, paint)
         }
@@ -1043,8 +1075,11 @@ class EditTimelineView(context: Context) : View(context) {
                     postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                 } else if (event.y < header) {
                     scrubbing = true
-                    // Jari di kepala garis merah: tunggu dulu, ketukan memotong dan geseran memindahkan.
-                    onHead = !picking && videoLength() > 0 && abs(event.x - xOf(playhead)) <= 18 * density
+                    // Mode potong, jari di kotak penanda: ketukan gunting memotong, ketukan waktu
+                    // membuka isian, dan geseran memindahkan.
+                    onHead = cutArmed && !picking && flow == null && videoLength() > 0 &&
+                        event.x >= headLeft - 6 * density && event.x <= headRight + 6 * density
+                    onScissors = event.x < headSplit
                     if (!onHead) onSeek(timeAt(event.x))
                 }
                 invalidate()
@@ -1107,7 +1142,7 @@ class EditTimelineView(context: Context) : View(context) {
                 removeCallbacks(longPress)
                 val row = pressedRow
                 val clip = held
-                if (onHead) onCutHead()
+                if (onHead) { if (onScissors) onCutHead() else onTimeHead() }
                 if (clip != null && !scrolling && !scrubbing) {
                     val next = newSpan
                     // Per bagian: dijatuhkan di atas klip lain pada trek yang sama = bertukar.

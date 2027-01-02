@@ -239,7 +239,37 @@ class EditorActivity : Activity() {
         redraw()
     }
 
-    /** Potong tepat di garis merah: klip aset yang terpilih, atau video bila tidak ada. */
+    private fun toggleCut() {
+        if (ExportState.running) return
+        timeline.cutArmed = !timeline.cutArmed
+        updateRight()
+    }
+
+    /** Ketik waktu penanda sendiri, supaya titik potongnya presisi. */
+    private fun markDialog() {
+        if (ExportState.running) return
+        pause()
+        val input = android.widget.EditText(this).apply {
+            isSingleLine = true
+            setText(dev.cukurmantep.plan.MarkTime.format(position()))
+            selectAll()
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Waktu potong (menit:detik.persepuluh)")
+            .setView(input)
+            .setPositiveButton("Pindah") { _, _ ->
+                val ms = dev.cukurmantep.plan.MarkTime.parse(input.text.toString())
+                if (ms == null) toast("Tulis seperti 01:12.5")
+                else {
+                    previewEnd = null
+                    seek(ms.coerceAtMost(fullLength))
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    /** Potong tepat di garis penanda: klip aset yang terpilih, atau video bila tidak ada. */
     private fun cutAtPlayhead() {
         if (ExportState.running || cutClip()) return
         edit(EditParts.split(history.parts, position()), "Terlalu dekat dengan ujung bagian.")
@@ -579,10 +609,11 @@ class EditorActivity : Activity() {
             it.minHeight = 0
             it.minimumHeight = 0
         }
-        // Ketuk langsung memotong; tahan untuk potong otomatis.
-        cutButton = act("Potong", R.drawable.ed_scissors) { cutAtPlayhead() }
+        // Ketuk: siap potong (penanda merah) atau kembali hijau; tahan untuk potong otomatis.
+        cutButton = act("Potong", R.drawable.ed_scissors) { toggleCut() }
         cutButton.setOnLongClickListener { openRight(CUT_PANEL); true }
         timeline.onCutHead = { cutAtPlayhead() }
+        timeline.onTimeHead = { markDialog() }
         splitButton = act("Split", R.drawable.ed_split) { toggleSplit() }
         colorButton = act("Nuansa", R.drawable.ed_color) { openRight(COLOR) }
         clipsButton = act("Clip render", R.drawable.ed_render_clip) { openRight(CLIP_RENDER) }
@@ -1870,9 +1901,6 @@ class EditorActivity : Activity() {
     /** "Tambah trek video": salinan baru dari cetakan yang sama, langsung jadi trek yang disunting. */
     private fun newVideoTrack() {
         if (ExportState.running) return
-        if (videoTracks.size >= TrackSettings.MAX_VIDEO) {
-            return toast("Maksimal ${TrackSettings.MAX_VIDEO} trek video, supaya HP tetap lancar.")
-        }
         val id = Layers.addTrack(this, Layers.VIDEO)
         syncTracks()
         refresh()
@@ -2291,8 +2319,8 @@ class EditorActivity : Activity() {
         if (picks.size < 2) return toast("Pilih minimal dua nomor.")
         val next = dev.cukurmantep.plan.Tracks.stack(
             videoTracks.map { dev.cukurmantep.plan.Tracks.Track(it.id, it.parts) },
-            partRow, picks, TrackSettings.MAX_VIDEO,
-        ) ?: return toast("Trek video tidak cukup (maksimal ${TrackSettings.MAX_VIDEO}). Kurangi pilihan.")
+            partRow, picks, Int.MAX_VALUE,
+        ) ?: return toast("Pilihan itu tidak bisa ditumpuk.")
         val start = EditParts.offset(history.parts, picks.first())
         timeline.stackKeys = null
         val made = next.filter { it.id < 0 }.associate { it.id to Layers.addTrack(this, Layers.VIDEO) }
@@ -2568,6 +2596,15 @@ class EditorActivity : Activity() {
         )) {
             dark(b, !resultsHidden && rightTool == which)
             b.textSize = if (deckState.free) thumbDp(resources.configuration) / 6f else 9f
+        }
+        if (timeline.cutArmed) {
+            dark(cutButton, true)
+            cutButton.background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = Ui.dp(this@EditorActivity, 10).toFloat()
+                setColor(0xFFD32F2F.toInt())
+            }
+            cutButton.setTextColor(0xFFFFFFFF.toInt())
+            cutButton.compoundDrawables[1]?.setTint(0xFFFFFFFF.toInt())
         }
         syncFrame()
         val part = history.parts.getOrNull(selected)

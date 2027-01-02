@@ -10,8 +10,6 @@ import android.widget.Toast
 /** "Jumlah trek": dipakai bersama oleh editor video dan proyek kliping. */
 object TrackSettings {
     private const val MAX = 4
-    /** Tiap trek video memakai satu pemutar, jadi batasnya lebih kecil untuk RAM 4 GB. */
-    const val MAX_VIDEO = 3
     private val kinds = listOf(
         "Teks" to Layers.TEXT, "Gambar" to Layers.IMAGE, "Animasi" to Layers.ANIM,
         "Audio" to Layers.SOUND,
@@ -35,7 +33,7 @@ object TrackSettings {
     private fun change(c: Context, kind: Int, step: Int) {
         if (step > 0) {
             val now = count(c, kind)
-            val max = if (kind == Layers.VIDEO) MAX_VIDEO else MAX
+            val max = if (kind == Layers.VIDEO) Int.MAX_VALUE else MAX
             if (now >= max) return toast(c, "Maksimal $max trek, supaya HP tetap lancar.")
             // Audio tanpa isi belum punya trek, jadi dibuat sampai jumlahnya bertambah.
             while (count(c, kind) <= now) Layers.addTrack(c, kind)

@@ -17,7 +17,7 @@ Tanda: [x] sudah jadi dan terbukti di HP, [ ] belum dibuat.
 
 - [x] 1. Hapus kode trek video kedua (sementara hanya ada satu trek video)
 - [x] 2. Jadikan kode trek video sebagai cetakan yang bisa dipakai berkali-kali
-- [ ] 3. Nyalakan lagi "Tambah trek video" dari cetakan itu, untuk pratinjau dan ekspor
+- [x] 3. Nyalakan lagi "Tambah trek video" dari cetakan itu, untuk pratinjau dan ekspor
 - [ ] 4. Uji di HP: semua fitur sama di setiap trek, ekspor sama dengan pratinjau
 
 ### Sesudahnya
