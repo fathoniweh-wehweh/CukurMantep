@@ -212,7 +212,7 @@ class PageActivity : Activity() {
             addView(column(
                 box("🔤", "Huruf") { pickFont() },
                 box("🔠", "Ukuran") { pickSize() },
-                box("🖼", "Gambar") { pick(4, "image/*") },
+                box("🖼", "Gambar") { pictureMenu() },
             ))
         }
         rightPanel = column(
@@ -290,7 +290,13 @@ class PageActivity : Activity() {
             "atur" -> listOf(box("📐", "Layout") { show("layout") }, box("🧰", "Persiapan") { show("siap") })
             "layout" -> listOf(box("📄", "Halaman") { twoPages(false) }, box("📖", "Buku") { twoPages(true) })
             "siap" -> listOf("📱" to "Webtoon", "📕" to "Novel", "📝" to "Cerpen", "💬" to "Komik")
-                .map { (icon, name) -> box(icon, name) { toast("$name belum berfungsi.") } }
+                .map { (icon, name) ->
+                    box(icon, name) {
+                        if (name == "Webtoon") {
+                            startActivity(Intent(this, WebtoonActivity::class.java).putExtra(EXTRA_NAME, key))
+                        } else toast("$name belum berfungsi.")
+                    }
+                }
             "ekspor" -> listOf(box("📤", "Naskah .txt") { saveAs(2, "naskah.txt") })
             "nuansa" -> listOf(box("🏛", "Formal") { nuance(false) }, box("🎨", "Artistik") { nuance(true) })
             else -> emptyList()
@@ -310,8 +316,70 @@ class PageActivity : Activity() {
         background = GradientDrawable().apply {
             setColor(Color.parseColor("#8D6E63"))
             cornerRadius = Ui.dp(context, 10).toFloat()
+            setStroke(Ui.dp(context, 1), Color.parseColor("#C9A45C"))
         }
+        classic(this)
         setOnClickListener { action() }
+    }
+
+    private fun pictureMenu() {
+        AlertDialog.Builder(this)
+            .setTitle("Gambar")
+            .setItems(arrayOf("Ambil gambar dari HP", "Buat prompt gambar AI")) { _, i ->
+                if (i == 0) pick(4, "image/*") else makePrompt()
+            }
+            .show()
+    }
+
+    /** Nomor halaman diisi = seluruh halaman itu; kosong = teks yang diblok atau disalin. */
+    private fun makePrompt() {
+        val input = EditText(this).apply {
+            hint = "Halaman berapa? (boleh kosong)"
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Kirim ke AI")
+            .setMessage("Kosongkan untuk memakai teks yang diblok atau disalin.")
+            .setView(input)
+            .setPositiveButton("Lanjut") { _, _ -> preview(input.text.toString().trim()) }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun preview(number: String) {
+        val raw = if (number.isNotEmpty()) {
+            val lines = paper.layout ?: return
+            val breaks = paper.breaks()
+            val page = (number.toIntOrNull() ?: 0) - 1
+            if (page !in breaks.indices) return toast("Halaman hanya 1 sampai ${breaks.size}.")
+            val end = breaks.getOrNull(page + 1)?.let { lines.getLineStart(it) } ?: paper.length()
+            paper.text.substring(lines.getLineStart(breaks[page]), end)
+        } else {
+            val from = minOf(paper.selectionStart, paper.selectionEnd).coerceAtLeast(0)
+            val to = maxOf(paper.selectionStart, paper.selectionEnd).coerceAtLeast(0)
+            if (from < to) paper.text.substring(from, to) else {
+                val clip = (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip
+                clip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+            }
+        }
+        val scene = raw.replace(Regex("\\[gambar:\\w+]"), "").trim()
+        if (scene.isEmpty()) return toast("Isi nomor halaman, atau blok / salin teksnya dulu.")
+        val answers = getSharedPreferences("webtoon", MODE_PRIVATE)
+        val prompt = Webtoon.prompt({ answers.getString("$key.$it", "")!! }, scene)
+        AlertDialog.Builder(this)
+            .setTitle("Prompt gambar")
+            .setMessage(prompt)
+            .setPositiveButton("Kirim ke AI") { _, _ ->
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, prompt)
+                startActivity(Intent.createChooser(send, "Kirim ke AI"))
+            }
+            .setNeutralButton("Salin") { _, _ ->
+                (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("Prompt", prompt))
+                toast("Disalin.")
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
     }
 
     private fun pickSize() {

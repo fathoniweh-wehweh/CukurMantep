@@ -129,6 +129,10 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard" />
+        <activity
+            android:name=".WebtoonActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <activity android:name=".WritingActivity" android:exported="false" />
         <activity
             android:name=".PageActivity"

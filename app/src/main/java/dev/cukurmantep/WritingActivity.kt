@@ -88,7 +88,9 @@ class WritingActivity : Activity() {
         background = GradientDrawable().apply {
             setColor(Color.parseColor("#6D4C41"))
             cornerRadius = Ui.dp(context, 12).toFloat()
+            setStroke(Ui.dp(context, 2), Color.parseColor("#C9A45C"))
         }
+        classic(this)
         setOnClickListener { action() }
     }
 
