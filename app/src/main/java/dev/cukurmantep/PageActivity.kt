@@ -338,7 +338,7 @@ class PageActivity : Activity() {
 
     private class Part(val name: String, val from: Int, val to: Int)
 
-    /** Daftar halaman: teks berukuran Judul = bab, Subjudul = sub bab. */
+    /** Daftar halaman: teks 18 px ke atas = bab, 14 sampai 16 px = sub bab. */
     private fun parts(): List<Part> {
         val text = paper.text
         val heads = text.getSpans(0, text.length, RelativeSizeSpan::class.java)
@@ -482,10 +482,11 @@ class PageActivity : Activity() {
     }
 
     private fun pickSize() {
-        val sizes = listOf("Kecil" to 0.8f, "Normal" to 1f, "Subjudul" to 1.35f, "Judul" to 1.8f)
+        // 11 px adalah ukuran biasa di halaman.
+        val sizes = intArrayOf(8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32)
         AlertDialog.Builder(this)
-            .setTitle("Ukuran untuk teks terpilih / baris ini")
-            .setItems(sizes.map { it.first }.toTypedArray()) { _, i -> resize(sizes[i].second) }
+            .setTitle("Ukuran huruf")
+            .setItems(sizes.map { "$it px" }.toTypedArray()) { _, i -> resize(sizes[i] / 11f) }
             .show()
     }
 
