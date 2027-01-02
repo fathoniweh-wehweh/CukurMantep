@@ -105,8 +105,11 @@ class PageActivity : Activity() {
     private lateinit var sub: LinearLayout
     private lateinit var desk: ScrollView
     private lateinit var spread: LinearLayout
-    private lateinit var left: TextView
-    private lateinit var right: TextView
+    private lateinit var left: EditText
+    private lateinit var right: EditText
+    private val starts = IntArray(2)
+    private val ends = IntArray(2)
+    private var filling = false
     private lateinit var leftPanel: View
     private lateinit var fontButton: Button
     private lateinit var rightPanel: View
@@ -169,8 +172,8 @@ class PageActivity : Activity() {
             clipToPadding = false
             addView(paper)
         }
-        left = page()
-        right = page()
+        left = page(0)
+        right = page(1)
         val leaves = row(left, right).apply { gravity = Gravity.TOP }
         for (v in listOf(left, right)) {
             v.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(4, 4, 4, 4) }
@@ -256,7 +259,7 @@ class PageActivity : Activity() {
         sub.removeAllViews()
         sub.visibility = if (menu.isEmpty()) View.GONE else View.VISIBLE
         val items = when (menu) {
-            "atur" -> listOf(button("1. Halaman") { twoPages(false) }, button("2. Buku (baca)") { twoPages(true) })
+            "atur" -> listOf(button("1. Halaman") { twoPages(false) }, button("2. Buku") { twoPages(true) })
             "ekspor" -> listOf(button("Naskah .txt") { saveAs(2, "naskah.txt") }, label("E-pub dan doc menyusul"))
             "nuansa" -> listOf(button("Formal") { nuance(false) }, button("Artistik") { nuance(true) })
             else -> emptyList()
@@ -275,13 +278,19 @@ class PageActivity : Activity() {
         }
     }
 
-    /** Potongan teks diambil dari baris-baris kertas utama. */
+    /** Tiap halaman buku adalah potongan dari naskah di kertas utama. */
     private fun render() {
         val lines = paper.layout ?: return
         leaf = leaf.coerceIn(0, (paper.pages - 1) / 2 * 2)
-        listOf(left, right).forEachIndexed { i, view ->
+        val pages = listOf(left, right)
+        var moved = false
+        filling = true
+        pages.forEachIndexed { i, view ->
             val first = (leaf + i) * paper.perPage
             val last = minOf(first + paper.perPage, lines.lineCount) - 1
+            val exists = first <= last
+            starts[i] = if (exists) lines.getLineStart(first) else paper.length()
+            ends[i] = if (exists) lines.getLineEnd(last) else paper.length()
             val unit = view.width / 420f
             val margin = (48 * unit).toInt()
             view.setPadding(margin, margin, margin, margin)
@@ -289,9 +298,40 @@ class PageActivity : Activity() {
             view.minHeight = (595 * unit).toInt()
             view.typeface = paper.typeface
             view.background = paper.background.constantState?.newDrawable()
-            view.text = if (first > last) "" else
-                paper.text.substring(lines.getLineStart(first), lines.getLineEnd(last))
+            // Halaman yang belum ada isinya belum bisa ditulisi.
+            view.isEnabled = i == 0 || exists
+            val part = paper.text.substring(starts[i], ends[i])
+            if (view.text.toString() != part) {
+                view.setText(part)
+                moved = true
+            }
         }
+        // Kursor ikut pindah bila tulisan mengalir ke halaman sebelah.
+        val cursor = paper.selectionStart.coerceAtLeast(0)
+        val index = lines.getLineForOffset(cursor) / paper.perPage - leaf
+        val focused = pages.firstOrNull { it.hasFocus() }
+        val target = pages.getOrNull(index)
+        if (focused != null && target != null && (moved || focused != target)) {
+            target.requestFocus()
+            target.setSelection((cursor - starts[index]).coerceIn(0, target.length()))
+        }
+        filling = false
+    }
+
+    /** Ketikan di halaman buku dimasukkan kembali ke naskah. */
+    private fun typed(i: Int, view: EditText) {
+        if (filling) return
+        val part = view.text.toString()
+        val delta = part.length - (ends[i] - starts[i])
+        val cursor = starts[i] + view.selectionStart.coerceAtLeast(0)
+        paper.text.replace(starts[i], ends[i], part)
+        ends[i] += delta
+        if (i == 0) {
+            starts[1] += delta
+            ends[1] += delta
+        }
+        paper.setSelection(cursor.coerceIn(0, paper.length()))
+        leaf = (paper.page - 1) / 2 * 2
     }
 
     private fun font(name: String) {
@@ -394,7 +434,15 @@ class PageActivity : Activity() {
         setOnClickListener { action() }
     }
 
-    private fun page() = TextView(this).apply { setTextColor(Color.parseColor(TINTA)) }
+    private fun page(i: Int): EditText {
+        val view = EditText(this)
+        view.setTextColor(Color.parseColor(TINTA))
+        view.gravity = Gravity.TOP
+        view.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        watch(view) { typed(i, view) }
+        return view
+    }
 
     private fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_LONG).show()
 
