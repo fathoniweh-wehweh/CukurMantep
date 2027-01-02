@@ -52,6 +52,42 @@ object Tracks {
         }
     }
 
+    /**
+     * Tumpuk bagian [picks] (nomor urut di trek [from], urut sesuai pilihan). Bagian pertama tetap di
+     * tempatnya; sisanya pindah ke trek di atasnya, mulai di waktu yang sama. [tracks] dari belakang ke
+     * depan. Trek baru diberi nomor negatif. null = pilihan salah atau butuh lebih dari [max] trek.
+     */
+    fun stack(tracks: List<Track>, from: Int, picks: List<Int>, max: Int): List<Track>? {
+        var level = tracks.indexOfFirst { it.id == from }
+        if (level < 0 || picks.size < 2 || picks.distinct().size != picks.size) return null
+        val source = tracks[level].parts
+        if (picks.any { it !in source.indices }) return null
+        val start = EditParts.offset(source, picks.first())
+        val moved = picks.drop(1).toSet()
+        val result = tracks.toMutableList()
+        // Sisa klip di trek asal tetap di waktunya; transisi dari klip yang pergi dilepas.
+        result[level] = Track(from, line(source.indices.filter { it !in moved }.map { i ->
+            val part = if (i - 1 in moved) source[i].copy(transition = 0) else source[i]
+            Placed(from, EditParts.offset(source, i), part)
+        }))
+        var fresh = 0
+        for (i in picks.drop(1)) {
+            val item = Placed(0, start, source[i].copy(transition = 0, group = 0, id = 0))
+            var above = (level + 1 until result.size).firstOrNull { n ->
+                placed(listOf(result[n])).none { overlaps(it, item) }
+            }
+            if (above == null) {
+                if (result.size >= max) return null
+                result.add(Track(--fresh))
+                above = result.lastIndex
+            }
+            val track = result[above]
+            result[above] = track.copy(parts = line(placed(listOf(track)) + item))
+            level = above
+        }
+        return result
+    }
+
     /** Klip apa pun yang tampil. [level] 0 = paling belakang. [canBase] = boleh jadi gambar dasar. */
     data class Shown(val level: Int, val start: Long, val end: Long, val canBase: Boolean = true)
 

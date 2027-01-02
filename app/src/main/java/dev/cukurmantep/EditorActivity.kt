@@ -626,6 +626,14 @@ class EditorActivity : Activity() {
         timeline.onSwap = { first, second -> swapClips(first, second) }
         timeline.onRename = { id, title -> renameTrack(id, title) }
         timeline.onDropAsset = { item, slot, ms, row -> drop(item, slot, ms, row) }
+        timeline.onStackPick = { key ->
+            timeline.stackKeys?.let { picked ->
+                // Urutan pilihan dipertahankan: yang pertama jadi dasar.
+                timeline.stackKeys = if (key in picked) picked - key else picked + key
+                timeline.invalidate()
+                refreshResults()
+            }
+        }
         timeline.onSpan = { key, span ->
             val id = textId(key)
             if (id != null) HeaderText.setSpan(this, span, id) else Ornaments.setSpan(this, key, span)
@@ -1086,6 +1094,7 @@ class EditorActivity : Activity() {
         picks = emptyList()
         timeline.picks = picks
         timeline.clipPicks = emptyList()
+        timeline.stackKeys = null
         select(selected.coerceIn(0, maxOf(0, history.parts.lastIndex)))
         timeline.canUndo = undoLog.canUndo
         timeline.canRedo = undoLog.canRedo
@@ -2205,6 +2214,7 @@ class EditorActivity : Activity() {
             .setTitle("Per bagian: pilih trek")
             .setItems(names.toTypedArray()) { _, i ->
                 partRow = rows[i]
+                timeline.stackKeys = null
                 timeline.activate(partRow)
                 timeline.selectClip(null)
                 timeline.reveal(partRow)
@@ -2219,6 +2229,14 @@ class EditorActivity : Activity() {
             val index = selected
             val part = history.parts.getOrNull(index) ?: return add(label("Belum ada video di ${trackName(track)}."))
             add(label("Bagian potong: ${trackName(track)} no ${index + 1}"))
+            val picked = timeline.stackKeys
+            if (picked != null) {
+                add(label("Ketuk nomor di ${trackName(track)}. Pilihan pertama jadi dasar. Terpilih: ${picked.size}"))
+                add(button("Tumpukan OK") { applyStack() })
+                add(button("Batal") { setStack(null) })
+                return
+            }
+            add(button("Tumpukan") { setStack(emptySet()) })
             fun look(edit: (EditParts.Look) -> EditParts.Look) =
                 change(history.parts.mapIndexed { i, p -> if (i == index) p.copy(look = edit(p.look)) else p })
             partControls(part.look, ::look) { speed ->
@@ -2256,6 +2274,35 @@ class EditorActivity : Activity() {
             add(slider("Volume bagian (%)", 0, 100, audio.volume) { v -> Layers.setPieceVolume(this, audio.id, v) })
         }
         add(label("Tahan lalu seret ke klip lain di trek ini untuk bertukar posisi."))
+    }
+
+    private fun setStack(keys: Set<String>?) {
+        if (ExportState.running) return
+        if (keys != null) pause()
+        timeline.stackKeys = keys
+        timeline.invalidate()
+        refreshResults()
+    }
+
+    /** Nomor terpilih ditumpuk jadi lapisan video di trek atasnya. */
+    private fun applyStack() {
+        if (ExportState.running) return
+        val picks = timeline.stackKeys.orEmpty().mapNotNull { it.removePrefix("part:").toIntOrNull() }
+        if (picks.size < 2) return toast("Pilih minimal dua nomor.")
+        val next = dev.cukurmantep.plan.Tracks.stack(
+            videoTracks.map { dev.cukurmantep.plan.Tracks.Track(it.id, it.parts) },
+            partRow, picks, TrackSettings.MAX_VIDEO,
+        ) ?: return toast("Trek video tidak cukup (maksimal ${TrackSettings.MAX_VIDEO}). Kurangi pilihan.")
+        val start = EditParts.offset(history.parts, picks.first())
+        timeline.stackKeys = null
+        val made = next.filter { it.id < 0 }.associate { it.id to Layers.addTrack(this, Layers.VIDEO) }
+        if (made.isNotEmpty()) syncTracks()
+        next.forEach { one ->
+            val id = made[one.id] ?: one.id
+            videoTracks.firstOrNull { it.id == id }?.history?.change(one.parts)
+        }
+        refresh()
+        seek(start)
     }
 
     /** Volume, kecepatan, ukuran, dan posisi di Per bagian semua trek video. */

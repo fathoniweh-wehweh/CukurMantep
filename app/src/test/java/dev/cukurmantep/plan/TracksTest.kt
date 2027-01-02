@@ -10,6 +10,17 @@ class TracksTest {
         EditParts.Part(start, end, at = at, id = id)
 
     @Test
+    fun stackMovesLaterPicksAboveTheFirstAndKeepsTheGap() {
+        val tracks = listOf(Track(2, listOf(part(0, 5000), part(0, 3000), part(0, 2000))))
+        val expected = listOf(
+            Track(2, listOf(part(0, 5000), part(0, 2000, at = 8000))),
+            Track(-1, listOf(part(0, 3000))),
+        )
+        assertEquals(expected, Tracks.stack(tracks, 2, listOf(0, 1), 3))
+        assertEquals(null, Tracks.stack(tracks, 2, listOf(0, 1), 1))
+    }
+
+    @Test
     fun formatThenParseKeepsEveryTrackAndClipId() {
         val tracks = listOf(
             Track(2, listOf(part(0, 5000))),
