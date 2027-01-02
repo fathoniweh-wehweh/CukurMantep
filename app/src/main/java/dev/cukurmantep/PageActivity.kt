@@ -6,6 +6,13 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.os.Bundle
+import android.text.style.RelativeSizeSpan
+import android.text.style.ImageSpan
+import android.text.Spanned
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.BitmapFactory
+import android.graphics.Bitmap
 import android.widget.ArrayAdapter
 import android.view.ViewGroup
 import android.app.AlertDialog
@@ -31,10 +38,9 @@ import java.io.File
 
 /** Kertas A5 memanjang: ukuran huruf dan tepi mengikuti lebar layar, jadi isi halaman tetap. */
 private class Paper(context: Context) : EditText(context) {
-    var perPage = 1
-        private set
     private val mark = Paint(Paint.ANTI_ALIAS_FLAG)
     var onPages: () -> Unit = {}
+    var onWidth: () -> Unit = {}
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -43,20 +49,36 @@ private class Paper(context: Context) : EditText(context) {
     }
 
     fun fit() {
-            if (width == 0) return
-            // Satuan A5 dalam poin: 420 x 595, tepi 48, huruf 11.
-            val unit = width / 420f
-            val margin = (48 * unit).toInt()
-            setPadding(margin, margin, margin, margin)
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 11 * unit)
-            perPage = maxOf(1, ((595 - 96) * unit / lineHeight).toInt())
-            minLines = perPage
-            onPages()
+        if (width == 0) return
+        // Satuan A5 dalam poin: 420 x 595, tepi 48, huruf 11.
+        val unit = width / 420f
+        val margin = (48 * unit).toInt()
+        setPadding(margin, margin, margin, margin)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, 11 * unit)
+        minHeight = (595 * unit).toInt()
+        onWidth()
+        onPages()
     }
 
-    val pages get() = maxOf(1, (lineCount + perPage - 1) / perPage)
+    /** Nomor baris pertama tiap halaman. */
+    fun breaks(): List<Int> {
+        val lines = layout ?: return listOf(0)
+        val height = (595 - 96) * width / 420f
+        val result = mutableListOf(0)
+        for (n in 1 until lines.lineCount) {
+            if (lines.getLineBottom(n) - lines.getLineTop(result.last()) > height) result.add(n)
+        }
+        return result
+    }
 
-    val page get() = (layout?.getLineForOffset(maxOf(0, selectionStart)) ?: 0) / perPage + 1
+    fun pageOf(offset: Int): Int {
+        val line = layout?.getLineForOffset(maxOf(0, offset)) ?: 0
+        return breaks().indexOfLast { it <= line }
+    }
+
+    val pages get() = breaks().size
+
+    val page get() = pageOf(selectionStart) + 1
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -66,10 +88,10 @@ private class Paper(context: Context) : EditText(context) {
         mark.strokeWidth = unit
         mark.textSize = 8 * unit
         mark.textAlign = Paint.Align.RIGHT
-        for (n in 1 until pages) {
-            val y = totalPaddingTop + lines.getLineTop(n * perPage).toFloat()
+        breaks().drop(1).forEachIndexed { i, line ->
+            val y = totalPaddingTop + lines.getLineTop(line).toFloat()
             canvas.drawLine(0f, y, width.toFloat(), y, mark)
-            canvas.drawText("hal. $n", width - 6 * unit, y - 3 * unit, mark)
+            canvas.drawText("hal. ${i + 1}", width - 6 * unit, y - 3 * unit, mark)
         }
     }
 
@@ -111,7 +133,8 @@ class PageActivity : Activity() {
     private val ends = IntArray(2)
     private var filling = false
     private lateinit var leftPanel: View
-    private lateinit var fontButton: Button
+    private val pictures = HashMap<String, Bitmap?>()
+    private var redraw = false
     private lateinit var rightPanel: View
     private var file: File? = null
     private var noteFile: File? = null
@@ -183,17 +206,17 @@ class PageActivity : Activity() {
             ScrollView(this).apply { addView(leaves) },
         ).apply { visibility = View.GONE }
 
-        fontButton = button("") { pickFont() }
         leftPanel = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor(COKLAT_MUDA))
             visibility = View.GONE
             addView(column(
-                label("Huruf"),
-                fontButton,
+                box("🔤", "Huruf") { pickFont() },
+                box("🔠", "Ukuran") { pickSize() },
+                box("🖼", "Gambar") { pick(4, "image/*") },
             ))
         }
         rightPanel = column(
-            label("Notepad"),
+            label("Alur tulisan"),
             row(
                 button("Buka") { openNote() },
                 button(".txt") { saveAs(1, "catatan.txt") },
@@ -213,8 +236,8 @@ class PageActivity : Activity() {
             button("Pengaturan") { show("atur") },
             button("Ekspor") { show("ekspor") },
             button("Nuansa") { show("nuansa") },
-            button("◧ Huruf") { toggle(leftPanel) },
-            button("Catatan ◨") { toggle(rightPanel) },
+            button("◧ Alat") { toggle(leftPanel) },
+            button("Alur ◨") { toggle(rightPanel) },
         )
         sub = row().apply {
             setBackgroundColor(Color.parseColor(COKLAT_MUDA))
@@ -242,6 +265,11 @@ class PageActivity : Activity() {
                 if (spread.visibility == View.VISIBLE) render()
             }
         }
+        prefs.getString("$key.ukuran", "")!!.split(';').forEach {
+            val n = it.split(',')
+            if (n.size == 3 && n[1].toInt() <= paper.length()) mark(n[0].toInt(), n[1].toInt(), n[2].toFloat())
+        }
+        paper.onWidth = { decorate(paper.text, paper) }
         watch(paper) { changed = true; paper.onPages() }
         watch(note) { noteChanged = true }
         nuance(prefs.getBoolean("$key.artistik", false))
@@ -259,12 +287,93 @@ class PageActivity : Activity() {
         sub.removeAllViews()
         sub.visibility = if (menu.isEmpty()) View.GONE else View.VISIBLE
         val items = when (menu) {
-            "atur" -> listOf(button("1. Halaman") { twoPages(false) }, button("2. Buku") { twoPages(true) })
-            "ekspor" -> listOf(button("Naskah .txt") { saveAs(2, "naskah.txt") }, label("E-pub dan doc menyusul"))
-            "nuansa" -> listOf(button("Formal") { nuance(false) }, button("Artistik") { nuance(true) })
+            "atur" -> listOf(box("📐", "Layout") { show("layout") }, box("🧰", "Persiapan") { show("siap") })
+            "layout" -> listOf(box("📄", "Halaman") { twoPages(false) }, box("📖", "Buku") { twoPages(true) })
+            "siap" -> listOf("📱" to "Webtoon", "📕" to "Novel", "📝" to "Cerpen", "💬" to "Komik")
+                .map { (icon, name) -> box(icon, name) { toast("$name belum berfungsi.") } }
+            "ekspor" -> listOf(box("📤", "Naskah .txt") { saveAs(2, "naskah.txt") })
+            "nuansa" -> listOf(box("🏛", "Formal") { nuance(false) }, box("🎨", "Artistik") { nuance(true) })
             else -> emptyList()
         }
-        items.forEach { sub.addView(it) }
+        items.forEach {
+            sub.addView(it, LinearLayout.LayoutParams(Ui.dp(this, 92), Ui.dp(this, 68)).apply { setMargins(8, 8, 8, 8) })
+        }
+    }
+
+    /** Kotak berikon untuk bar dan sisi alat. */
+    private fun box(icon: String, name: String, action: () -> Unit) = TextView(this).apply {
+        text = "$icon\n$name"
+        gravity = Gravity.CENTER
+        setTextColor(Color.parseColor(KREM))
+        val pad = Ui.dp(context, 8)
+        setPadding(pad, pad, pad, pad)
+        background = GradientDrawable().apply {
+            setColor(Color.parseColor("#8D6E63"))
+            cornerRadius = Ui.dp(context, 10).toFloat()
+        }
+        setOnClickListener { action() }
+    }
+
+    private fun pickSize() {
+        val sizes = listOf("Kecil" to 0.8f, "Normal" to 1f, "Subjudul" to 1.35f, "Judul" to 1.8f)
+        AlertDialog.Builder(this)
+            .setTitle("Ukuran untuk teks terpilih / baris ini")
+            .setItems(sizes.map { it.first }.toTypedArray()) { _, i -> resize(sizes[i].second) }
+            .show()
+    }
+
+    private fun resize(scale: Float) {
+        val page = if (spread.visibility != View.VISIBLE) -1 else if (right.hasFocus()) 1 else 0
+        val view = if (page < 0) paper else if (page == 1) right else left
+        val base = if (page < 0) 0 else starts[page]
+        var from = base + minOf(view.selectionStart, view.selectionEnd).coerceAtLeast(0)
+        var to = base + maxOf(view.selectionStart, view.selectionEnd).coerceAtLeast(0)
+        val text = paper.text
+        if (from == to) {
+            from = text.lastIndexOf('\n', from - 1) + 1
+            to = text.indexOf('\n', to).let { if (it < 0) text.length else it }
+        }
+        if (from >= to) return toast("Ketik teksnya dulu, lalu pilih ukuran.")
+        for (old in text.getSpans(from, to, RelativeSizeSpan::class.java)) {
+            val start = text.getSpanStart(old)
+            val end = text.getSpanEnd(old)
+            text.removeSpan(old)
+            if (start < from) mark(start, from, old.sizeChange)
+            if (end > to) mark(to, end, old.sizeChange)
+        }
+        if (scale != 1f) mark(from, to, scale)
+        changed = true
+        redraw = true
+        ui.post(autosave)
+        paper.onPages()
+    }
+
+    private fun mark(from: Int, to: Int, scale: Float) =
+        paper.text.setSpan(RelativeSizeSpan(scale), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+
+    /** Tulisan [gambar:nama] di naskah ditampilkan sebagai gambarnya. */
+    private fun decorate(text: Editable, view: EditText) {
+        text.getSpans(0, text.length, ImageSpan::class.java).forEach { text.removeSpan(it) }
+        val width = view.width - view.paddingLeft - view.paddingRight
+        if (width <= 0) return
+        for (found in Regex("\\[gambar:(\\w+)]").findAll(text)) {
+            val name = found.groupValues[1]
+            val bitmap = pictures.getOrPut(name) { decode(File(File(filesDir, "gambar"), name)) } ?: continue
+            // Dibuat muat di dalam satu halaman, bentuknya tetap.
+            val scale = minOf(width.toFloat() / bitmap.width, view.width * 480f / 420f / bitmap.height)
+            val image = BitmapDrawable(resources, bitmap)
+            image.setBounds(0, 0, (bitmap.width * scale).toInt(), (bitmap.height * scale).toInt())
+            text.setSpan(ImageSpan(image), found.range.first, found.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    private fun decode(f: File): Bitmap? {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, options)
+        options.inSampleSize = 1
+        while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 1600) options.inSampleSize *= 2
+        options.inJustDecodeBounds = false
+        return BitmapFactory.decodeFile(f.path, options)
     }
 
     private fun twoPages(on: Boolean) {
@@ -281,13 +390,14 @@ class PageActivity : Activity() {
     /** Tiap halaman buku adalah potongan dari naskah di kertas utama. */
     private fun render() {
         val lines = paper.layout ?: return
+        val breaks = paper.breaks()
         leaf = leaf.coerceIn(0, (paper.pages - 1) / 2 * 2)
         val pages = listOf(left, right)
         var moved = false
         filling = true
         pages.forEachIndexed { i, view ->
-            val first = (leaf + i) * paper.perPage
-            val last = minOf(first + paper.perPage, lines.lineCount) - 1
+            val first = breaks.getOrElse(leaf + i) { lines.lineCount }
+            val last = breaks.getOrElse(leaf + i + 1) { lines.lineCount } - 1
             val exists = first <= last
             starts[i] = if (exists) lines.getLineStart(first) else paper.length()
             ends[i] = if (exists) lines.getLineEnd(last) else paper.length()
@@ -300,15 +410,16 @@ class PageActivity : Activity() {
             view.background = paper.background.constantState?.newDrawable()
             // Halaman yang belum ada isinya belum bisa ditulisi.
             view.isEnabled = i == 0 || exists
-            val part = paper.text.substring(starts[i], ends[i])
-            if (view.text.toString() != part) {
+            val part = paper.text.subSequence(starts[i], ends[i])
+            if (redraw || view.text.toString() != part.toString()) {
                 view.setText(part)
                 moved = true
             }
+            decorate(view.text, view)
         }
         // Kursor ikut pindah bila tulisan mengalir ke halaman sebelah.
         val cursor = paper.selectionStart.coerceAtLeast(0)
-        val index = lines.getLineForOffset(cursor) / paper.perPage - leaf
+        val index = paper.pageOf(cursor) - leaf
         val focused = pages.firstOrNull { it.hasFocus() }
         val target = pages.getOrNull(index)
         if (focused != null && target != null && (moved || focused != target)) {
@@ -316,15 +427,17 @@ class PageActivity : Activity() {
             target.setSelection((cursor - starts[index]).coerceIn(0, target.length()))
         }
         filling = false
+        redraw = false
     }
 
     /** Ketikan di halaman buku dimasukkan kembali ke naskah. */
     private fun typed(i: Int, view: EditText) {
         if (filling) return
-        val part = view.text.toString()
+        val part = view.text
         val delta = part.length - (ends[i] - starts[i])
         val cursor = starts[i] + view.selectionStart.coerceAtLeast(0)
         paper.text.replace(starts[i], ends[i], part)
+        decorate(paper.text, paper)
         ends[i] += delta
         if (i == 0) {
             starts[1] += delta
@@ -336,8 +449,6 @@ class PageActivity : Activity() {
 
     private fun font(name: String) {
         paper.typeface = typefaceOf(name)
-        val label = FONTS.firstOrNull { it.second == name }?.first ?: "Serif"
-        fontButton.text = "$label ▾"
         prefs.edit().putString("$key.huruf", name).apply()
         paper.post { paper.fit() }
     }
@@ -371,6 +482,10 @@ class PageActivity : Activity() {
         panel.visibility = if (panel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
     }
 
+    private fun pick(code: Int, type: String) = startActivityForResult(
+        Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type), code,
+    )
+
     private fun openNote() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
         startActivityForResult(intent, 3)
@@ -386,7 +501,15 @@ class PageActivity : Activity() {
         val uri = data?.data ?: return
         if (result != RESULT_OK) return
         runCatching {
-            if (code == 3) {
+            if (code == 4) {
+                val name = "g${System.currentTimeMillis()}"
+                val target = File(File(filesDir, "gambar").apply { mkdirs() }, name)
+                contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { input.copyTo(it) } }
+                paper.text.insert(paper.selectionStart.coerceAtLeast(0), "\n[gambar:$name]\n")
+                decorate(paper.text, paper)
+                redraw = true
+                paper.onPages()
+            } else if (code == 3) {
                 val added = contentResolver.openInputStream(uri)!!.use { it.reader().readText() }
                 // Ditambahkan di bawah, supaya catatan lama tidak hilang.
                 if (note.length() > 0) note.append("\n\n")
@@ -453,6 +576,12 @@ class PageActivity : Activity() {
     }
 
     private fun save() {
+        if (changed) {
+            val text = paper.text
+            val sizes = text.getSpans(0, text.length, RelativeSizeSpan::class.java)
+                .joinToString(";") { "${text.getSpanStart(it)},${text.getSpanEnd(it)},${it.sizeChange}" }
+            prefs.edit().putString("$key.ukuran", sizes).apply()
+        }
         changed = store(file, paper, changed)
         noteChanged = store(noteFile, note, noteChanged)
     }
