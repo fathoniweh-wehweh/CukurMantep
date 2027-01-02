@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -18,7 +19,10 @@ object Manuscripts {
     fun list(c: Context): List<File> =
         dir(c).listFiles { f -> f.name.endsWith(".txt") }.orEmpty().sortedByDescending { it.lastModified() }
 
-    fun title(f: File): String = runCatching {
+    fun prefs(c: Context) = c.getSharedPreferences("menulis", Context.MODE_PRIVATE)
+
+    /** Judul yang diketik pengguna; naskah lama tanpa judul memakai baris pertamanya. */
+    fun title(c: Context, f: File): String = prefs(c).getString("${f.name}.judul", null) ?: runCatching {
         f.useLines { lines -> lines.map { it.trim() }.firstOrNull { it.isNotEmpty() }?.take(60) }
     }.getOrNull() ?: "Tanpa judul"
 
@@ -41,17 +45,19 @@ class WritingActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
         }
-        box.addView(button("+ Naskah baru", true) { open("${System.currentTimeMillis()}.txt") })
+        box.addView(button("+ Naskah baru", true) { askTitle() })
         val files = Manuscripts.list(this)
         if (files.isEmpty()) box.addView(TextView(this).apply { text = "Belum ada naskah." })
         for (file in files) {
-            box.addView(button(Manuscripts.title(file), false) { open(file.name) }.apply {
+            box.addView(button(Manuscripts.title(this, file), false) { open(file.name) }.apply {
                 setOnLongClickListener {
                     AlertDialog.Builder(this@WritingActivity)
                         .setTitle("Hapus naskah ini?")
-                        .setMessage(Manuscripts.title(file))
+                        .setMessage(Manuscripts.title(this@WritingActivity, file))
                         .setPositiveButton("Hapus") { _, _ ->
                             file.delete()
+                            File(File(filesDir, "catatan"), file.name).delete()
+                            Manuscripts.prefs(this@WritingActivity).edit().remove("${file.name}.judul").apply()
                             recreate()
                         }
                         .setNegativeButton("Batal", null)
@@ -64,6 +70,26 @@ class WritingActivity : Activity() {
             fitsSystemWindows = true
             addView(box)
         })
+    }
+
+    private fun askTitle() {
+        val input = EditText(this).apply {
+            hint = "Judul naskah"
+            setSingleLine()
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Naskah baru")
+            .setView(input)
+            .setPositiveButton("Buat") { _, _ ->
+                val name = "${System.currentTimeMillis()}.txt"
+                val title = input.text.toString().trim().ifEmpty { "Tanpa judul" }
+                if (Manuscripts.write(File(Manuscripts.dir(this), name), "")) {
+                    Manuscripts.prefs(this).edit().putString("$name.judul", title).apply()
+                    open(name)
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
     }
 
     private fun button(name: String, main: Boolean, action: () -> Unit) = Button(this).apply {

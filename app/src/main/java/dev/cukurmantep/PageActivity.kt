@@ -6,6 +6,9 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.os.Bundle
+import android.widget.ArrayAdapter
+import android.view.ViewGroup
+import android.app.AlertDialog
 import android.graphics.Typeface
 import android.content.Intent
 import android.os.Handler
@@ -83,6 +86,18 @@ private const val COKLAT_MUDA = "#6D4C41"
 private const val KREM = "#F5ECD7"
 private const val TINTA = "#3E2723"
 
+private val FONTS = listOf(
+    "Serif" to "serif",
+    "Polos" to "sans-serif",
+    "Ramping" to "sans-serif-condensed",
+    "Tipis" to "sans-serif-light",
+    "Kapital kecil" to "sans-serif-smallcaps",
+    "Poppins" to "poppins",
+    "Tulisan tangan" to "cursive",
+    "Santai" to "casual",
+    "Mesin ketik" to "serif-monospace",
+)
+
 class PageActivity : Activity() {
     private lateinit var paper: Paper
     private lateinit var status: TextView
@@ -93,6 +108,7 @@ class PageActivity : Activity() {
     private lateinit var left: TextView
     private lateinit var right: TextView
     private lateinit var leftPanel: View
+    private lateinit var fontButton: Button
     private lateinit var rightPanel: View
     private var file: File? = null
     private var noteFile: File? = null
@@ -130,7 +146,7 @@ class PageActivity : Activity() {
             setTextColor(Color.parseColor(TINTA))
             setHintTextColor(Color.GRAY)
             gravity = Gravity.TOP
-            hint = "Baris pertama jadi judul naskah."
+            hint = "Mulai menulis di sini."
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             setText(text)
@@ -164,19 +180,13 @@ class PageActivity : Activity() {
             ScrollView(this).apply { addView(leaves) },
         ).apply { visibility = View.GONE }
 
+        fontButton = button("") { pickFont() }
         leftPanel = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor(COKLAT_MUDA))
             visibility = View.GONE
             addView(column(
-                label("Huruf formal"),
-                button("Serif") { font("serif") },
-                button("Polos") { font("sans-serif") },
-                label("Huruf artistik"),
-                button("Tulisan tangan") { font("cursive") },
-                button("Santai") { font("casual") },
-                button("Mesin ketik") { font("serif-monospace") },
-                label("Catatan"),
-                button("Buka file") { openNote() },
+                label("Huruf"),
+                fontButton,
             ))
         }
         rightPanel = column(
@@ -285,9 +295,30 @@ class PageActivity : Activity() {
     }
 
     private fun font(name: String) {
-        paper.typeface = Typeface.create(name, Typeface.NORMAL)
+        paper.typeface = typefaceOf(name)
+        val label = FONTS.firstOrNull { it.second == name }?.first ?: "Serif"
+        fontButton.text = "$label ▾"
         prefs.edit().putString("$key.huruf", name).apply()
         paper.post { paper.fit() }
+    }
+
+    private fun typefaceOf(name: String): Typeface =
+        if (name == "poppins") Typeface.createFromAsset(assets, "fonts/poppins.ttf")
+        else Typeface.create(name, Typeface.NORMAL)
+
+    /** Daftar huruf: tiap baris ditulis dengan hurufnya sendiri sebagai contoh. */
+    private fun pickFont() {
+        val list = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, FONTS.map { it.first }) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                (super.getView(position, convertView, parent) as TextView).apply {
+                    text = "${FONTS[position].first}\nPada suatu hari, 1234"
+                    typeface = typefaceOf(FONTS[position].second)
+                }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Pilih huruf buku")
+            .setAdapter(list) { _, i -> font(FONTS[i].second) }
+            .show()
     }
 
     private fun nuance(art: Boolean) {
