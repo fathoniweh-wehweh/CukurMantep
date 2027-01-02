@@ -5,7 +5,11 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.widget.Button
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -40,36 +44,71 @@ class WritingActivity : Activity() {
     override fun onResume() {
         super.onResume()
         title = "Menulis"
+        window.statusBarColor = Color.parseColor("#4E342E")
+        actionBar?.setBackgroundDrawable(ColorDrawable(Color.parseColor("#4E342E")))
         val pad = Ui.dp(this, 16)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
         }
-        box.addView(button("+ Naskah baru", true) { askTitle() })
+        val tiles = LinearLayout(this)
+        listOf(
+            card("➕\nNaskah baru") { askTitle() },
+            card("🗑\nHapus naskah") { askDelete() },
+            card("📖\nBaca PDF / EPUB") { startActivity(Intent(this, ReaderActivity::class.java)) },
+        ).forEach {
+            tiles.addView(it, LinearLayout.LayoutParams(0, Ui.dp(this, 110), 1f).apply { setMargins(pad / 4, 0, pad / 4, 0) })
+        }
+        box.addView(tiles)
+        box.addView(View(this).apply { setBackgroundColor(Color.parseColor("#8D6E63")) },
+            LinearLayout.LayoutParams(-1, Ui.dp(this, 2)).apply { setMargins(0, pad, 0, pad) })
         val files = Manuscripts.list(this)
         if (files.isEmpty()) box.addView(TextView(this).apply { text = "Belum ada naskah." })
         for (file in files) {
-            box.addView(button(Manuscripts.title(this, file), false) { open(file.name) }.apply {
-                setOnLongClickListener {
-                    AlertDialog.Builder(this@WritingActivity)
-                        .setTitle("Hapus naskah ini?")
-                        .setMessage(Manuscripts.title(this@WritingActivity, file))
-                        .setPositiveButton("Hapus") { _, _ ->
-                            file.delete()
-                            File(File(filesDir, "catatan"), file.name).delete()
-                            Manuscripts.prefs(this@WritingActivity).edit().remove("${file.name}.judul").apply()
-                            recreate()
-                        }
-                        .setNegativeButton("Batal", null)
-                        .show()
-                    true
-                }
+            box.addView(TextView(this).apply {
+                text = Manuscripts.title(this@WritingActivity, file)
+                textSize = 18f
+                setTextColor(Color.parseColor("#3E2723"))
+                setPadding(pad, pad, pad, pad)
+                setOnClickListener { open(file.name) }
             })
         }
         setContentView(ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#F5ECD7"))
             fitsSystemWindows = true
             addView(box)
         })
+    }
+
+    private fun card(name: String, action: () -> Unit) = TextView(this).apply {
+        text = name
+        textSize = 17f
+        gravity = Gravity.CENTER
+        setTextColor(Color.parseColor("#F5ECD7"))
+        background = GradientDrawable().apply {
+            setColor(Color.parseColor("#6D4C41"))
+            cornerRadius = Ui.dp(context, 12).toFloat()
+        }
+        setOnClickListener { action() }
+    }
+
+    private fun askDelete() {
+        val files = Manuscripts.list(this)
+        if (files.isEmpty()) return
+        val picked = BooleanArray(files.size)
+        AlertDialog.Builder(this)
+            .setTitle("Centang yang dihapus permanen")
+            .setMultiChoiceItems(files.map { Manuscripts.title(this, it) }.toTypedArray(), picked) { _, i, on -> picked[i] = on }
+            .setPositiveButton("Hapus") { _, _ ->
+                files.filterIndexed { i, _ -> picked[i] }.forEach {
+                    it.delete()
+                    File(File(filesDir, "catatan"), it.name).delete()
+                    Manuscripts.prefs(this).edit().remove("${it.name}.judul").apply()
+                }
+                recreate()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
     }
 
     private fun askTitle() {
@@ -90,12 +129,6 @@ class WritingActivity : Activity() {
             }
             .setNegativeButton("Batal", null)
             .show()
-    }
-
-    private fun button(name: String, main: Boolean, action: () -> Unit) = Button(this).apply {
-        text = name
-        Ui.style(this, main)
-        setOnClickListener { action() }
     }
 
     private fun open(name: String) =

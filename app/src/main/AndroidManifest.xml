@@ -124,6 +124,11 @@
             android:foregroundServiceType="dataSync" />
 
         <activity android:name=".ConverterActivity" android:exported="false" />
+        <activity
+            android:name=".ReaderActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard" />
         <activity android:name=".WritingActivity" android:exported="false" />
         <activity
             android:name=".PageActivity"
