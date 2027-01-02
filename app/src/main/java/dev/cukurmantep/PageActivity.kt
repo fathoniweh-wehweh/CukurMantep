@@ -336,29 +336,121 @@ class PageActivity : Activity() {
             .show()
     }
 
-    /** Nomor halaman diisi = seluruh halaman itu; kosong = teks yang diblok atau disalin. */
-    private fun makePrompt() {
-        val input = EditText(this).apply {
-            hint = "Halaman berapa? (boleh kosong)"
-            inputType = InputType.TYPE_CLASS_NUMBER
+    private class Part(val name: String, val from: Int, val to: Int)
+
+    /** Daftar halaman: teks berukuran Judul = bab, Subjudul = sub bab. */
+    private fun parts(): List<Part> {
+        val text = paper.text
+        val heads = text.getSpans(0, text.length, RelativeSizeSpan::class.java)
+            .filter { it.sizeChange > 1.1f }
+            .map { text.lastIndexOf('\n', text.getSpanStart(it) - 1) + 1 to (it.sizeChange > 1.5f) }
+            .distinctBy { it.first }
+            .sortedBy { it.first }
+        val result = mutableListOf(Part("Sampul depan", 0, heads.firstOrNull()?.first ?: text.length))
+        heads.forEachIndexed { i, (start, chapter) ->
+            val rest = heads.drop(i + 1)
+            val next = if (chapter) rest.firstOrNull { it.second } else rest.firstOrNull()
+            val title = text.substring(start, text.length).substringBefore('\n').take(40)
+            result.add(Part(if (chapter) title else "      $title", start, next?.first ?: text.length))
         }
+        return result
+    }
+
+    private fun makePrompt() {
+        val all = runCatching {
+            org.json.JSONArray(getSharedPreferences("webtoon", MODE_PRIVATE).getString("$key.aset", "[]"))
+        }.getOrDefault(org.json.JSONArray())
+        val assets = (0 until all.length()).map { all.getJSONObject(it) }
+        val chosen = mutableSetOf<org.json.JSONObject>()
+        var part: Part? = null
+        var time = ""
+
+        fun input(example: String) = EditText(this).apply { hint = example }
+        fun choice(name: String, action: (Button) -> Unit) = Button(this).apply {
+            text = name
+            isAllCaps = false
+            setOnClickListener { action(this) }
+        }
+        val paste = input("Tempel paragraf (kosongkan jika tidak perlu)").apply { maxLines = 4 }
+        val number = input("Halaman (angka)").apply { inputType = InputType.TYPE_CLASS_NUMBER }
+        val direction = input("Arahan adegan (boleh kosong)")
+
+        fun pickAssets(kind: String, button: Button) {
+            val items = assets.filter { it.optString("jenis") == kind }
+            if (items.isEmpty()) return toast("Isi dulu di Persiapan Webtoon.")
+            val names = items.map { it.optString("nama") }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle(kind)
+                .setMultiChoiceItems(names, items.map { it in chosen }.toBooleanArray()) { _, i, on ->
+                    if (on) chosen.add(items[i]) else chosen.remove(items[i])
+                }
+                .setPositiveButton("Pakai") { _, _ ->
+                    val picked = items.filter { it in chosen }.joinToString { it.optString("nama") }
+                    button.text = "$kind: ${picked.ifEmpty { "semua" }}"
+                }
+                .show()
+        }
+        val list = choice("Daftar halaman") { button ->
+            val found = parts()
+            val rows = found.map {
+                val tick = if ("[gambar:" in paper.text.substring(it.from, it.to)) "✓" else "○"
+                "$tick ${it.name}  (hal. ${paper.pageOf(it.from) + 1})"
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Daftar halaman")
+                .setItems(rows.toTypedArray()) { _, i ->
+                    part = found[i]
+                    button.text = found[i].name.trim()
+                    number.setText("")
+                }
+                .show()
+        }
+        val box = column(
+            paste,
+            number,
+            list,
+            choice("Karakter: semua") { pickAssets("Tokoh", it) },
+            choice("Latar: semua") { pickAssets("Tempat", it) },
+            choice("Waktu: bebas") { button ->
+                val times = arrayOf("bebas", "pagi", "siang", "sore", "malam")
+                AlertDialog.Builder(this)
+                    .setItems(times) { _, i ->
+                        time = if (i == 0) "" else times[i]
+                        button.text = "Waktu: ${times[i]}"
+                    }
+                    .show()
+            },
+            direction,
+        )
         AlertDialog.Builder(this)
             .setTitle("Kirim ke AI")
-            .setMessage("Kosongkan untuk memakai teks yang diblok atau disalin.")
-            .setView(input)
-            .setPositiveButton("Lanjut") { _, _ -> preview(input.text.toString().trim()) }
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Lanjut") { _, _ ->
+                // Yang tidak dipilih jenisnya = semua ikut.
+                val used = org.json.JSONArray()
+                for (kind in listOf("Tokoh", "Tempat")) {
+                    val items = assets.filter { it.optString("jenis") == kind }
+                    items.filter { it in chosen }.ifEmpty { items }.forEach { used.put(it) }
+                }
+                preview(paste.text.toString(), number.text.toString(), part, used.toString(), time, direction.text.toString())
+            }
             .setNegativeButton("Batal", null)
             .show()
     }
 
-    private fun preview(number: String) {
-        val raw = if (number.isNotEmpty()) {
+    /** Urutan sumber adegan: paragraf tempelan, nomor halaman, daftar halaman, lalu teks yang diblok / disalin. */
+    private fun preview(paste: String, number: String, part: Part?, used: String, time: String, direction: String) {
+        val raw = if (paste.isNotBlank()) {
+            paste
+        } else if (number.isNotEmpty()) {
             val lines = paper.layout ?: return
             val breaks = paper.breaks()
             val page = (number.toIntOrNull() ?: 0) - 1
             if (page !in breaks.indices) return toast("Halaman hanya 1 sampai ${breaks.size}.")
             val end = breaks.getOrNull(page + 1)?.let { lines.getLineStart(it) } ?: paper.length()
             paper.text.substring(lines.getLineStart(breaks[page]), end)
+        } else if (part != null) {
+            paper.text.substring(part.from, part.to)
         } else {
             val from = minOf(paper.selectionStart, paper.selectionEnd).coerceAtLeast(0)
             val to = maxOf(paper.selectionStart, paper.selectionEnd).coerceAtLeast(0)
@@ -367,10 +459,12 @@ class PageActivity : Activity() {
                 clip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
             }
         }
-        val scene = raw.replace(Regex("\\[gambar:\\w+]"), "").trim()
-        if (scene.isEmpty()) return toast("Isi nomor halaman, atau blok / salin teksnya dulu.")
+        var scene = raw.replace(Regex("\\[gambar:\\w+]"), "").trim()
+        if (scene.isEmpty()) return toast("Tempel paragraf, atau pilih halamannya dulu.")
+        if (time.isNotEmpty()) scene += "\nWaktu: $time"
+        if (direction.isNotBlank()) scene += "\nArahan adegan: ${direction.trim()}"
         val answers = getSharedPreferences("webtoon", MODE_PRIVATE)
-        val prompt = Webtoon.prompt({ answers.getString("$key.$it", "")!! }, scene)
+        val prompt = Webtoon.prompt({ if (it == "aset") used else answers.getString("$key.$it", "")!! }, scene)
         AlertDialog.Builder(this)
             .setTitle("Prompt gambar")
             .setMessage(prompt)
