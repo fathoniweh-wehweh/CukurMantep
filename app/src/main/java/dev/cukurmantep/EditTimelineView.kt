@@ -1,5 +1,6 @@
 package dev.cukurmantep
 
+import android.net.Uri
 import android.view.ScaleGestureDetector
 import android.graphics.Path
 import android.content.Context
@@ -260,7 +261,8 @@ class EditTimelineView(context: Context) : View(context) {
     private var dragging = false
     /** Posisi aset pustaka yang sedang melayang di atas garis waktu. */
     private var dropX: Float? = null
-    private var dropVideo = false
+    private var dropY = 0f
+    private var dropItem: MediaLibrary.Item? = null
 
     private var onStrip = false
     /** 0 = tidak ada, 1 = tepi awal, 2 = tepi akhir. */
@@ -576,14 +578,14 @@ class EditTimelineView(context: Context) : View(context) {
             }
         }
         if (total > 0) {
-            // Garis tempat klip akan disisipkan.
-            val insert = dropX ?: touchX.takeIf {
+            // Aset ditarik: garis pendek hanya di trek tujuan.
+            assetLine(canvas, rows)
+            // Klip bernomor diseret: garis tempat klip akan disisipkan.
+            val insert = touchX.takeIf {
                 dragging && pressedRow == activeVideo && !movingRow && touchY < height - bin && (picking || numberRow == activeVideo)
             }
             if (insert != null) {
-                // Video disisipkan di antara klip; gambar tepat di posisi jari.
-                val x = if (dropX != null && !dropVideo) insert
-                    else xOf(EditParts.offset(parts, EditParts.slotAt(parts, timeAt(insert))))
+                val x = xOf(EditParts.offset(parts, EditParts.slotAt(parts, timeAt(insert))))
                 paint.color = color("#FBC02D")
                 canvas.drawRect(x - 2 * density, header, x + 2 * density, height - bin, paint)
             }
@@ -1201,11 +1203,49 @@ class EditTimelineView(context: Context) : View(context) {
         return if (x >= 0 && x < width && y >= 0 && y < height) x to y else null
     }
 
+    /**
+     * Trek yang akan menerima aset bila dilepas di [row]; aturannya sama dengan saat dilepas.
+     * null = treknya belum ada di layar (dibuat saat aset dilepas).
+     */
+    private fun target(item: MediaLibrary.Item, row: Int?): Int? = when {
+        item.kind == MediaLibrary.VIDEO -> row?.takeIf { isVideo(it) } ?: activeVideo
+        // Teks tersimpan ditarik tanpa file.
+        item.uri == Uri.EMPTY -> row?.takeIf { Layers.kind(it) == Layers.TEXT } ?: Layers.TEXT
+        item.kind == MediaLibrary.IMAGE || item.kind == MediaLibrary.ANIM -> {
+            val kind = if (item.kind == MediaLibrary.ANIM) Layers.ANIM else Layers.IMAGE
+            row?.takeIf { it >= 1000 && Layers.kind(it) == kind } ?: kind
+        }
+        else -> row?.takeIf { it in Layers.rows(context) }
+    }
+
+    private fun assetLine(canvas: Canvas, rows: List<Row>) {
+        val item = dropItem ?: return
+        val x = dropX ?: return
+        val hover = rowAt(dropY)?.id
+        val id = target(item, hover)
+        val found = rows.indexOfFirst { it.id == id }
+        // Trek belum ada: garis di bawah daftar trek.
+        val top = header + rowTop(rows, if (found >= 0) found else rows.size) - scroll
+        val tall = if (found >= 0) rowHeight(rows[found].id) else 28 * density
+        var at = xOf(timeAt(x))
+        if (item.kind == MediaLibrary.VIDEO) {
+            // Di trek berisi, video disisipkan di antara klip.
+            val own = lanes.firstOrNull { it.id == id }?.parts.orEmpty()
+            if (own.isNotEmpty()) at = xOf(EditParts.offset(own, EditParts.slotAt(own, timeAt(x))))
+        }
+        paint.color = color("#FBC02D")
+        canvas.save()
+        canvas.clipRect(0f, header, width.toFloat(), height - bin)
+        canvas.drawRect(at - 2 * density, top + 2 * density, at + 2 * density, top + tall - 2 * density, paint)
+        canvas.restore()
+    }
+
     /** Aset sedang ditarik dengan jari: tampilkan garis tempat sisip. */
     fun dragOver(item: MediaLibrary.Item, rawX: Float, rawY: Float) {
         val at = local(rawX, rawY)
         dropX = at?.first
-        dropVideo = item.kind == MediaLibrary.VIDEO
+        dropY = at?.second ?: 0f
+        dropItem = item
         invalidate()
     }
 
