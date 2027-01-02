@@ -43,6 +43,10 @@ class HomeActivity : Activity() {
                 "Konverter", "Video dan audio", "#E65100", editor = false,
                 target = Intent(this, ConverterActivity::class.java),
             ),
+            tile(
+                "Menulis", "Naskah dan buku", "#4E342E", editor = false,
+                target = Intent(this, WritingActivity::class.java),
+            ),
         )
         // Tablet dan layar mendatar: 3 kolom. HP tegak: 2 kolom.
         val columns = if (resources.configuration.screenWidthDp >= 600) 3 else 2

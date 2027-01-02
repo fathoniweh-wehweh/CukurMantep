@@ -124,6 +124,11 @@
             android:foregroundServiceType="dataSync" />
 
         <activity android:name=".ConverterActivity" android:exported="false" />
+        <activity android:name=".WritingActivity" android:exported="false" />
+        <activity
+            android:name=".PageActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <service
             android:name=".ConvertService"
             android:exported="false"
