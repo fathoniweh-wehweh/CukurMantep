@@ -104,7 +104,7 @@ private class Paper(context: Context) : EditText(context) {
 }
 
 private const val COKLAT = "#4E342E"
-private const val COKLAT_MUDA = "#6D4C41"
+private const val PUTIH = "#FFFBF3"
 private const val KREM = "#F5ECD7"
 private const val TINTA = "#3E2723"
 
@@ -207,44 +207,44 @@ class PageActivity : Activity() {
         ).apply { visibility = View.GONE }
 
         leftPanel = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor(COKLAT_MUDA))
+            setBackgroundColor(Color.parseColor(PUTIH))
             visibility = View.GONE
             addView(column(
-                box("🔤", "Huruf") { pickFont() },
-                box("🔠", "Ukuran") { pickSize() },
-                box("🖼", "Gambar") { pictureMenu() },
+                framed(box(R.drawable.wr_huruf, "Huruf") { pickFont() }),
+                framed(box(R.drawable.wr_ukuran, "Ukuran") { pickSize() }),
+                framed(box(R.drawable.wr_gambar, "Gambar") { pictureMenu() }),
             ))
         }
         rightPanel = column(
             label("Alur tulisan"),
             row(
-                button("Buka") { openNote() },
-                button(".txt") { saveAs(1, "catatan.txt") },
-                button(".md") { saveAs(1, "catatan.md") },
+                box(R.drawable.wr_folder, "Buka", false) { openNote() },
+                box(R.drawable.wr_berkas, ".txt", false) { saveAs(1, "catatan.txt") },
+                box(R.drawable.wr_kode, ".md", false) { saveAs(1, "catatan.md") },
             ),
             note,
         ).apply {
-            setBackgroundColor(Color.parseColor(COKLAT_MUDA))
+            setBackgroundColor(Color.parseColor(PUTIH))
             visibility = View.GONE
         }
         note.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
 
         val top = row(
-            button("Home") {
+            box(R.drawable.wr_home, "Home", false) {
                 startActivity(Intent(this, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
             },
-            button("Pengaturan") { show("atur") },
-            button("Ekspor") { show("ekspor") },
-            button("Nuansa") { show("nuansa") },
-            button("◧ Alat") { toggle(leftPanel) },
-            button("Alur ◨") { toggle(rightPanel) },
+            box(R.drawable.wr_pensil, "Pengaturan", false) { show("atur") },
+            box(R.drawable.wr_ekspor, "Ekspor", false) { show("ekspor") },
+            box(R.drawable.wr_nuansa, "Nuansa", false) { show("nuansa") },
+            box(R.drawable.wr_palet, "Alat", false) { toggle(leftPanel) },
+            box(R.drawable.wr_alur, "Alur", false) { toggle(rightPanel) },
         )
         sub = row().apply {
-            setBackgroundColor(Color.parseColor(COKLAT_MUDA))
+            setBackgroundColor(Color.parseColor(PUTIH))
             visibility = View.GONE
         }
         val middle = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#A1887F"))
+            setBackgroundColor(Color.parseColor("#EFE4D0"))
             addView(desk)
             addView(spread)
         }
@@ -255,7 +255,7 @@ class PageActivity : Activity() {
 
         val root = column(HorizontalScrollView(this).apply { addView(top) }, sub, work, status)
         work.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
-        root.setBackgroundColor(Color.parseColor(COKLAT))
+        root.setBackgroundColor(Color.parseColor(PUTIH))
         root.fitsSystemWindows = true
         setContentView(root)
 
@@ -287,9 +287,9 @@ class PageActivity : Activity() {
         sub.removeAllViews()
         sub.visibility = if (menu.isEmpty()) View.GONE else View.VISIBLE
         val items = when (menu) {
-            "atur" -> listOf(box("📐", "Layout") { show("layout") }, box("🧰", "Persiapan") { show("siap") })
-            "layout" -> listOf(box("📄", "Halaman") { twoPages(false) }, box("📖", "Buku") { twoPages(true) })
-            "siap" -> listOf("📱" to "Webtoon", "📕" to "Novel", "📝" to "Cerpen", "💬" to "Komik")
+            "atur" -> listOf(box(R.drawable.wr_layout, "Layout") { show("layout") }, box(R.drawable.wr_pensil, "Persiapan") { show("siap") })
+            "layout" -> listOf(box(R.drawable.wr_berkas, "Halaman") { twoPages(false) }, box(R.drawable.wr_buku, "Buku") { twoPages(true) })
+            "siap" -> listOf(R.drawable.wr_kuas to "Webtoon", R.drawable.wr_buku to "Novel", R.drawable.wr_film to "Cerpen", R.drawable.wr_obrolan to "Komik")
                 .map { (icon, name) ->
                     box(icon, name) {
                         if (name == "Webtoon") {
@@ -297,28 +297,32 @@ class PageActivity : Activity() {
                         } else toast("$name belum berfungsi.")
                     }
                 }
-            "ekspor" -> listOf(box("📤", "Naskah .txt") { saveAs(2, "naskah.txt") })
-            "nuansa" -> listOf(box("🏛", "Formal") { nuance(false) }, box("🎨", "Artistik") { nuance(true) })
+            "ekspor" -> listOf(box(R.drawable.wr_berkas, "Naskah .txt") { saveAs(2, "naskah.txt") })
+            "nuansa" -> listOf(box(R.drawable.wr_nuansa, "Formal") { nuance(false) }, box(R.drawable.wr_palet, "Artistik") { nuance(true) })
             else -> emptyList()
         }
         items.forEach {
-            sub.addView(it, LinearLayout.LayoutParams(Ui.dp(this, 92), Ui.dp(this, 68)).apply { setMargins(8, 8, 8, 8) })
+            sub.addView(it, LinearLayout.LayoutParams(Ui.dp(this, 92), Ui.dp(this, 76)).apply { setMargins(8, 8, 8, 8) })
         }
     }
 
+    private fun framed(view: View) = view.apply {
+        layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(context, 76)).apply { setMargins(10, 10, 10, 0) }
+    }
+
     /** Kotak berikon untuk bar dan sisi alat. */
-    private fun box(icon: String, name: String, action: () -> Unit) = TextView(this).apply {
-        text = "$icon\n$name"
+    private fun box(icon: Int, name: String, frame: Boolean = true, action: () -> Unit) = TextView(this).apply {
+        text = name
+        setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0)
         gravity = Gravity.CENTER
-        setTextColor(Color.parseColor(KREM))
+        setTextColor(Color.parseColor(TINTA))
         val pad = Ui.dp(context, 8)
         setPadding(pad, pad, pad, pad)
-        background = GradientDrawable().apply {
-            setColor(Color.parseColor("#8D6E63"))
+        if (frame) background = GradientDrawable().apply {
+            setColor(Color.parseColor("#FCEFD8"))
             cornerRadius = Ui.dp(context, 10).toFloat()
-            setStroke(Ui.dp(context, 1), Color.parseColor("#C9A45C"))
+            setStroke(Ui.dp(context, 1), Color.parseColor("#4A2A1C"))
         }
-        classic(this)
         setOnClickListener { action() }
     }
 
@@ -611,7 +615,7 @@ class PageActivity : Activity() {
 
     private fun label(value: String) = TextView(this).apply {
         text = value
-        setTextColor(Color.parseColor(KREM))
+        setTextColor(Color.parseColor(TINTA))
         val pad = Ui.dp(context, 8)
         setPadding(pad, pad, pad, pad)
     }
@@ -621,7 +625,7 @@ class PageActivity : Activity() {
         isAllCaps = false
         minWidth = 0
         minimumWidth = Ui.dp(context, 56)
-        setTextColor(Color.parseColor(KREM))
+        setTextColor(Color.parseColor(TINTA))
         setOnClickListener { action() }
     }
 

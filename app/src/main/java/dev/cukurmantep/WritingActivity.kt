@@ -53,9 +53,9 @@ class WritingActivity : Activity() {
         }
         val tiles = LinearLayout(this)
         listOf(
-            card("➕\nNaskah baru") { askTitle() },
-            card("🗑\nHapus naskah") { askDelete() },
-            card("📖\nBaca PDF / EPUB") { startActivity(Intent(this, ReaderActivity::class.java)) },
+            card(R.drawable.wr_tambah, "Naskah baru") { askTitle() },
+            card(R.drawable.wr_hapus, "Hapus naskah") { askDelete() },
+            card(R.drawable.wr_buku, "Baca PDF / EPUB") { startActivity(Intent(this, ReaderActivity::class.java)) },
         ).forEach {
             tiles.addView(it, LinearLayout.LayoutParams(0, Ui.dp(this, 110), 1f).apply { setMargins(pad / 4, 0, pad / 4, 0) })
         }
@@ -80,17 +80,17 @@ class WritingActivity : Activity() {
         })
     }
 
-    private fun card(name: String, action: () -> Unit) = TextView(this).apply {
+    private fun card(icon: Int, name: String, action: () -> Unit) = TextView(this).apply {
         text = name
+        setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0)
         textSize = 17f
         gravity = Gravity.CENTER
-        setTextColor(Color.parseColor("#F5ECD7"))
+        setTextColor(Color.parseColor("#4A2A1C"))
         background = GradientDrawable().apply {
-            setColor(Color.parseColor("#6D4C41"))
+            setColor(Color.parseColor("#FCEFD8"))
             cornerRadius = Ui.dp(context, 12).toFloat()
-            setStroke(Ui.dp(context, 2), Color.parseColor("#C9A45C"))
+            setStroke(Ui.dp(context, 2), Color.parseColor("#4A2A1C"))
         }
-        classic(this)
         setOnClickListener { action() }
     }
 

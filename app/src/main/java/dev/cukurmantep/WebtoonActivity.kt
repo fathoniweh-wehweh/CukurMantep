@@ -13,15 +13,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-/** Membuat ikon dan kotaknya bernada coklat tua seperti foto lama. */
-fun classic(view: View) {
-    val tone = ColorMatrix().apply {
-        setSaturation(0f)
-        postConcat(ColorMatrix().apply { setScale(1.2f, 0.9f, 0.65f, 1f) })
-    }
-    view.setLayerType(View.LAYER_TYPE_HARDWARE, Paint().apply { colorFilter = ColorMatrixColorFilter(tone) })
-}
-
 /** Pertanyaan persiapan Webtoon; jawabannya dipakai untuk membuat prompt gambar. */
 object Webtoon {
     val QUESTIONS = listOf(
