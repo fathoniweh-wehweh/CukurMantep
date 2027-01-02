@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.os.Bundle
 import android.text.style.RelativeSizeSpan
 import android.text.style.ImageSpan
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.BitmapDrawable
@@ -482,7 +483,7 @@ class PageActivity : Activity() {
             view.background = paper.background.constantState?.newDrawable()
             // Halaman yang belum ada isinya belum bisa ditulisi.
             view.isEnabled = i == 0 || exists
-            val part = paper.text.subSequence(starts[i], ends[i])
+            val part = clean(paper.text, starts[i], ends[i])
             if (redraw || view.text.toString() != part.toString()) {
                 view.setText(part)
                 moved = true
@@ -502,12 +503,30 @@ class PageActivity : Activity() {
         redraw = false
     }
 
+    /**
+     * Salinan berisi huruf dan ukurannya saja. Penanda bawaan Android (kursor, pemantau ketikan)
+     * tidak boleh ikut tersalin: itu yang membuat aplikasi macet di mode Buku.
+     */
+    private fun clean(source: Spanned, from: Int, to: Int): SpannableStringBuilder {
+        val out = SpannableStringBuilder(source.substring(from, to))
+        for (span in source.getSpans(from, to, RelativeSizeSpan::class.java)) {
+            val start = (source.getSpanStart(span) - from).coerceAtLeast(0)
+            val end = minOf(source.getSpanEnd(span) - from, out.length)
+            if (start < end) {
+                out.setSpan(RelativeSizeSpan(span.sizeChange), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        return out
+    }
+
     /** Ketikan di halaman buku dimasukkan kembali ke naskah. */
     private fun typed(i: Int, view: EditText) {
         if (filling) return
-        val part = view.text
+        val part = clean(view.text, 0, view.length())
         val delta = part.length - (ends[i] - starts[i])
         val cursor = starts[i] + view.selectionStart.coerceAtLeast(0)
+        // Dikunci selama menyalin, supaya ketikan tidak dikirim balik berulang-ulang.
+        filling = true
         paper.text.replace(starts[i], ends[i], part)
         decorate(paper.text, paper)
         ends[i] += delta
@@ -517,6 +536,7 @@ class PageActivity : Activity() {
         }
         paper.setSelection(cursor.coerceIn(0, paper.length()))
         leaf = (paper.page - 1) / 2 * 2
+        filling = false
     }
 
     private fun font(name: String) {
