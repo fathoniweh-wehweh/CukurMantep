@@ -9,6 +9,7 @@ import android.view.TextureView
 import android.widget.FrameLayout
 import dev.cukurmantep.plan.CameraMotion
 import dev.cukurmantep.plan.EditParts
+import dev.cukurmantep.plan.FramePlace
 import dev.cukurmantep.plan.SplitLayout
 
 /**
@@ -101,11 +102,23 @@ class VideoLayer(context: Context) : FrameLayout(context) {
         host.translationY = pose.y * stageHeight
     }
 
+    /** Transisi klip di trek ini saja; dipakai bila trek di bawahnya ikut tampil. 0/0f = normal. */
+    fun transition(type: Int, amount: Float) {
+        alpha = if (type == 1) 1f - amount else 1f
+        foreground = if (type == 2 && amount > 0f) {
+            android.graphics.drawable.ColorDrawable(((amount * 255).toInt() shl 24) or 0xFFFFFF)
+        } else null
+        val zoom = if (type == 3) 1f + amount else 1f
+        scaleX = zoom
+        scaleY = zoom
+        translationX = if (type == 4) width * amount else 0f
+    }
+
     /**
      * Letakkan video di bingkai [w] x [h]. [crop] = video menutup bingkai, [position] 0..1 letak
      * potongannya. Hasilnya ukuran video yang tampil.
      */
-    fun place(w: Int, h: Int, frameRatio: Float, crop: Boolean, position: Float): Pair<Int, Int> {
+    fun place(w: Int, h: Int, crop: Boolean, position: Float): Pair<Int, Int> {
         val turned = rotationStep % 180 != 0
         // Rasio video setelah diputar, sama dengan urutan saat render.
         val shownRatio = if (turned) 1f / videoRatio else videoRatio
@@ -130,13 +143,12 @@ class VideoLayer(context: Context) : FrameLayout(context) {
         host.translationY = 0f
 
         // Mode potong: video menutup bingkai; mode lain: video utuh di dalam bingkai.
-        val wider = shownRatio > frameRatio
-        val byHeight = if (crop) wider else !wider
-        val vw = if (byHeight) (h * shownRatio).toInt() else w
-        val vh = if (byHeight) h else (w / shownRatio).toInt()
+        val size = FramePlace.size(w, h, videoRatio, rotationStep, crop, position)
+        val vw = size.width
+        val vh = size.height
         // Tampilan yang diputar 90 derajat diberi ukuran terbalik supaya hasilnya vw x vh.
         texture.layoutParams = LayoutParams(if (turned) vh else vw, if (turned) vw else vh, Gravity.CENTER)
-        texture.translationX = if (crop && vw > w) (0.5f - position) * (vw - w) else 0f
+        texture.translationX = size.shift
         texture.scaleX = (if (flipped) -1f else 1f) * (if (turned) form.scaleY else form.scaleX) / 100f
         texture.scaleY = (if (turned) form.scaleX else form.scaleY) / 100f
         texture.rotation = (rotationStep + form.angle).toFloat()

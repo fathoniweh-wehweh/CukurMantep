@@ -65,6 +65,47 @@ class TracksTest {
     }
 
     @Test
+    fun windowCutsEveryTrackAlike() {
+        val tracks = listOf(
+            Track(2, listOf(part(0, 4000), part(0, 4000))),
+            Track(1002, listOf(part(1000, 9000, at = 2000))),
+            Track(1012, listOf(part(0, 1000))),
+        )
+        val result = Tracks.window(tracks, 3000, 6000)
+        assertEquals(listOf(2, 1002, 1012), result.map { it.id })
+        assertEquals(listOf(part(3000, 4000, at = 0), part(0, 2000, at = 1000)), result[0].parts)
+        assertEquals(listOf(part(2000, 5000, at = 0)), result[1].parts)
+        assertEquals(emptyList<EditParts.Part>(), result[2].parts)
+    }
+
+    @Test
+    fun windowOverEverythingKeepsClipTimes() {
+        val tracks = listOf(Track(2, listOf(part(0, 2000))), Track(1002, listOf(part(0, 1000, at = 3000))))
+        val result = Tracks.window(tracks, 0, 4000)
+        assertEquals(listOf(0L, 3000L), Tracks.placed(result).map { it.start })
+    }
+
+    @Test
+    fun newerTrackStaysInFrontAndLowerGapLetsItBecomeBase() {
+        val tracks = listOf(
+            Track(2, listOf(part(0, 2000), part(0, 2000, at = 4000))),
+            Track(1002, listOf(part(0, 6000))),
+        )
+        val result = Tracks.render(tracks) { true }
+        assertEquals(listOf(2, 1002, 2), result.baseTracks)
+        assertEquals(listOf(0L, 4000L), result.above.map { it.start })
+        assertEquals(6000L, EditParts.total(result.base))
+    }
+
+    @Test
+    fun originGivesTransitionOnlyAtClipEdges() {
+        val parts = listOf(part(0, 2000), part(0, 3000).copy(transition = 1), part(0, 1000).copy(transition = 2))
+        assertEquals(Tracks.Origin(2000, parts[1], 1, 2), Tracks.origin(parts, 2000, 3000))
+        assertEquals(Tracks.Origin(2000, parts[1], 0, 0), Tracks.origin(parts, 3000, 1000))
+        assertEquals(Tracks.Origin(0, parts[0], 0, 1), Tracks.origin(parts, 0, 2000))
+    }
+
+    @Test
     fun sliceFollowsClipSpeed() {
         val fast = EditParts.Part(0, 4000, EditParts.Look(speed = 200), transition = 1)
         val cut = Tracks.slice(fast, 500, 1500)!!

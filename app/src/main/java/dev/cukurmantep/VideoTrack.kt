@@ -76,9 +76,11 @@ class VideoTrack(
      * [hasVideo] false = proyek belum punya video.
      */
     fun load(hasVideo: Boolean, sources: List<Uri>, length: Long, before: () -> Long, after: (Long) -> Unit) {
-        val next = if (hasVideo) EditParts.segments(parts, length) else emptyList()
+        // Trek tanpa klip tidak memuat apa pun, supaya trek kosong tidak memakan memori.
+        val playable = hasVideo && parts.isNotEmpty()
+        val next = if (playable) EditParts.segments(parts, length) else emptyList()
         val ranges = TrackPlayback.ranges(parts, next)
-        if (!hasVideo) {
+        if (!playable) {
             player.clearMediaItems()
             segments = next
         } else if (ranges != loaded || player.mediaItemCount != ranges.size) {
@@ -145,7 +147,7 @@ class VideoTrack(
     fun preview(time: Long, speed: Float) {
         layer.shown = on
         val part = playingPart()
-        layer.blank = part == null && segments.isNotEmpty()
+        layer.blank = part == null
         if (part == null) {
             layer.split = null
             if (player.playbackParameters.speed != speed) player.setPlaybackSpeed(speed)

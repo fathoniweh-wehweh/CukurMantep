@@ -20,11 +20,8 @@ object Transitions {
         return a.coerceIn(0f, 1f)
     }
 
-    /** Efek render untuk bagian [i]. */
-    fun effects(parts: List<EditParts.Part>, i: Int): List<Effect> {
-        val part = parts[i]
-        val enter = if (i > 0) part.transition else 0
-        val leave = parts.getOrNull(i + 1)?.transition ?: 0
+    /** Efek render untuk [part]; [enter] dan [leave] = transisi di awal dan akhirnya. */
+    fun effects(part: EditParts.Part, enter: Int, leave: Int): List<Effect> {
         return listOf(enter, leave).filter { it != 0 }.distinct().map { type ->
             var first = -1L
             // Waktu dihitung dari frame pertama klip, dalam waktu sumber.

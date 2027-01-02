@@ -45,6 +45,12 @@ class VideoPreview(context: Context) : FrameLayout(context) {
 
     /** Gambar trek video; dibuat dari cetakan [VideoLayer]. */
     val video = VideoLayer(context)
+    /** Semua lapisan video dari belakang ke depan; [video] selalu paling belakang. */
+    private val videos = arrayListOf(video)
+    /** Ukuran video yang tampil di tiap lapisan. */
+    private val sizes = HashMap<VideoLayer, Pair<Int, Int>>()
+    /** Lapisan trek yang sedang disunting: bingkai sentuh mengikuti lapisan ini. */
+    var focus = video
     val texture get() = video.texture
     val cells get() = video.cells
     private val layer = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_XY }
@@ -110,18 +116,47 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         super.onDetachedFromWindow()
     }
 
+    /** Lapisan trek video baru, di depan lapisan video yang sudah ada dan di belakang tempelan. */
+    fun addVideo(): VideoLayer {
+        val added = VideoLayer(context)
+        added.onChanged = { fit() }
+        stage.addView(added, stage.indexOfChild(layer), LayoutParams(-1, -1))
+        videos.add(added)
+        return added
+    }
+
+    fun removeVideo(gone: VideoLayer) {
+        if (gone === video) return
+        videos.remove(gone)
+        sizes.remove(gone)
+        stage.removeView(gone)
+        if (focus === gone) focus = video
+    }
+
+    /** Urutan lapisan sesudah trek dibuang lalu diurungkan; tanpa melepas permukaan video. */
+    fun orderVideos(order: List<VideoLayer>) {
+        if (order == videos) return
+        videos.clear()
+        videos.addAll(order)
+        videos.drop(1).forEach { it.bringToFront() }
+        layer.bringToFront()
+    }
+
     private fun drawBackdrop() {
+        // Latar mengikuti video paling belakang yang sedang tampil, sama dengan ekspor.
+        val base = videos.firstOrNull { it.texture.alpha > 0f } ?: video
+        val texture = base.texture
         val choice = canvasChoice
         val whole = if (choice != null) choice.ratio != 0 && !choice.crop
         else FrameSettings.mode(context) == Framing.FIT
-        val kind = if (whole && split == null && texture.alpha > 0f) Backdrop.kind(context) else Backdrop.BLACK
+        val kind = if (whole && base.split == null && texture.alpha > 0f) Backdrop.kind(context) else Backdrop.BLACK
         val picture = when (kind) {
             Backdrop.VIDEO -> if (texture.isAvailable && texture.width > 0) {
                 // Sangat kecil, jadi saat dibesarkan terlihat buram.
                 texture.getBitmap(32, maxOf(2, 32 * texture.height / texture.width))?.let { small ->
                     val turn = android.graphics.Matrix().apply {
-                        postScale(if (video.flipped) -1f else 1f, 1f)
-                        postRotate(video.rotationStep.toFloat())
+                        postScale(if (base.flipped) -1f else 1f, 1f)
+                        postRotate(base.rotationStep.toFloat())
                     }
                     Bitmap.createBitmap(small, 0, 0, small.width, small.height, turn, true)
                 }
@@ -175,11 +210,9 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         get() = video.blank
         set(value) { video.blank = value }
 
-    private var videoWidthShown = 0
-    private var videoHeightShown = 0
     // Ukuran dan titik tengah seperti yang terlihat, sesudah tampilan diperbesar atau dikecilkan.
-    val shownWidth get() = (videoWidthShown * viewZoom).toInt()
-    val shownHeight get() = (videoHeightShown * viewZoom).toInt()
+    val shownWidth get() = ((sizes[focus]?.first ?: 0) * viewZoom).toInt()
+    val shownHeight get() = ((sizes[focus]?.second ?: 0) * viewZoom).toInt()
     val frameWidth get() = (stage.width * viewZoom).toInt()
     val frameHeight get() = (stage.height * viewZoom).toInt()
     val stageWidth get() = stage.width
@@ -265,7 +298,7 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         return true
     }
 
-    fun shape(next: dev.cukurmantep.plan.EditParts.Look) = video.shape(next)
+    fun shape(next: dev.cukurmantep.plan.EditParts.Look) = focus.shape(next)
 
     var split: dev.cukurmantep.plan.SplitLayout.Box?
         get() = video.split
@@ -512,12 +545,15 @@ class VideoPreview(context: Context) : FrameLayout(context) {
     }
 
     private fun fit() {
-        if (videoRatio <= 0 || width == 0 || height == 0) return
+        // Video paling belakang bisa belum punya isi; ukuran bingkai ikut lapisan yang sudah diketahui.
+        val known = videos.firstOrNull { it.videoRatio > 0 }?.videoRatio ?: 0f
+        val first = if (baseRatio > 0) baseRatio else known
+        if (first <= 0 || width == 0 || height == 0) return
         val choice = canvasChoice
         val mode = FrameSettings.mode(context)
         val frameRatio = when {
-            choice == null -> if (mode == Framing.ORIGINAL) videoRatio else Framing.TARGET
-            else -> EditCanvas.frameRatio(choice, if (baseRatio > 0) baseRatio else videoRatio)
+            choice == null -> if (mode == Framing.ORIGINAL) known.takeIf { it > 0 } ?: first else Framing.TARGET
+            else -> EditCanvas.frameRatio(choice, first)
         }
         val crop = if (choice != null) choice.crop && choice.ratio != 0 else mode == Framing.CROP
         val w = minOf(width, (height * frameRatio).toInt()).coerceAtLeast(1)
@@ -525,9 +561,7 @@ class VideoPreview(context: Context) : FrameLayout(context) {
         stage.layoutParams = LayoutParams(w, h, Gravity.CENTER)
 
         val position = (choice?.position ?: FrameSettings.position(context)) / 100f
-        val (vw, vh) = video.place(w, h, frameRatio, crop, position)
-        videoWidthShown = vw
-        videoHeightShown = vh
+        for (one in videos) if (one.videoRatio > 0) sizes[one] = one.place(w, h, crop, position)
         layer.layoutParams = LayoutParams(w, h)
         frameW = w
         frameH = h

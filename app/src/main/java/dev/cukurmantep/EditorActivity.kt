@@ -41,6 +41,7 @@ import dev.cukurmantep.plan.EditCanvas
 import dev.cukurmantep.plan.EditDeck
 import dev.cukurmantep.plan.AutoCut
 import dev.cukurmantep.plan.EditParts
+import dev.cukurmantep.plan.Tracks
 import dev.cukurmantep.plan.FlowPlan
 import dev.cukurmantep.plan.SplitLayout
 import dev.cukurmantep.plan.TrackLength
@@ -171,8 +172,8 @@ class EditorActivity : Activity() {
     private var video: Uri? = null
     /** Trek video yang sedang disunting. */
     private lateinit var track: VideoTrack
-    /** Semua trek video; masing-masing salinan dari cetakan [VideoTrack]. */
-    private val videoTracks get() = listOf(track)
+    /** Semua trek video dari belakang ke depan; masing-masing salinan dari cetakan [VideoTrack]. */
+    private val videoTracks = ArrayList<VideoTrack>()
     private var history: EditParts.History
         get() = track.history
         set(value) { track.history = value }
@@ -215,7 +216,7 @@ class EditorActivity : Activity() {
             EditTimelineView.Clip(
                 "$AUDIO_KEY${a.id}", a.row, nameOf(a.uri), AudioCut.shown(a.piece, total, length, a.music),
                 { mode, delta ->
-                    val next = TrackLength.edit(a.piece, mode, delta, total, EditParts.total(history.parts), length, a.music)
+                    val next = TrackLength.edit(a.piece, mode, delta, total, videoEnd(), length, a.music)
                     AudioCut.shown(next, total + TrackLength.HEADROOM, length, a.music).let {
                         if (next.span.end < 0) AudioCut.shown(next, total, length, a.music) else it
                     }
@@ -329,12 +330,41 @@ class EditorActivity : Activity() {
     /** Nama trek video seperti di garis waktu. */
     private fun trackName(one: VideoTrack) = "Video ${videoTracks.indexOf(one) + 1}"
 
+    /** Nomor trek video menurut penyimpanan: yang pertama selalu ada, sisanya hasil "Trek baru". */
+    private fun videoIds() = listOf(Layers.VIDEO) + Layers.extras(this).filter { Layers.kind(it) == Layers.VIDEO }
+
+    /** Ujung klip paling akhir di semua trek video. */
+    private fun videoEnd() = videoTracks.maxOf { EditParts.total(it.parts) }
+
+    /** Samakan salinan cetakan dengan daftar trek tersimpan: tambah yang baru, lepas yang dibuang. */
+    private fun syncTracks() {
+        val ids = videoIds()
+        videoTracks.filter { it.id !in ids }.forEach { gone ->
+            videoTracks.remove(gone)
+            gone.layer.cells.release()
+            gone.release()
+            screen.removeVideo(gone.layer)
+            timeline.removeVideo(gone.id)
+        }
+        ids.filter { id -> videoTracks.none { it.id == id } }.forEach { id ->
+            val added = videoTrack(id, screen.addVideo())
+            added.reset(added.read().orEmpty())
+            videoTracks.add(added)
+        }
+        videoTracks.sortBy { ids.indexOf(it.id) }
+        screen.orderVideos(videoTracks.map { it.layer })
+        timeline.orderVideos(ids)
+        if (videoTracks.none { it === track }) track = videoTracks.first()
+        screen.focus = track.layer
+        if (partRow !in ids && Layers.kind(partRow) == Layers.VIDEO) partRow = Layers.VIDEO
+    }
+
     private fun syncCells() = videoTracks.forEach { it.syncCells(sources, clock.running, position(), speeds[speed]) }
 
     private fun applyPart() = videoTracks.forEach { it.preview(position(), speeds[speed]) }
 
     /** Salinan baru cetakan trek video, terhubung ke editor. */
-    private fun videoTrack(id: Int) = VideoTrack(id, this, screen, screen.video).apply {
+    private fun videoTrack(id: Int, layer: VideoLayer) = VideoTrack(id, this, screen, layer).apply {
         // Masuk atau keluar celah langsung terlihat, tidak menunggu putaran berikutnya.
         onItemChanged = { applyPart() }
         onRatio = {
@@ -348,7 +378,8 @@ class EditorActivity : Activity() {
         super.onCreate(savedInstanceState)
         screen = VideoPreview(this)
         screen.onMoved = {}
-        track = videoTrack(Layers.VIDEO)
+        track = videoTrack(Layers.VIDEO, screen.video)
+        videoTracks.add(track)
         Ornaments.purge(this)
         ProjectFiles.prefs(this).registerOnSharedPreferenceChangeListener(watcher)
         frame = FrameEditor(this, screen) { next -> adjust { next } }
@@ -390,6 +421,8 @@ class EditorActivity : Activity() {
         timeline.onActivate = { id ->
             videoTracks.firstOrNull { it.id == id }?.let {
                 track = it
+                screen.focus = it.layer
+                selected = selected.coerceIn(0, maxOf(0, history.parts.lastIndex))
                 picks = emptyList()
                 timeline.picks = picks
                 timeline.selected = selected
@@ -565,10 +598,12 @@ class EditorActivity : Activity() {
         }
 
         timeline.onDelete = { row, part ->
-            if (timeline.isVideo(row) && part < 0) {
+            timeline.activate(row)
+            if (timeline.isVideo(row) && (part < 0 || history.parts.isEmpty())) {
                 removeVideoTrack()
             } else if (timeline.isVideo(row)) {
-                if (history.parts.size == 1 && timelineLength(this, emptyList()) > 0) edit(emptyList(), "")
+                val others = track.id != Layers.VIDEO || videoTracks.any { it !== track && it.parts.isNotEmpty() }
+                if (history.parts.size == 1 && (others || timelineLength(this, emptyList()) > 0)) edit(emptyList(), "")
                 else edit(EditParts.delete(history.parts, part), "Minimal harus ada satu bagian.")
             } else {
                 removeLayer(row)
@@ -604,7 +639,7 @@ class EditorActivity : Activity() {
             if (a != null) {
                 val total = fullLength
                 val next = TrackLength.edit(
-                    a.piece, mode, delta, total, EditParts.total(history.parts), Layers.length(this, a.uri), a.music,
+                    a.piece, mode, delta, total, videoEnd(), Layers.length(this, a.uri), a.music,
                 )
                 Layers.edit(this, a.id, next)
                 updateLanes()
@@ -626,13 +661,16 @@ class EditorActivity : Activity() {
             showPicks()
         }
         timeline.onPick = { i ->
-            timeline.clipPicks = emptyList()
-            picks = if (i in picks) picks - i else picks + i
-            showPicks()
+            // Ketukan di trek video kosong tidak memilih apa pun.
+            if (i >= 0) {
+                timeline.clipPicks = emptyList()
+                picks = if (i in picks) picks - i else picks + i
+                showPicks()
+            }
         }
         timeline.onStack = { from, to ->
             timeline.clipPicks = emptyList()
-            picks = (picks + to + from).distinct()
+            picks = (picks + to + from).filter { it >= 0 }.distinct()
             showPicks()
         }
 
@@ -944,6 +982,7 @@ class EditorActivity : Activity() {
 
     /** Buka video proyek; potongan lama dipakai hanya bila videonya masih sama. */
     private fun load() {
+        syncTracks()
         val prefs = ProjectFiles.prefs(this)
         val uri = prefs.getString(ProjectFiles.KEY_VIDEO, null)?.let { Uri.parse(it) }
         val duration = uri?.let { durationOf(it) } ?: 0L
@@ -956,18 +995,21 @@ class EditorActivity : Activity() {
         }
         sources = EditSettings.sources(this)
         val same = video != null && prefs.getString(KEY_EDIT_VIDEO, null) == uri.toString()
+        // Daftar video sumber dipertahankan selama masih ada trek yang memakainya.
+        val keep = same || videoTracks.drop(1).any { !it.read().isNullOrEmpty() }
         if (video != null && !same) {
             // Video proyek berganti: trek pertama mulai baru, trek lain tetap.
             TrackStore.clear(this, videoTracks.first().id)
-            EditSettings.clearSources(this)
+            if (!keep) EditSettings.clearSources(this)
         }
+        sources = EditSettings.sources(this)
         // Bagian dari video yang sudah tidak bisa dibaca dibuang.
-        val readable = if (same) sources.indices.filter { durationOf(sources[it]) > 0 }.toSet() else emptySet()
+        val readable = if (keep) sources.indices.filter { durationOf(sources[it]) > 0 }.toSet() else emptySet()
         videoTracks.forEachIndexed { n, one ->
             val saved = if (video == null) null else one.read()
             // Gabungan klip sudah tidak ada; gabungan lama di proyek dilepas.
-            var parts = saved.orEmpty().filter { !same || it.source in readable }.map { p ->
-                p.copy(group = 0, cells = p.cells.filter { !same || it.source in readable })
+            var parts = saved.orEmpty().filter { !keep || it.source in readable }.map { p ->
+                p.copy(group = 0, cells = p.cells.filter { !keep || it.source in readable })
             }
             // Tersimpan kosong berarti trek memang dikosongkan. Video proyek baru masuk ke trek pertama.
             if (video != null && n == 0 && saved?.isEmpty() != true && parts.isEmpty()) {
@@ -1025,8 +1067,9 @@ class EditorActivity : Activity() {
         measure()
         loadPlayer()
         // Video 1 kosong: bingkai tetap memakai ukuran video utama.
-        screen.baseRatio = ratios[sources.getOrNull(history.parts.firstOrNull()?.source ?: 0)] ?: 0f
-        if (history.parts.isEmpty() && screen.videoRatio <= 0) screen.videoRatio = screen.baseRatio
+        val first = videoTracks.firstNotNullOfOrNull { it.parts.firstOrNull() }
+        screen.baseRatio = ratios[sources.getOrNull(first?.source ?: 0)] ?: 0f
+        if (screen.videoRatio <= 0) screen.videoRatio = screen.baseRatio
         applyPart()
         screen.total = fullLength
         videoTracks.forEach { one ->
@@ -1165,19 +1208,26 @@ class EditorActivity : Activity() {
         }
     }
 
-    /** Perkiraan transisi di pratinjau, hanya saat diputar. */
+    /** Jenis dan kuatnya transisi di posisi putar pada satu trek; hanya saat diputar. */
+    private fun transitionOf(one: VideoTrack): Pair<Int, Float> {
+        val i = one.playingIndex()
+        val part = one.parts.getOrNull(i) ?: return 0 to 0f
+        if (!clock.running) return 0 to 0f
+        val ms = position() - EditParts.offset(one.parts, i)
+        val enter = if (i > 0) part.transition else 0
+        val leave = one.parts.getOrNull(i + 1)?.transition ?: 0
+        val type = if (ms < part.length / 2) enter else leave
+        if (type == 0) return 0 to 0f
+        return type to Transitions.amount(ms, part.length, type == enter, type == leave)
+    }
+
+    /**
+     * Perkiraan transisi di pratinjau. Seperti ekspor: transisi trek paling belakang yang tampil
+     * mengenai seluruh bingkai, transisi trek di depannya hanya mengenai videonya.
+     */
     private fun transitionPreview() {
-        val i = playingIndex()
-        val part = history.parts.getOrNull(i)
-        var type = 0
-        var a = 0f
-        if (part != null && clock.running) {
-            val ms = position() - EditParts.offset(history.parts, i)
-            val enter = if (i > 0) part.transition else 0
-            val leave = history.parts.getOrNull(i + 1)?.transition ?: 0
-            type = if (ms < part.length / 2) enter else leave
-            if (type != 0) a = Transitions.amount(ms, part.length, type == enter, type == leave)
-        }
+        val base = videoTracks.firstOrNull { it.playingIndex() >= 0 && Layers.on(this, it.id) }
+        val (type, a) = base?.let { transitionOf(it) } ?: (0 to 0f)
         screen.alpha = if (type == 1) 1f - a else 1f
         screen.foreground = if (type == 2 && a > 0f) {
             android.graphics.drawable.ColorDrawable(((a * 255).toInt() shl 24) or 0xFFFFFF)
@@ -1186,6 +1236,10 @@ class EditorActivity : Activity() {
         screen.scaleX = zoom
         screen.scaleY = zoom
         screen.translationX = if (type == 4) screen.width * a else 0f
+        videoTracks.forEach { one ->
+            val (own, amount) = if (one === base) 0 to 0f else transitionOf(one)
+            one.layer.transition(own, amount)
+        }
     }
 
     private val undoLog = dev.cukurmantep.plan.SnapshotHistory<Map<String, Any?>>()
@@ -1656,13 +1710,23 @@ class EditorActivity : Activity() {
 
     /** Buang seluruh isi trek video yang aktif; trek lain tetap, dan bisa diurungkan. */
     private fun removeVideoTrack() {
-        if (ExportState.running || (video != null && history.parts.isEmpty())) return
+        val extra = track.id != Layers.VIDEO
+        if (ExportState.running || (!extra && video != null && history.parts.isEmpty())) return
         AlertDialog.Builder(this)
-            .setMessage("Buang semua video di ${trackName(track)}?")
+            .setMessage(if (extra) "Buang trek ${trackName(track)} beserta isinya?" else "Buang semua video di ${trackName(track)}?")
             .setPositiveButton("Buang") { _, _ ->
                 // Asetnya tetap ada di pustaka.
                 history.parts.flatMap { listOf(it) + it.cells }.mapNotNull { sources.getOrNull(it.source) }.distinct()
                     .forEach { MediaLibrary.add(this, MediaLibrary.Item(MediaLibrary.VIDEO, it)) }
+                if (extra) {
+                    val gone = track.id
+                    Layers.removeTrack(this, gone)
+                    Layers.rename(this, gone, "")
+                    TrackStore.clear(this, gone)
+                    syncTracks()
+                    refresh()
+                    return@setPositiveButton redraw()
+                }
                 // Trek lain masih berisi: hanya trek ini yang dikosongkan.
                 val others = videoTracks.any { it !== track && it.parts.isNotEmpty() }
                 if (others || timelineLength(this, emptyList()) > 0) return@setPositiveButton change(emptyList())
@@ -1751,7 +1815,7 @@ class EditorActivity : Activity() {
     /** Aset yang diseret lalu dijatuhkan di garis waktu; [row] = trek di bawah jari. */
     private fun drop(item: MediaLibrary.Item, slot: Int, ms: Long, row: Int?) {
         when (item.kind) {
-            MediaLibrary.VIDEO -> addVideos(listOf(item.uri), slot - 1)
+            MediaLibrary.VIDEO -> addVideos(listOf(item.uri), slot - 1, ms)
             MediaLibrary.IMAGE, MediaLibrary.ANIM -> placeImage(item.uri, ms, row)
             else -> addAudio(
                 item.uri, ProjectFiles.prefs(this).getBoolean("audio_loop", false), ms,
@@ -1786,11 +1850,26 @@ class EditorActivity : Activity() {
     }
 
     private fun newTrack(kind: Int) {
+        if (kind == Layers.VIDEO) return newVideoTrack()
         val id = Layers.addTrack(this, kind)
         updateLanes()
         timeline.reveal(id)
         timeline.invalidate()
         screen.show("")
+    }
+
+    /** "Tambah trek video": salinan baru dari cetakan yang sama, langsung jadi trek yang disunting. */
+    private fun newVideoTrack() {
+        if (ExportState.running) return
+        if (videoTracks.size >= TrackSettings.MAX_VIDEO) {
+            return toast("Maksimal ${TrackSettings.MAX_VIDEO} trek video, supaya HP tetap lancar.")
+        }
+        val id = Layers.addTrack(this, Layers.VIDEO)
+        syncTracks()
+        refresh()
+        timeline.activate(id)
+        timeline.reveal(id)
+        timeline.invalidate()
     }
 
     private fun assetPanel() {
@@ -1806,6 +1885,7 @@ class EditorActivity : Activity() {
             MediaLibrary.IMAGE -> Layers.IMAGE
             MediaLibrary.ANIM -> Layers.ANIM
             MediaLibrary.AUDIO -> Layers.SOUND
+            MediaLibrary.VIDEO -> Layers.VIDEO
             else -> null
         }
         if (track != null) add(button("+ Trek baru") { newTrack(track) })
@@ -2023,7 +2103,7 @@ class EditorActivity : Activity() {
 
     private fun volumeDialog(id: Int) {
         val name = Layers.custom(this, id)
-            ?: if (id in Layers.rows(this)) Layers.name(this, id) else trackName(track)
+            ?: if (id in Layers.rows(this)) Layers.name(this, id) else trackName(videoTracks.firstOrNull { it.id == id } ?: track)
         val control = slider("Volume (%)", 0, 100, Layers.volume(this, id)) {
             Layers.setVolume(this, id, it)
             timeline.invalidate()
@@ -2461,7 +2541,7 @@ class EditorActivity : Activity() {
             splitTouch.show(
                 SplitLayout.boxes(part.cells.size + 1, part.layout),
                 listOf(part.look) + part.cells.map { it.look },
-                listOf(screen.videoRatio) + part.cells.indices.map { track.layer.cells.ratio(it) },
+                listOf(track.layer.videoRatio) + part.cells.indices.map { track.layer.cells.ratio(it) },
                 splitCell,
             )
         }
@@ -2776,13 +2856,13 @@ class EditorActivity : Activity() {
     }
 
     /** Video baru disisipkan berurutan sesudah bagian yang dipilih. */
-    private fun addVideos(uris: List<Uri>, at: Int? = null) {
+    private fun addVideos(uris: List<Uri>, at: Int? = null, ms: Long? = null) {
         var rest = uris
         if (video == null) {
             val first = uris.firstOrNull { durationOf(it) > 0 } ?: return toast("Video itu tidak bisa dibaca.")
             keep(first)
             ProjectFiles.prefs(this).edit().putString(ProjectFiles.KEY_VIDEO, first.toString()).apply()
-            TrackStore.clear(this, track.id)
+            TrackStore.clear(this, Layers.VIDEO)
             load()
             rest = uris - first
         }
@@ -2798,8 +2878,15 @@ class EditorActivity : Activity() {
             }
             keep(uri)
             val part = EditParts.Part(0, duration, source = EditSettings.addSource(this, uri))
-            parts = EditParts.insert(parts, after, part)
-            after++
+            if (parts.isEmpty()) {
+                // Trek kosong: klip mulai di tempat aset dijatuhkan, atau di garis merah.
+                val start = ms ?: position()
+                parts = listOf(part.copy(at = if (start >= EditParts.MIN_GAP_MS) start else -1))
+                after = 0
+            } else {
+                parts = EditParts.insert(parts, after, part)
+                after++
+            }
         }
         sources = EditSettings.sources(this)
         change(parts)
@@ -2892,7 +2979,9 @@ class EditorActivity : Activity() {
                 },
             )
         }
-        box.addView(TrackSettings.panel(this) {
+        box.addView(TrackSettings.panel(this, video = true) {
+            syncTracks()
+            refresh()
             timeline.invalidate()
             redraw()
         })
@@ -2918,13 +3007,15 @@ class EditorActivity : Activity() {
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1003)
         }
+        if (perClip && history.parts.isEmpty()) return toast("Pilih klip di garis waktu dulu.")
         pause()
         save()
         ExportState.begin()
         startForegroundService(
             Intent(this, ExportService::class.java)
-                .putExtra(ExportService.EXTRA_EDIT, EditParts.format(history.parts))
-                .putExtra(ExportService.EXTRA_PER_CLIP, perClip && history.parts.isNotEmpty())
+                .putExtra(ExportService.EXTRA_EDIT, Tracks.format(videoTracks.map { Tracks.Track(it.id, it.parts) }))
+                .putExtra(ExportService.EXTRA_TRACK, track.id)
+                .putExtra(ExportService.EXTRA_PER_CLIP, perClip)
                 .putExtra(ExportService.EXTRA_BLOCK, if (perClip) selected else -1),
         )
         showExport()
@@ -2949,7 +3040,7 @@ class EditorActivity : Activity() {
         super.onResume()
         // Layar lama bisa mengganti video atau teks.
         val current = ProjectFiles.prefs(this).getString(ProjectFiles.KEY_VIDEO, null)
-        if (current != video?.toString()) load()
+        if (current != video?.toString() || videoIds() != videoTracks.map { it.id }) load()
         val project = ProjectFiles.prefs(this).getString(ProjectFiles.KEY_PROJECT, null)
         if (project != undoProject || undoLog.current == null) {
             undoProject = project

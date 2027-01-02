@@ -10,6 +10,8 @@ import android.widget.Toast
 /** "Jumlah trek": dipakai bersama oleh editor video dan proyek kliping. */
 object TrackSettings {
     private const val MAX = 4
+    /** Tiap trek video memakai satu pemutar, jadi batasnya lebih kecil untuk RAM 4 GB. */
+    const val MAX_VIDEO = 3
     private val kinds = listOf(
         "Teks" to Layers.TEXT, "Gambar" to Layers.IMAGE, "Animasi" to Layers.ANIM,
         "Audio" to Layers.SOUND,
@@ -24,6 +26,7 @@ object TrackSettings {
 
     /** Hanya trek tambahan yang masih kosong yang boleh dibuang, supaya isi tidak hilang. */
     private fun empty(c: Context, id: Int) = when (Layers.kind(id)) {
+        Layers.VIDEO -> TrackStore.parts(c, id).isNullOrEmpty()
         Layers.SOUND -> Layers.audio(c).none { it.row == id }
         else -> Ornaments.list(c).none { Ornaments.track(c, it.uri) == id } &&
             HeaderText.ids(c).none { HeaderText.row(c, it) == id }
@@ -32,22 +35,25 @@ object TrackSettings {
     private fun change(c: Context, kind: Int, step: Int) {
         if (step > 0) {
             val now = count(c, kind)
-            if (now >= MAX) return toast(c, "Maksimal $MAX trek, supaya HP tetap lancar.")
+            val max = if (kind == Layers.VIDEO) MAX_VIDEO else MAX
+            if (now >= max) return toast(c, "Maksimal $max trek, supaya HP tetap lancar.")
             // Audio tanpa isi belum punya trek, jadi dibuat sampai jumlahnya bertambah.
             while (count(c, kind) <= now) Layers.addTrack(c, kind)
         } else {
             val spare = extras(c, kind).lastOrNull { empty(c, it) }
                 ?: return toast(c, "Minimal 1. Trek yang berisi harus dikosongkan dulu.")
             Layers.removeTrack(c, spare)
+            if (kind == Layers.VIDEO) TrackStore.clear(c, spare)
         }
     }
 
-    fun panel(c: Context, onChange: () -> Unit): LinearLayout {
+    /** [video] = tampilkan juga jumlah trek video; hanya editor yang memakainya. */
+    fun panel(c: Context, video: Boolean = false, onChange: () -> Unit): LinearLayout {
         val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         fun build() {
             box.removeAllViews()
             box.addView(TextView(c).apply { text = "Jumlah trek" })
-            for ((name, kind) in kinds) {
+            for ((name, kind) in if (video) listOf("Video" to Layers.VIDEO) + kinds else kinds) {
                 val row = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
                 fun stepper(sign: String, step: Int) = Button(c).apply {
                     text = sign

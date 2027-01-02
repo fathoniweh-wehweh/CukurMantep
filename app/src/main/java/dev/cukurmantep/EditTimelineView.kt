@@ -57,6 +57,17 @@ class EditTimelineView(context: Context) : View(context) {
         lane.sourceEnds = sourceEnds
     }
 
+    /** Buang baris trek video [id]; [Layers.VIDEO] tidak pernah dibuang. */
+    fun removeVideo(id: Int) {
+        if (id == Layers.VIDEO) return
+        lanes = lanes.filter { it.id != id }
+        if (activeVideo == id) activeVideo = Layers.VIDEO
+    }
+
+    fun orderVideos(ids: List<Int>) {
+        lanes = lanes.sortedBy { ids.indexOf(it.id) }
+    }
+
     fun activate(row: Int) {
         if (row == activeVideo || !isVideo(row)) return
         activeVideo = row
@@ -281,7 +292,11 @@ class EditTimelineView(context: Context) : View(context) {
         }
         val order = Layers.order(context)
         fun rank(id: Int) = order.indexOf(id).let { if (it < 0) Int.MAX_VALUE else it }
-        lanes.forEachIndexed { i, lane -> if (lane.parts.isNotEmpty()) list += Row(lane.id, "Video ${i + 1}") }
+        // Trek yang lebih baru tampil di depan, jadi barisnya di atas. Trek kosong tetap terlihat
+        // selama trek videonya lebih dari satu, supaya bisa diisi.
+        lanes.withIndex().reversed().forEach { (i, lane) ->
+            if (lane.parts.isNotEmpty() || lanes.size > 1) list += Row(lane.id, "Video ${i + 1}")
+        }
         Layers.rows(context).sortedBy { rank(it) }.forEach { list += Row(it, Layers.name(context, it)) }
         list.forEach { row -> Layers.custom(context, row.id)?.let { row.title = it } }
         return list

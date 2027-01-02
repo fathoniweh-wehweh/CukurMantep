@@ -91,6 +91,34 @@ object Tracks {
         return part.copy(startMs = start, endMs = end, cells = cells, transition = if (from <= 0) part.transition else 0)
     }
 
+    /**
+     * Isi semua trek antara [from] dan [to], waktunya dihitung ulang dari [from]. Klip yang
+     * terpotong batas dipangkas sesuai kecepatannya. Trek tetap ada walau jadi kosong.
+     */
+    fun window(tracks: List<Track>, from: Long, to: Long): List<Track> = tracks.map { track ->
+        Track(track.id, track.parts.mapIndexedNotNull { i, part ->
+            val start = EditParts.offset(track.parts, i)
+            val end = start + part.length
+            if (minOf(end, to) - maxOf(start, from) < EditParts.MIN_GAP_MS) null
+            else slice(part, from - start, to - start)?.copy(at = maxOf(start, from) - from)
+        })
+    }
+
+    /** Klip asal sebuah potongan: waktu mulainya, klipnya, dan transisi di awal serta akhir potongan. */
+    data class Origin(val start: Long, val part: EditParts.Part, val enter: Int, val leave: Int)
+
+    /** Asal potongan [start]..[start]+[length] di trek berisi [parts]; sama dengan yang dipakai pratinjau. */
+    fun origin(parts: List<EditParts.Part>, start: Long, length: Long): Origin? {
+        val i = parts.indices.lastOrNull { EditParts.offset(parts, it) <= start + EditParts.MIN_GAP_MS } ?: return null
+        val part = parts[i]
+        val from = EditParts.offset(parts, i)
+        // Transisi hanya ikut bila potongan ini memang menyentuh ujung klipnya.
+        val enter = if (i > 0 && start - from < EditParts.MIN_GAP_MS) part.transition else 0
+        val last = from + part.length - (start + length) < EditParts.MIN_GAP_MS
+        val leave = if (last) parts.getOrNull(i + 1)?.transition ?: 0 else 0
+        return Origin(from, part, enter, leave)
+    }
+
     /** [base] berurutan seperti satu trek, [baseTracks] trek asalnya, [above] dari belakang ke depan. */
     data class Render(val base: List<EditParts.Part>, val baseTracks: List<Int>, val above: List<Placed>)
 
