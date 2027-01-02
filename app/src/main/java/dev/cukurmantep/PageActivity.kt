@@ -10,6 +10,9 @@ import android.text.style.RelativeSizeSpan
 import android.text.style.ImageSpan
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.style.UnderlineSpan
+import android.text.style.StyleSpan
+import android.text.style.StrikethroughSpan
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.BitmapFactory
@@ -119,6 +122,15 @@ private val FONTS = listOf(
     "Tulisan tangan" to "cursive",
     "Santai" to "casual",
     "Mesin ketik" to "serif-monospace",
+    "Ketik polos" to "monospace",
+    "Sedang" to "sans-serif-medium",
+    "Sangat tipis" to "sans-serif-thin",
+    "Hitam tebal" to "sans-serif-black",
+    "Anton" to "anton",
+    "Bebas Neue" to "bebas",
+    "Bangers" to "bangers",
+    "Luckiest Guy" to "luckiest",
+    "Archivo Black" to "archivo",
 )
 
 class PageActivity : Activity() {
@@ -213,6 +225,7 @@ class PageActivity : Activity() {
             addView(column(
                 framed(box(R.drawable.wr_huruf, "Huruf") { pickFont() }),
                 framed(box(R.drawable.wr_ukuran, "Ukuran") { pickSize() }),
+                framed(box(R.drawable.wr_gaya, "Gaya") { pickStyle() }),
                 framed(box(R.drawable.wr_gambar, "Gambar") { pictureMenu() }),
             ))
         }
@@ -268,7 +281,7 @@ class PageActivity : Activity() {
         }
         prefs.getString("$key.ukuran", "")!!.split(';').forEach {
             val n = it.split(',')
-            if (n.size == 3 && n[1].toInt() <= paper.length()) mark(n[0].toInt(), n[1].toInt(), n[2].toFloat())
+            if (n.size == 3 && n[1].toInt() <= paper.length()) mark(n[0].toInt(), n[1].toInt(), n[2])
         }
         paper.onWidth = { decorate(paper.text, paper) }
         watch(paper) { changed = true; paper.onPages() }
@@ -490,7 +503,29 @@ class PageActivity : Activity() {
             .show()
     }
 
-    private fun resize(scale: Float) {
+    /** Kode penanda yang disimpan: angka = ukuran, b i u s = gaya. null = bukan penanda kita. */
+    private fun codeOf(text: Spanned, span: Any): String? {
+        // Garis bawah sementara dari keyboard tidak ikut.
+        if (text.getSpanFlags(span) and Spanned.SPAN_COMPOSING != 0) return null
+        return when (span) {
+            is RelativeSizeSpan -> span.sizeChange.toString()
+            is StyleSpan -> if (span.style == Typeface.BOLD) "b" else "i"
+            is UnderlineSpan -> "u"
+            is StrikethroughSpan -> "s"
+            else -> null
+        }
+    }
+
+    private fun spanOf(code: String): Any = when (code) {
+        "b" -> StyleSpan(Typeface.BOLD)
+        "i" -> StyleSpan(Typeface.ITALIC)
+        "u" -> UnderlineSpan()
+        "s" -> StrikethroughSpan()
+        else -> RelativeSizeSpan(code.toFloat())
+    }
+
+    /** Teks yang diblok; kalau tidak ada, baris tempat kursor. */
+    private fun selected(): Pair<Int, Int> {
         val page = if (spread.visibility != View.VISIBLE) -1 else if (right.hasFocus()) 1 else 0
         val view = if (page < 0) paper else if (page == 1) right else left
         val base = if (page < 0) 0 else starts[page]
@@ -501,23 +536,62 @@ class PageActivity : Activity() {
             from = text.lastIndexOf('\n', from - 1) + 1
             to = text.indexOf('\n', to).let { if (it < 0) text.length else it }
         }
-        if (from >= to) return toast("Ketik teksnya dulu, lalu pilih ukuran.")
-        for (old in text.getSpans(from, to, RelativeSizeSpan::class.java)) {
+        return from to to
+    }
+
+    /** Membuang penanda yang cocok di rentang ini; bagian di luarnya tetap. */
+    private fun strip(from: Int, to: Int, match: (String) -> Boolean) {
+        val text = paper.text
+        for (old in text.getSpans(from, to, Any::class.java)) {
+            val code = codeOf(text, old) ?: continue
+            if (!match(code)) continue
             val start = text.getSpanStart(old)
             val end = text.getSpanEnd(old)
+            if (end <= from || start >= to) continue
             text.removeSpan(old)
-            if (start < from) mark(start, from, old.sizeChange)
-            if (end > to) mark(to, end, old.sizeChange)
+            if (start < from) mark(start, from, code)
+            if (end > to) mark(to, end, code)
         }
-        if (scale != 1f) mark(from, to, scale)
+    }
+
+    private fun resize(scale: Float) {
+        val (from, to) = selected()
+        if (from >= to) return toast("Ketik teksnya dulu, lalu pilih ukuran.")
+        strip(from, to) { it.toFloatOrNull() != null }
+        if (scale != 1f) mark(from, to, scale.toString())
+        styled()
+    }
+
+    private fun pickStyle() {
+        val names = arrayOf("Tebal", "Miring", "Garis bawah", "Coret")
+        val codes = arrayOf("b", "i", "u", "s")
+        AlertDialog.Builder(this)
+            .setTitle("Gaya huruf (pilih lagi untuk mencabut)")
+            .setItems(names) { _, i -> toggleStyle(codes[i]) }
+            .show()
+    }
+
+    private fun toggleStyle(code: String) {
+        val (from, to) = selected()
+        if (from >= to) return toast("Ketik teksnya dulu, lalu pilih gaya.")
+        val text = paper.text
+        val has = text.getSpans(from, to, Any::class.java).any {
+            codeOf(text, it) == code && text.getSpanStart(it) <= from && text.getSpanEnd(it) >= to
+        }
+        strip(from, to) { it == code }
+        if (!has) mark(from, to, code)
+        styled()
+    }
+
+    private fun styled() {
         changed = true
         redraw = true
         ui.post(autosave)
         paper.onPages()
     }
 
-    private fun mark(from: Int, to: Int, scale: Float) =
-        paper.text.setSpan(RelativeSizeSpan(scale), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    private fun mark(from: Int, to: Int, code: String) =
+        paper.text.setSpan(spanOf(code), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 
     /** Tulisan [gambar:nama] di naskah ditampilkan sebagai gambarnya. */
     private fun decorate(text: Editable, view: EditText) {
@@ -604,12 +678,11 @@ class PageActivity : Activity() {
      */
     private fun clean(source: Spanned, from: Int, to: Int): SpannableStringBuilder {
         val out = SpannableStringBuilder(source.substring(from, to))
-        for (span in source.getSpans(from, to, RelativeSizeSpan::class.java)) {
+        for (span in source.getSpans(from, to, Any::class.java)) {
+            val code = codeOf(source, span) ?: continue
             val start = (source.getSpanStart(span) - from).coerceAtLeast(0)
             val end = minOf(source.getSpanEnd(span) - from, out.length)
-            if (start < end) {
-                out.setSpan(RelativeSizeSpan(span.sizeChange), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
+            if (start < end) out.setSpan(spanOf(code), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         return out
     }
@@ -640,23 +713,46 @@ class PageActivity : Activity() {
         paper.post { paper.fit() }
     }
 
-    private fun typefaceOf(name: String): Typeface =
-        if (name == "poppins") Typeface.createFromAsset(assets, "fonts/poppins.ttf")
-        else Typeface.create(name, Typeface.NORMAL)
+    /** Huruf dari HP (alamat file), huruf bawaan aplikasi, atau huruf bawaan Android. */
+    private fun typefaceOf(name: String): Typeface = runCatching {
+        when {
+            name.startsWith("/") -> Typeface.createFromFile(name)
+            name in listOf("poppins", "anton", "bebas", "bangers", "luckiest", "archivo") ->
+                Typeface.createFromAsset(assets, "fonts/$name.ttf")
+            else -> Typeface.create(name, Typeface.NORMAL)
+        }
+    }.getOrDefault(Typeface.SERIF)
 
     /** Daftar huruf: tiap baris ditulis dengan hurufnya sendiri sebagai contoh. */
     private fun pickFont() {
-        val list = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, FONTS.map { it.first }) {
+        val own = File(filesDir, "huruf").listFiles().orEmpty().map { it.nameWithoutExtension to it.path }
+        val all = FONTS + own
+        val list = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, all.map { it.first }) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
                 (super.getView(position, convertView, parent) as TextView).apply {
-                    text = "${FONTS[position].first}\nPada suatu hari, 1234"
-                    typeface = typefaceOf(FONTS[position].second)
+                    text = "${all[position].first}\nPada suatu hari, 1234"
+                    typeface = typefaceOf(all[position].second)
                 }
         }
         AlertDialog.Builder(this)
             .setTitle("Pilih huruf buku")
-            .setAdapter(list) { _, i -> font(FONTS[i].second) }
+            .setAdapter(list) { _, i -> font(all[i].second) }
+            .setPositiveButton("+ Tambah dari HP") { _, _ -> pick(5, "*/*") }
             .show()
+    }
+
+    private fun addFont(uri: android.net.Uri) {
+        val column = android.provider.OpenableColumns.DISPLAY_NAME
+        val name = contentResolver.query(uri, arrayOf(column), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }.orEmpty().replace('/', '_')
+        if (!name.endsWith(".ttf", true) && !name.endsWith(".otf", true)) return toast("Pilih file huruf .ttf atau .otf.")
+        val target = File(File(filesDir, "huruf").apply { mkdirs() }, name)
+        contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { input.copyTo(it) } }
+        runCatching { Typeface.createFromFile(target) }.onFailure {
+            target.delete()
+            return toast("File huruf rusak.")
+        }
+        font(target.path)
     }
 
     private fun nuance(art: Boolean) {
@@ -688,7 +784,9 @@ class PageActivity : Activity() {
         val uri = data?.data ?: return
         if (result != RESULT_OK) return
         runCatching {
-            if (code == 4) {
+            if (code == 5) {
+                addFont(uri)
+            } else if (code == 4) {
                 val name = "g${System.currentTimeMillis()}"
                 val target = File(File(filesDir, "gambar").apply { mkdirs() }, name)
                 contentResolver.openInputStream(uri)!!.use { input -> target.outputStream().use { input.copyTo(it) } }
@@ -765,8 +863,9 @@ class PageActivity : Activity() {
     private fun save() {
         if (changed) {
             val text = paper.text
-            val sizes = text.getSpans(0, text.length, RelativeSizeSpan::class.java)
-                .joinToString(";") { "${text.getSpanStart(it)},${text.getSpanEnd(it)},${it.sizeChange}" }
+            val sizes = text.getSpans(0, text.length, Any::class.java).mapNotNull { span ->
+                codeOf(text, span)?.let { "${text.getSpanStart(span)},${text.getSpanEnd(span)},$it" }
+            }.joinToString(";")
             prefs.edit().putString("$key.ukuran", sizes).apply()
         }
         changed = store(file, paper, changed)
